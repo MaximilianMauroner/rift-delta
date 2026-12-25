@@ -10,7 +10,7 @@ import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { Select } from '../../components/ui/select'
 import { teamKey } from '../../shared/display'
 import { compareSeriesColors, matchupPair, TEAM_COMPARE_ROWS, teamCompareColumns } from './compareAnalysisData'
-import { CompareTable } from './CompareDrawer'
+import { CompareTable } from './CompareTable'
 import { HeadToHead, PowerScale } from './HeadToHead'
 import { TeamCompareAnalysis } from './routeLoading'
 

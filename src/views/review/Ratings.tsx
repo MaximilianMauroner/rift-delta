@@ -5,6 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRow
 import { championName, roleNames } from '../../domains/coach/catalog'
 import { pillars, sides, type MatchReviewResponse, type ReviewPlayer } from '../../domains/coach/types'
 import { percent, signed } from '../draft/useCoach'
+import { counted } from '../pool/count'
 
 function Player({ player }: { player: ReviewPlayer }) {
   const [open, setOpen] = useState(false)
@@ -20,7 +21,7 @@ function Player({ player }: { player: ReviewPlayer }) {
       <TableCell className="coach-num text-base font-semibold">{performance.score}</TableCell><TableCell className="coach-num text-base font-semibold">{impact.score}</TableCell>
     </TableRow>
     {open && <TableRow><TableCell colSpan={3} className="bg-raised whitespace-normal">
-      <p className="font-semibold">Performance · {performance.peerGames} peer games · {percent(performance.fallbackRate)} fallback</p>
+      <p className="font-semibold">Performance · {counted(performance.peerGames, 'peer game')} · {percent(performance.fallbackRate)} fallback</p>
       <dl className="my-2 grid gap-2">{pillars.map(name => <div key={name}>
         <dt>{name} · {performance.pillars[name].score}</dt>
         <dd className="text-muted">{performance.pillars[name].evidence}</dd>
@@ -58,10 +59,10 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
         {(c.bySide ? sides : ['Blue'] as const).map(side => {
           const team = c.bySide?.[side] ?? c
           return <div key={side}><p>{side} gold leads converted into objectives</p>
-            <strong className="coach-value">{team.leads ? percent(team.objectives / team.leads) : 'No leads'}</strong> · {team.objectives} of {team.leads} leads</div>
+            <strong className="coach-value">{team.leads ? percent(team.objectives / team.leads) : 'No leads'}</strong> · {team.objectives} of {counted(team.leads, 'lead')}</div>
         })}
         <div><p>Average change in gold lead after duo kills</p>
-          <strong className="coach-value">{c.followUpGold === null ? 'No duo kills' : signed(c.followUpGold) + ' gold'}</strong> · {c.duoKills} duo kills</div>
+          <strong className="coach-value">{c.followUpGold === null ? 'No duo kills' : signed(c.followUpGold) + ' gold'}</strong> · {counted(c.duoKills, 'duo kill')}</div>
       </div>
     </Panel>
   </>

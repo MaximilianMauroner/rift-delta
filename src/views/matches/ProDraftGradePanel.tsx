@@ -44,7 +44,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
         {game.gameNumber > 1 && <label><input type="checkbox" checked={fearless} disabled={live === 'loading'} onChange={event => { setFearless(event.target.checked); setLive(undefined) }} /> Fearless · Exclude earlier picks by either team</label>}
       </>}
       {board && game.patch ? <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'}>Grade draft</Button>
+        <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'} focusableWhenDisabled>Grade draft</Button>
         <span role="status">{live === 'loading' ? 'Grading…' : live === 'offline' ? 'Live grade unavailable. Check draft coverage or retry.' : live === 'signin' ? <>Live grading needs a signed-in session. <a className="underline" href="/login">Sign in</a></> : null}</span>
       </div> : (blue || !game.picks || !game.patch) && <p className="text-muted">Grading needs the patch, complete picks and a legal draft under the chosen restrictions.</p>}
       {grade && board && <>

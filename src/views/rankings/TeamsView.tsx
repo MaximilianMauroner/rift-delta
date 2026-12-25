@@ -56,6 +56,7 @@ import { leagueColor } from '../../shared/teamColor'
 import { REPEAT_COLORS } from './compareAnalysisData'
 import { assignLeagueColorSlots, sameColorSlots } from '../../shared/colorSlots'
 import { useEscape } from '../../browser/useEscape'
+import { focusIfLost } from '../../browser/focus'
 import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 const TEAM_PAGE_SIZES = [10, 25, 50, 100]
@@ -63,6 +64,7 @@ const LEGACY_PAGE_SIZES = [14, 15, 80]
 const DEFAULT_TEAM_PAGE_SIZE = 25
 
 const DEFAULT_FOCUS_TEAMS = 5
+const FILTERS_BUTTON = '[aria-controls="board-filters"]'
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
 const isTeamPageWidth = () => window.matchMedia(BELOW_XL_QUERY).matches
@@ -182,6 +184,8 @@ export function TeamsView({
   }
   const scopeTeams = useMemo(() => new Map(universe.scopeStandings.map((team) => [teamKey(team), team])), [universe.scopeStandings])
   const detail = useTeamDetailAddress(addressQuery, scopeTeams, requestedScope, effectiveScope)
+  // The address changes before the view renders, so a second press can still arrive here.
+  const closeDetail = () => { if (currentQuery().has('teamDetail')) detail.close() }
   const [metric, setMetric] = useState<TrajectoryMetric>('rating')
   const [colorSlots, setColorSlots] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [comparing, setComparing] = useState(false)
@@ -420,7 +424,7 @@ export function TeamsView({
 
   function openTeam(team: RankingSummaryStanding, fromField = false) {
     openedFromField.current = fromField
-    if (detailKey === teamKey(team)) return detail.close()
+    if (detailKey === teamKey(team)) return closeDetail()
     if (detailKey) return detail.replace(teamKey(team))
     boardScroll.current = window.scrollY
     detail.open(teamKey(team))
@@ -450,6 +454,7 @@ export function TeamsView({
     onTournamentFilterChange('All')
     setEligibilityFilter('ranked')
     setPageState({ scopeKey: pageScopeKey, page: 1 })
+    focusIfLost(FILTERS_BUTTON)
   }
 
   return (
@@ -495,7 +500,10 @@ export function TeamsView({
       {detail.missing ? (
         <Alert variant="warning" role="status">
           This team is not available in {dataSummary?.scopeLabel ?? 'the selected scope'}. Showing the ranking board.
-          <Button variant="ghost" onClick={detail.dismissMissing}>Dismiss</Button>
+          <Button variant="ghost" onClick={() => {
+            detail.dismissMissing()
+            focusIfLost('#main-content')
+          }}>Dismiss</Button>
         </Alert>
       ) : null}
       <div className="board-layout">
@@ -554,7 +562,10 @@ export function TeamsView({
                   </label>
                 ) : null}
                 {search.trim() ? (
-                  <Button type="button" variant="outline" size="tab" className="gap-1.5" onClick={() => onSearchChange('')} aria-label={`Clear search for ${search.trim()}`}>
+                  <Button type="button" variant="outline" size="tab" className="gap-1.5" onClick={() => {
+                    onSearchChange('')
+                    focusIfLost('.app-search input', FILTERS_BUTTON)
+                  }} aria-label={`Clear search for ${search.trim()}`}>
                     Search: {search.trim()}
                     <X size={14} aria-hidden="true" />
                   </Button>
@@ -792,7 +803,7 @@ export function TeamsView({
             events={seasonEvents}
             neighbours={neighbours}
             matchesHref={routeHref('matches', new URLSearchParams({ scope: effectiveScope, team: detailTeam.team }))}
-            onClose={detail.close}
+            onClose={closeDetail}
             onShow={(team) => detail.replace(teamKey(team))}
           />
         ) : null}

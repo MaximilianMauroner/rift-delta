@@ -12,7 +12,7 @@ import {
   displayRegionTotalTeamRating,
   type RegionStrength,
 } from '../../domains/rankings/read'
-import type { CompareColumn, CompareRow } from './CompareDrawer'
+import type { CompareColumn, CompareRow } from './CompareTable'
 import { FormDots } from '../../components/ui/form-dots'
 import { LeagueDot } from '../../components/ui/league'
 import { MovementChip } from './WhatChanged'
@@ -47,12 +47,13 @@ export function compareSeriesColors(leagues: readonly string[]) {
   })
 }
 
+/** Rows without a score are context: more is neither better nor worse, so none is best. */
 export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
   { key: 'score', label: 'Region power', cell: (r) => formatRating(displayRegionPowerScore(r)), score: displayRegionPowerScore, better: 'high' },
   { key: 'rank', label: 'Global rank', cell: (r) => `#${r.rank}`, score: (r) => r.rank, better: 'low' },
   { key: 'flagship', label: 'Flagship league', cell: (r) => r.flagshipLeague ?? 'Multiple leagues' },
   { key: 'tier', label: 'League tier', cell: (r) => formatTier(r.tier) },
-  { key: 'teams', label: 'Flagship teams', cell: (r) => formatNumber(r.teamCount), score: (r) => r.teamCount, better: 'high' },
+  { key: 'teams', label: 'Flagship teams', cell: (r) => formatNumber(r.teamCount) },
   { key: 'topteam', label: 'Top team power', cell: (r) => formatRating(r.topTeamRating), score: (r) => r.topTeamRating, better: 'high' },
   { key: 'totalregion', label: 'Flagship-team average', cell: (r) => formatRating(displayRegionTotalTeamRating(r)), score: displayRegionTotalTeamRating, better: 'high' },
   { key: 'record', label: 'International record', cell: (r) => formatRecord(r.internationalWins, r.internationalLosses) },
@@ -81,10 +82,8 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
     key: 'opponent',
     label: 'Opponent power',
     cell: (r) => formatRating(r.averageOpponentRating),
-    score: (r) => r.averageOpponentRating ?? Number.NEGATIVE_INFINITY,
-    better: 'high',
   },
-  { key: 'connectivity', label: 'Connectivity', cell: (r) => formatRatio(r.connectivity), score: (r) => r.connectivity, better: 'high' },
+  { key: 'connectivity', label: 'Connectivity', cell: (r) => formatRatio(r.connectivity) },
 ]
 
 export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
@@ -112,7 +111,8 @@ export type CompareProfileMetric<E> = {
   label: string
   value: (entity: E) => number | undefined
   format: (value?: number) => string
-  better?: 'high' | 'low'
+  /** `null` marks context, where more is neither better nor worse. */
+  better?: 'high' | 'low' | null
 }
 
 export const REGION_PROFILE_METRICS: CompareProfileMetric<RegionStrength>[] = [
@@ -121,8 +121,8 @@ export const REGION_PROFILE_METRICS: CompareProfileMetric<RegionStrength>[] = [
   { key: 'totalregion', label: 'Flagship avg', value: displayRegionTotalTeamRating, format: formatRating },
   { key: 'adjusted', label: 'Vs opponent strength', value: (r) => r.opponentAdjustedWinRate, format: formatRatio },
   { key: 'expected', label: 'Vs expected', value: (r) => r.winsOverExpected, format: formatSignedDecimal },
-  { key: 'opponent', label: 'Opponent power', value: (r) => r.averageOpponentRating, format: formatRating },
-  { key: 'connectivity', label: 'Connectivity', value: (r) => r.connectivity, format: formatRatio },
+  { key: 'opponent', label: 'Opponent power', value: (r) => r.averageOpponentRating, format: formatRating, better: null },
+  { key: 'connectivity', label: 'Connectivity', value: (r) => r.connectivity, format: formatRatio, better: null },
 ]
 
 export function regionKey(region: RegionStrength) {

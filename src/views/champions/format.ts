@@ -42,6 +42,11 @@ export function formatInt(value: number): string {
   return value.toLocaleString('en-US')
 }
 
+/** A count with its noun: "1 game", "2,310 games". */
+export function formatCount(value: number, noun: string): string {
+  return `${formatInt(value)} ${noun}${value === 1 ? '' : 's'}`
+}
+
 export function formatDateRange(window: PublishedCohortMeta['window']): string {
   const fmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
   const start = Date.parse(window.start)

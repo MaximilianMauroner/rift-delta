@@ -88,9 +88,13 @@ export function usePoolLookup() {
     return loaded
   }, [])
 
-  /** Drops a failed lookup and returns to the saved games. */
+  /** Drops a failed lookup and returns to the saved games, whose account becomes the draft again. */
   function cancel() {
     const history = readHistory()
+    if (history) remember('pool.draft', {
+      queue: history.queue ?? 'Solo', riotId: formatRiotId(history.account), platform: history.account.platform,
+      games: readDraft()?.games ?? 100,
+    })
     setState(history ? { status: 'ready', history, saved: true } : { status: 'idle' })
   }
 

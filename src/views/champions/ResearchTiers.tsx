@@ -3,7 +3,7 @@ import { championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from 
 import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar } from './ChampionAvatar'
 import { TierMark } from './ChampionVisuals'
-import { formatInt, formatPct } from './format'
+import { formatCount, formatInt, formatPct } from './format'
 import { researchRanking, tierLists, type ResearchKey, type TierList } from './ranking'
 
 const sign = (value: number) => value > 0 ? '+' : value < 0 ? '−' : ''
@@ -39,9 +39,9 @@ export function ResearchTiers({ search, index, role, byRank, view, onSelectChamp
         return <button key={id} data-champion={championFocusKey(role, id)} type="button" onClick={() => onSelectChampion(role, id)}>
           <TierMark tier={tier} /><ChampionAvatar champion={champ} patch={index.meta.scope.patch} />
           <b>{champ.name}</b>
-          <span>{key === 'lane' ? <>{signed(row.lane14!.gold)} gold · {signed(row.lane14!.xp)} XP<small>{formatInt(row.lane14!.games)} games</small></>
-            : key === 'practice' ? <>{sign(score)}{Math.abs(score).toFixed(2)} pp<small>{formatInt(row.practice!.players)} players</small></>
-            : <>{formatPct(score)}<small>{formatInt(row[key]!.games)} games</small></>}</span>
+          <span>{key === 'lane' ? <>{signed(row.lane14!.gold)} gold · {signed(row.lane14!.xp)} XP<small>{formatCount(row.lane14!.games, 'game')}</small></>
+            : key === 'practice' ? <>{sign(score)}{Math.abs(score).toFixed(2)} pp<small>{formatCount(row.practice!.players, 'player')}</small></>
+            : <>{formatPct(score)}<small>{formatCount(row[key]!.games, 'game')}</small></>}</span>
         </button>
       })}
     </section>

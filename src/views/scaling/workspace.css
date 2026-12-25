@@ -102,7 +102,8 @@
 .scale-reading strong { display: block; font-size: var(--type-hero); letter-spacing: var(--tracking-title); font-weight: 700; line-height: 1.12; white-space: nowrap; }
 .scale-reading small { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .scale-key { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 6px; min-height: 2.6875rem; color: var(--muted); font-size: var(--type-xs); }
-.scale-graph { padding: 36px 20px 48px 40px; }
+/* Room for the axis labels and the minute buttons below, at any text size. */
+.scale-graph { --axis: 2.5rem; --tag: 2.25rem; padding: var(--tag) 20px calc(var(--control-h) + 12px) var(--axis); }
 .scale-plot { position: relative; height: clamp(11.75rem, 35cqw, 17.125rem); isolation: isolate; }
 .scale-gridline { position: absolute; inset-inline: 0; border-top: 1px solid var(--scale-grid); }
 .scale-gridline b { position: absolute; right: calc(100% + 10px); color: var(--muted); font-size: var(--type-caption); font-weight: 600; transform: translateY(-50%); }
@@ -112,7 +113,7 @@
 .scale-series { color: var(--curve); }
 .scale-series.second { color: var(--second); }
 .scale-cursor { position: absolute; height: 100%; width: 1px; background: var(--scale-cursor); transform: translateX(-50%); }
-.scale-cursor b { position: absolute; top: -29px; transform: translateX(-50%); min-width: 2.0625rem; text-align: center; padding: 2px 6px; background: var(--scale-tag); color: var(--rail); border-radius: var(--r-sm); font-size: var(--type-xs); }
+.scale-cursor b { position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); min-width: 2.0625rem; text-align: center; padding: 2px 6px; background: var(--scale-tag); color: var(--rail); border-radius: var(--r-sm); font-size: var(--type-xs); }
 .scale-dot { position: absolute; transform: translate(-50%, -50%); width: 0.75rem; height: 0.75rem; border-radius: 50%; background: var(--curve); box-shadow: 0 0 0 2px var(--surface); }
 .scale-dot.second { transform: translate(-50%, -50%) rotate(45deg); background: var(--second); border-radius: var(--r-xs); width: 10px; height: 10px; }
 .scale-plot input { position: absolute; inset: -12px -7px; width: calc(100% + 0.875rem); height: calc(100% + 1.5rem); opacity: 0; cursor: ew-resize; touch-action: pan-y; }
@@ -127,11 +128,12 @@
   flex: 1;
   min-width: 0;
   padding-inline: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-md);
   background: var(--raised);
   font-size: var(--type-sm);
 }
+.scale-filters input:hover { border-color: var(--muted); }
 .scale-discovery { grid-template-columns: minmax(23.625rem, 1fr) minmax(0, 1.18fr); }
 .scale-filters { display: flex; gap: 6px; margin: 12px 0; }
 .scale-filters > span { max-width: 58%; }
@@ -235,7 +237,7 @@
   .scale-track { padding-right: 6px; }
   .scale-track + .scale-track { padding-left: 8px; }
   .scale-key, .scale-caption { font-size: var(--type-caption); }
-  .scale-graph { padding: 32px 16px 40px 32px; }
+  .scale-graph { --axis: 2rem; --tag: 2rem; padding-right: 16px; }
   .scale-plot { height: 10.25rem; }
   .scale-gridline b { font-size: var(--type-2xs); right: calc(100% + 6px); }
   .scale-ticks button { width: 11%; font-size: var(--type-2xs); }
@@ -251,4 +253,15 @@
   .scale-reading strong { font-size: var(--type-xl); }
   .scale-pick .scale-icon { width: 1.75rem; height: 1.75rem; }
 }
-
+/* Large text on a phone: names and bars get their own line, and the heat grid scrolls. */
+@container part (max-width: 14rem) {
+  .scale-row { grid-template-columns: repeat(3, auto); padding-block: 6px; }
+  .scale-row > :first-child { grid-column: 1 / -1; }
+}
+@container scaling (max-width: 16rem) {
+  .scale-heat { grid-template-columns: auto repeat(6, max-content); overflow-x: auto; }
+  .scale-heat button { padding-inline: 8px; }
+  .scale-heat button:focus-visible { outline-offset: -3px; }
+  .scale-money { grid-template-columns: auto minmax(0, 1fr); }
+  .scale-money > .scale-bar { display: none; }
+}

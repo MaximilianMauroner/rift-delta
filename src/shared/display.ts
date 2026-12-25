@@ -1,5 +1,5 @@
 export function formatEventName(event: string) {
-  return event.replace(/\bdcup\b/gi, 'Demacia Cup')
+  return event.replace(/\bdcup\b/gi, 'Demacia Cup').replace(/\bwlds\b/gi, 'Worlds').replace(/\bfst\b/gi, 'First Stand')
 }
 
 const numberFormatter = new Intl.NumberFormat('en')

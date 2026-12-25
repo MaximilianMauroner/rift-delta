@@ -189,7 +189,11 @@ export function isKnownScope(value: string | null): value is string {
   return value === 'all' || Boolean(value?.startsWith('event:')) || /^season:\d{4}(?::(?:checkpoint:)?[A-Za-z0-9_-]+)?$/.test(value ?? '')
 }
 
+let goingBack = false
+
 export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
+  // Back takes effect later. A second press before that must not leave the page as well.
+  if (goingBack) return true
   if (!window.history.state?.riftOpener) {
     const navigation = window.navigation
     const index = navigation?.currentEntry?.index ?? 0
@@ -201,6 +205,10 @@ export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
     // A linked rankings board owns the filters in its URL, even if another board preceded it.
     if (preserveBoardFilters && modeForPath(url.pathname) === readMode()) return false
   }
+  goingBack = true
+  for (const arrival of ['popstate', 'pagehide']) window.addEventListener(arrival, () => { goingBack = false }, { once: true })
+  // If Back never arrives, the button must work again.
+  window.setTimeout(() => { goingBack = false }, 1000)
   window.history.back()
   return true
 }

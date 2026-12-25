@@ -19,6 +19,7 @@ import {
   type TournamentReportTeam,
 } from '../../../domains/rankings/tournament-reports'
 import { formatDate } from '../../../shared/display'
+import { chartRem } from './chartRem'
 import { formatMetric } from '../../rankings/playerMetricFormat'
 
 export function PlayerEvidence({
@@ -103,22 +104,23 @@ export function PlayerEvidence({
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <LineChart
                 data={trend}
-                margin={{ top: 8, right: 8, bottom: 8, left: 0 }}
+                margin={{ top: chartRem(0.5), right: 8, bottom: chartRem(0.5), left: 0 }}
               >
                 <XAxis
                   dataKey="game"
+                  height={chartRem(1.875)}
                   fontSize="0.75rem"
                   tickLine={false}
                   tick={{ fill: 'var(--muted)' }}
                   label={{
                     value: 'Game',
                     position: 'insideBottom',
-                    offset: -5,
+                    offset: -chartRem(0.3125),
                     fontSize: '0.75rem',
                     fill: 'var(--muted)',
                   }}
                 />
-                <YAxis width={48} tickFormatter={signedGold} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
+                <YAxis width="auto" tickFormatter={signedGold} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
                 <ReferenceLine y={0} stroke="var(--line)" />
                 <Tooltip
                   labelFormatter={(value) => `Game ${value}`}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent, type ReactNode } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { TeamMark } from '../../components/TeamMark'
@@ -268,6 +268,18 @@ function BracketScroller({ columns, focusColumn, columnWidth, children }: {
     element.addEventListener('scroll', measure, { passive: true })
     return () => { observer.disconnect(); element.removeEventListener('scroll', measure) }
   }, [columnWidth, focusX])
+  /** Browsers leave a focused team where it is when part of it shows. A click must not move the bracket. */
+  function showFocused({ target }: FocusEvent<HTMLElement>) {
+    const element = ref.current
+    if (!element || target === element || !target.matches(':focus-visible')) return
+    const fade = FADE_W * parseFloat(getComputedStyle(document.documentElement).fontSize)
+    const frame = element.getBoundingClientRect()
+    const item = target.getBoundingClientRect()
+    const before = item.left - frame.left - fade
+    const after = item.right - frame.right + fade
+    if (before < 0) element.scrollLeft += before
+    else if (after > 0) element.scrollLeft += Math.min(after, before)
+  }
   return <div className="grid min-w-0 gap-1.5">
     {more.start || more.end ? <div role="group" aria-label="Jump to a bracket round" className="flex flex-wrap items-center gap-x-3 gap-y-1">
       <p id={`${id}-hint`} className="text-xs text-muted">Scroll sideways or jump to a round.</p>
@@ -280,7 +292,7 @@ function BracketScroller({ columns, focusColumn, columnWidth, children }: {
           }}>{title}</Button>)}
       </div>
     </div> : null}
-    <div ref={ref} id={id} tabIndex={0} role="region" aria-label="Bracket, scrolls sideways"
+    <div ref={ref} id={id} tabIndex={0} role="region" aria-label="Bracket, scrolls sideways" onFocus={showFocused}
       aria-describedby={more.start || more.end ? `${id}-hint` : undefined} data-more-start={more.start} data-more-end={more.end}
       className="bracket-frame relative min-w-0 overflow-x-auto overscroll-x-contain border-y border-line px-1 pt-1 pb-3 outline-none focus-visible:ring-1 focus-visible:ring-focus">
       {children}

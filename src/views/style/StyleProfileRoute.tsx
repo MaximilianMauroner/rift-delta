@@ -14,13 +14,14 @@ import {
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
 import { ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
 import { StyleRadar } from './StyleRadar'
 import { StyleTeamPhases } from './StyleTeamPhases'
 import { StyleThreats } from './StyleThreats'
-import { formatStyleValue, profileReading } from './presentation'
+import { formatStyleValue, profileReading, stylePairKey } from './presentation'
 import './style-profiles.css'
 import { formatDate } from '../../shared/display'
 import { plainError } from '../../shared/errors'
@@ -39,8 +40,9 @@ export function EntityStyle({ id, role, scope }: { id: string; role?: string; sc
   const [query, setQuery] = useState(() => new URLSearchParams(role
     ? { scope, view: 'player', role, pa: `${id}|${role}` }
     : { scope, view: 'team', ta: id }))
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('.style-controls select, [data-style-retry]'))
   if (state.status === 'loading') return <LoadingState presentation="inline" className="px-5" label="Loading style…" />
-  if (state.status !== 'ready') return <DataState className="mx-4" title="Style data unavailable" action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Style profiles are not published yet.'}</DataState>
+  if (state.status !== 'ready') return <DataState className="mx-4" title="Style data unavailable" action={<Button variant="outline" data-style-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Style profiles are not published yet.'}</DataState>
   return <Profiles artifact={state.data} query={query} onChange={params => {
     const next = new URLSearchParams(query)
     for (const [key, value] of Object.entries(params)) next.set(key, value)
@@ -157,7 +159,23 @@ export function StyleProfileRoute() {
   const { state, retry } = useStyleProfiles()
   const [query, setQuery] = useState(currentQuery)
   const searchRef = useRef<HTMLInputElement>(null)
-  const comparing = Boolean(query.get(query.get('view') === 'team' ? 'ta' : 'pa'))
+  const pair = stylePairKey(query)
+  const comparing = pair !== null
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null
+    : document.querySelector<HTMLElement>('[data-style-retry], #style-entity-title, .style-discovery-title'))
+  /** The pair last opened from the list, while its profile is shown. */
+  const opened = useRef(pair)
+  useEffect(() => {
+    if (state.status !== 'ready' || comparing === (opened.current !== null)) return
+    const from = opened.current
+    opened.current = pair
+    // Opening a pair or going back replaces the link that had focus. Focus that is still somewhere stays.
+    if (document.activeElement && document.activeElement !== document.body) return
+    const row = from === null ? null : document.querySelector<HTMLElement>(`[data-pair="${CSS.escape(from)}"]`)
+    const target = row ?? document.querySelector<HTMLElement>(comparing ? '#style-entity-title' : '.style-discovery-title')
+    if (target && !row) target.tabIndex = -1
+    target?.focus({ preventScroll: comparing })
+  }, [comparing, pair, state.status])
   useEffect(() => {
     const restore = () => {
       if (readMode() === 'profiles') setQuery(currentQuery())
@@ -170,7 +188,7 @@ export function StyleProfileRoute() {
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Radar size={26} aria-hidden="true" />} titleAs="h2" title="Style profiles are not published" action={<a className={buttonVariants({ variant: 'outline' })} href={scopedHref('players', scope)}>Open Players</a>}>Style profiles compare how each player and team plays: lane leads, farm, damage for gold, kill participation, survival and vision. None are published yet. Players and Scouting have the published player stats.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} titleAs="h2" title="Style profiles could not be loaded"
-            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
+            action={<Button variant="outline" data-style-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />
               : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}

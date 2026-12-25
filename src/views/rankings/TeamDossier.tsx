@@ -21,10 +21,11 @@ import { eventTierConfig } from '../../domains/rankings/policy'
 import type { RankingTierLabel } from '../../domains/rankings/read'
 import { estimatePublicMatchup, NEAR_TIE_WIN_PROBABILITY, nearTieGroups, type PublicMatchupModel } from '../../domains/rankings/read'
 import type { CompactPlayer, EventTier, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
-import { formatDate, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
+import { formatDate, formatEventName, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
 import { plainError } from '../../shared/errors'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
+import { eventTierText } from './eventTierText'
 import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
 import { ProfileDetails } from './ProfileDetails'
@@ -90,11 +91,11 @@ function summarizeTeamMatchWeights(series?: TeamHistorySeries): MatchWeightSumma
   const entries = [...summaries.entries()]
   if (entries.length === 0) return null
   const [tier, summary] = entries.sort(([, left], [, right]) => right.maximumWeight - left.maximumWeight)[0]
-  const config = eventTierConfig[tier]
+  const config = eventTierText(tier)
   const events = [...new Set((series?.points ?? []).filter((point) => point[3]?.tier === tier).map((point) => point[3]?.event).filter(Boolean))]
   return {
     label: `Up to ${formatEventWeight(summary.maximumWeight)}`,
-    detail: `${events.join(', ')} · ${formatNumber(summary.count)} series`,
+    detail: `${events.map((event) => formatEventName(event!)).join(', ')} · ${formatNumber(summary.count)} series`,
     title: `${config.label} weighting tier (shared across events). ${config.description}`,
   }
 }
@@ -328,7 +329,7 @@ export function TeamDossier({
             <p className="mt-2 text-xs text-muted">Best of three, neutral side, model {formatModelVersion(model?.version)}.</p>
             <ul className="mt-3 grid gap-2" aria-label={`${team.code ?? team.team} against the top teams`}>
               {opponents.map(({ opponent, chance }) => (
-                <li className="grid grid-cols-[56px_minmax(0,1fr)_44px] items-center gap-3 text-sm" key={teamKey(opponent)}>
+                <li className="grid grid-cols-[3.5rem_minmax(0,1fr)_2.75rem] items-center gap-3 text-sm" key={teamKey(opponent)}>
                   <b className="truncate font-bold text-text">{opponent.code ?? opponent.team}<span className="sr-only">: {chance}% for {team.code ?? team.team} to win a best of three</span></b>
                   <span className="relative h-2.5 overflow-hidden rounded-full bg-raised" aria-hidden="true">
                     <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${chance}%`, background: color }} />

@@ -227,7 +227,7 @@ function BoardEditor({ edit, board, closing, update, close, togglePool, account,
       <Button disabled={!!invalid} onClick={() => apply(current ?? null)}>Save slot</Button>
     </>}
     {current && <Button variant="outline" onClick={() => apply(null)}>Clear {championName(current)}</Button>}
-    <Input aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} />
+    <Input className="shrink-0" aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} />
     <div className="min-h-0 overflow-auto p-1">
       {!options.length && <p>No available champions match.</p>}
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"

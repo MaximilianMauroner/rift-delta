@@ -1,10 +1,11 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { usePlayerGames } from '../../browser/scouting/useScouting'
 import { Button } from '../../components/ui/button'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { SCOUTING_RULES, type GameRow, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { laneVariation, targetedBanDepletion } from './performance'
 import { percent, signed, winLoss } from './presentation'
 import { formatDate } from '../../shared/display'
@@ -45,6 +46,8 @@ export function Consistency({ games, index, player }: { games: GameRow[]; index:
     .sort((a, b) => a.name.localeCompare(b.name))
   const peer = peers.find(row => row.id === id)
   const { state, retry } = usePlayerGames(index, peer)
+  const peerSelect = useRef<HTMLSelectElement>(null)
+  const handOffFocus = useFocusHandoff(() => peerSelect.current)
   const wins = games.filter(game => game.won).length
   const brightSpots = games.filter(game => !game.won && (game.values.gd15 ?? 0) >= SCOUTING_RULES.laneBin)
   return <Panel aria-label="Consistency, peaks and variation">
@@ -53,13 +56,13 @@ export function Consistency({ games, index, player }: { games: GameRow[]; index:
       <p className="sc-source">Gold difference at 15 minutes across all recorded games. Near peak means within {SCOUTING_RULES.laneBin} gold of that player’s best. Larger samples give more chances to set a peak.</p>
       <Variation name={player.name} games={games} />
       <label className="sc-field">Compare with another {player.role} player
-        <Select value={peer?.id ?? ''} onChange={event => setId(event.target.value)} disabled={!peers.length}>
+        <Select ref={peerSelect} value={peer?.id ?? ''} onChange={event => setId(event.target.value)} disabled={!peers.length}>
           <option value="">{peers.length ? 'Choose a peer' : 'No eligible peers'}</option>
           {peers.map(row => <option key={row.id} value={row.id}>{row.name} · {row.team}</option>)}
         </Select>
       </label>
       {peer && <div role="status">{state.status === 'ready' ? <Variation name={peer.name} games={state.data.games} />
-        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button variant="outline" onClick={retry}>Retry</Button></>}</div>}
+        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button variant="outline" onClick={event => { handOffFocus(event); retry() }}>Retry</Button></>}</div>}
       {wins * 2 < games.length && brightSpots.length > 0 && <details>
         <SectionSummary>Lane leads in losses · {brightSpots.length} games</SectionSummary>
         <p className="sc-source">Teams won {percent(wins / games.length)} with {player.name}. These leads of at least {SCOUTING_RULES.laneBin} gold are observed across rosters, without teammate or opponent adjustments.</p>

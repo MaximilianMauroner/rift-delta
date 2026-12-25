@@ -17,7 +17,7 @@ import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { PoolEditor } from './ChampionPool'
 import { ProfileInsights } from './ProfileInsights'
-import { GAME_COUNTS, poolKey, readChampionPool, readDraft, remember, type PoolDraft } from './storage'
+import { GAME_COUNTS, poolKey, readChampionPool, readDraft, readHistory, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
 import { plainError } from '../../shared/errors'
@@ -32,7 +32,7 @@ function age(timestamp: string) {
 export function PoolRoute() {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry } = useChampionsIndex()
-  const { state, lookup, forget } = usePoolLookup()
+  const { state, lookup, cancel, forget } = usePoolLookup()
   const history = state.status === 'ready' ? state.history : undefined
   const [account, setAccount] = useState(readDraft)
   const key = poolKey(history, account)
@@ -46,9 +46,17 @@ export function PoolRoute() {
     if (wasLoaded.current === loaded) return
     wasLoaded.current = loaded
     const active = document.activeElement
-    if (active !== document.body && !lookupBox.current?.contains(active)) return
+    // Folding hides a focused control in the form, and only then is focus lost. A lookup that starts keeps it.
+    if (active !== document.body && !(loaded && lookupBox.current?.contains(active))) return
     lookupBox.current?.querySelector<HTMLElement>(loaded ? 'summary' : 'input')?.focus({ preventScroll: true })
   }, [loaded])
+  // A failed lookup leaves the saved games untouched, so the reader can go back to them.
+  const [formKey, setFormKey] = useState(0)
+  function backToSaved() {
+    cancel()
+    setAccount(readDraft())
+    setFormKey(key => key + 1)
+  }
 
   return (
     <RouteFrame mode="profile" scope={scope} header={<ModeHeader mode="profile" />}>
@@ -61,10 +69,11 @@ export function PoolRoute() {
                 </div>}
                 <span>Switch</span>
               </summary>
-              <LookupForm onAccount={setAccount} state={state} onSubmit={lookup} />
+              <LookupForm key={formKey} onAccount={setAccount} state={state} onSubmit={lookup} />
               {state.status === 'ready' && <Button variant="ghost" onClick={forget}>Clear saved games</Button>}
             </details>
             <LookupStatus state={state} />
+            {state.status === 'error' && readHistory() && <Button variant="outline" className="justify-self-start" onClick={backToSaved}>Back to saved games</Button>}
             <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
               history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
             {state.status === 'idle' && !pool.length && <section aria-label="About your pool">
@@ -83,7 +92,7 @@ export function PoolRoute() {
                   <DataState
                     icon={indexState.status === 'missing' ? <Swords size={26} aria-hidden="true" /> : <AlertTriangle size={26} aria-hidden="true" />}
                     title={indexState.status === 'missing' ? 'No population evidence is published' : 'Population evidence could not be loaded'}
-                    action={indexState.status === 'error' ? <Button variant="outline" onClick={retry}><RefreshCw aria-hidden="true" />Try again</Button> : undefined}
+                    action={indexState.status === 'error' ? <Button variant="outline" onClick={() => { lookupBox.current?.querySelector('summary')?.focus({ preventScroll: true }); retry() }}><RefreshCw aria-hidden="true" />Try again</Button> : undefined}
                   >
                     {indexState.status === 'missing'
                       ? 'Your games loaded. Comparison data is unavailable.'
@@ -226,6 +235,8 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
             <span>{additions.map(row => row.riotId + (row.platform ? ' · ' + regionName(row.platform) : '')).join('  /  ')}</span>
             <Button type="button" onClick={() => {
               if (!save([...additions, ...summoners])) return
+              // This button leaves with the links, so focus moves to the next step.
+              document.querySelector<HTMLElement>('.pool-form [value=lookup]')?.focus()
               update(additions[0])
               setLinked([])
               writeAddress(routes.profile, 'replace')

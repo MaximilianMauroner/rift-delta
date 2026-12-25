@@ -71,6 +71,16 @@ export function count(value: number): string {
   return value.toLocaleString('en-US')
 }
 
+/** A count with its noun: "1 game", "2,310 games". */
+export function counted(value: number, one: string, many = one + 's'): string {
+  return `${count(value)} ${value === 1 ? one : many}`
+}
+
+/** Pixels for `rem` at the reader's own text size: chart axes take numbers, and their labels grow with the text. */
+export function remPx(rem: number): number {
+  return rem * parseFloat(getComputedStyle(document.documentElement).fontSize)
+}
+
 const DATE_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 
 export function dateSpan(first: number | null, last: number | null): string {

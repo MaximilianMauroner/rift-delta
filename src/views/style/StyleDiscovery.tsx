@@ -1,11 +1,13 @@
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { TextToggle } from '../../components/ui/text-toggle'
-import { useMemo, useState, type RefObject } from 'react'
+import { useMemo, useRef, useState, type RefObject } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { profileScope, routeHref, writeAddress } from '../../browser/navigation'
 import { Segmented } from '../../components/ui/segmented'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { formatDate } from '../../shared/display'
+import { stylePairKey } from './presentation'
 import { ROLES, STYLE_SCOPES, similarStyles, playerKey, type StyleEntity, type StyleProfileArtifact } from '../../domains/style/profile'
 
 function identity(row: StyleEntity) {
@@ -26,6 +28,9 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
   const role = ROLES.find(value => value === query.get('role')) ?? ''
   const search = query.get('q') ?? ''
   const [limit, setLimit] = useState(20)
+  const list = useRef<HTMLDivElement>(null)
+  // After the last page the toggle goes away, so focus moves to the first pair it added.
+  const handOffFocus = useFocusHandoff(() => list.current?.children[limit - 20] as HTMLElement | undefined)
   const population = teams ? table.teams : table.players
   const pairs = useMemo(() => similarStyles(population), [population])
   function filter(key: string, value: string) {
@@ -50,13 +55,13 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       </Select>}
       <Input ref={searchRef} type="search" value={search} aria-label="Search styles" placeholder={teams ? 'Team or league' : 'Player or team'} onChange={e => filter('q', e.target.value)} />
     </div>
-    <div><h2 className="section-title">Who plays alike?</h2>
+    <div><h2 className="section-title style-discovery-title">Who plays alike?</h2>
       <p className="style-muted">Smaller gap = more similar</p>
     </div>
-    <div className="style-pairs">
+    <div ref={list} className="style-pairs">
       {matches.slice(0, limit).map(({ a, b, trait, gap, axes }) => {
         const href = pairHref(scope, a, b)
-        return <a className="style-pair" key={href} href={href}>
+        return <a className="style-pair" key={href} href={href} data-pair={stylePairKey(new URL(href, location.origin).searchParams)}>
           <span className="style-muted">{'role' in a ? a.role : 'Team'}</span>
           {identity(a)}{identity(b)}
           <span>{trait.label}<small>Percentiles {trait.first} · {trait.second}</small></span>
@@ -66,7 +71,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       })}
       {!matches.length && <p>No comparable pairs. Try a different season or clear the filters.</p>}
     </div>
-    {matches.length > limit && <TextToggle onClick={() => setLimit(limit + 20)}>Show more pairs</TextToggle>}
+    {matches.length > limit && <TextToggle onClick={event => { handOffFocus(event); setLimit(limit + 20) }}>Show more pairs</TextToggle>}
     {table.through && <p className="style-scope">Through {formatDate(table.through)}</p>}
   </section>
 }

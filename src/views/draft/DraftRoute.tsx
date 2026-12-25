@@ -23,7 +23,8 @@ import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
-import { activeHistory, readDraft, remember, type PoolDraft } from '../pool/storage'
+import { counted } from '../pool/count'
+import { activeHistory, readDraft, readHistory, remember, type PoolDraft } from '../pool/storage'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
@@ -143,9 +144,10 @@ export function DraftRoute() {
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
-      <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations" aria-busy={stale}>
+      <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations">
         <PanelHeader title="Recommendations" actions={result && <>
-          <span role="status" className="text-xs text-muted">{stale ? 'Updating…' : ''}</span>
+          {/* Out of the row while empty, so it adds no gap before the badge. It stays mounted to be announced. */}
+          <span role="status" className="text-xs text-muted empty:absolute">{stale ? 'Updating…' : ''}</span>
           <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
         </>} />
         {/* It needs the locked champion only, so it stays while the advice below updates. */}
@@ -214,6 +216,8 @@ function AccountBar({
 }) {
   const [editing, setEditing] = useState(false)
   const savedDraft = readDraft()
+  // A failed lookup unlinks the account but keeps its saved games, so Cancel can go back to them.
+  const saved = history ?? readHistory()
   const [riotId, setRiotId] = useState(() => (history ? formatRiotId(history.account) : savedDraft?.riotId ?? ''))
   const [platform, setPlatform] = useState<Platform | ''>(() => history?.account.platform ?? savedDraft?.platform ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -242,6 +246,16 @@ function AccountBar({
     }
   }
 
+  function cancelEdit() {
+    setEditing(false)
+    setError(null)
+    if (saved) {
+      setRiotId(formatRiotId(saved.account))
+      setPlatform(saved.account.platform)
+    }
+    if (state.status === 'error') onCancel()
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (running) return
@@ -257,7 +271,7 @@ function AccountBar({
   }
 
   function refresh() {
-    if (!history) return
+    if (!history || running) return
     void runLookup({
       riotId: formatRiotId(history.account),
       platform: history.account.platform,
@@ -286,13 +300,14 @@ function AccountBar({
           <strong>{formatRiotId(history.account)}</strong>
           <Badge>{regionName(history.account.platform)}</Badge>
           <span className="text-xs text-muted">
-            {profile.soloGames} solo {profile.soloGames === 1 ? 'game' : 'games'}
+            {counted(profile.soloGames, 'solo game')}
             {profile.primaryRole ? ` · Main ${roleNames[profile.primaryRole]}` : ''}
             {` · ${board.pool.length} in ${roleNames[board.role]} pool`}
           </span>
         </div>
         <div className="draft-account-actions">
-          <Button type="button" size="sm" variant="outline" disabled={running} onClick={refresh}>
+          {/* Not `disabled` while it runs: that would drop focus from the button just pressed. */}
+          <Button type="button" size="sm" variant="outline" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={refresh}>
             <RefreshCw size={14} aria-hidden="true" />{running ? 'Refreshing…' : 'Refresh'}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={running} onClick={() => setEditing(true)}>Switch</Button>
@@ -328,7 +343,7 @@ function AccountBar({
           <Button type="submit" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
             <Search size={14} aria-hidden="true" />{running ? 'Loading…' : 'Link account'}
           </Button>
-          {history && <Button type="button" variant="ghost" disabled={running} onClick={() => { setEditing(false); setError(null); if (state.status === 'error') onCancel() }}>Cancel</Button>}
+          {saved && <Button type="button" variant="ghost" disabled={running} onClick={cancelEdit}>Cancel</Button>}
         </div>
       </form>
     )}
@@ -358,7 +373,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
   const shown = [...(postLock ? [] : [pool, best]), data.bestOverallBan, data.bestLaneBan]
     .flatMap(row => row ? [row.confidence] : [])
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
-  const confidence = (level: string, games: number) => sharedConfidence ? `${games.toLocaleString('en')} games` : `${level} confidence · ${games.toLocaleString('en')} games`
+  const confidence = (level: string, games: number) => sharedConfidence ? counted(games, 'game') : `${level} confidence · ${counted(games, 'game')}`
   const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
   return <div className="draft-advice">
     <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>

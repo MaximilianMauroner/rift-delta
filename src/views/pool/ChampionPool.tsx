@@ -54,8 +54,18 @@ export function PoolEditor({ storageKey, index, history, pool, onChange }: {
     })}</ul>
     {suggestions.some(id => available.includes(id)) && <div>
       <small>Suggested by games, wins and recency</small>
-      {suggestions.filter(id => available.includes(id)).slice(0, 5).map(id =>
-        <Button key={id} variant="outline" onClick={() => add(id)}>+ {champ(id).name}</Button>)}
+      {suggestions.filter(id => available.includes(id)).slice(0, 5).map((id, position) =>
+        <Button key={id} variant="outline" data-suggestion onClick={event => {
+          const editor = event.currentTarget.closest('.pool-editor')
+          add(id)
+          // The pressed suggestion leaves, so focus moves to the one in its place, else to the menu.
+          requestAnimationFrame(() => {
+            if (document.activeElement !== document.body) return
+            const rest = editor?.querySelectorAll<HTMLElement>('[data-suggestion]')
+            const next = rest?.length ? rest[Math.min(position, rest.length - 1)] : editor?.querySelector('select')
+            next?.focus()
+          })
+        }}>+ {champ(id).name}</Button>)}
     </div>}
   </section>
 }

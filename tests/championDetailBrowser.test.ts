@@ -102,6 +102,13 @@ test('champion detail caches only valid shards and blind picks render from the i
     await state.getByRole('button', { name: 'Even game' }).click()
     await planner.getByText('Your pick').first().waitFor()
     assert.equal(await page.getByLabel('Pin Core slot 1').inputValue(), 'Spirit Visage')
+    // The reset buttons disappear when used, so focus moves to their section's heading.
+    const focused = (text: string) => page.waitForFunction(name => document.activeElement?.textContent === name, text)
+    await page.getByRole('button', { name: 'Reset swaps' }).press('Enter')
+    await focused('In game')
+    await state.getByRole('button', { name: 'Fed AP mage' }).click()
+    await page.getByRole('button', { name: 'Reset context' }).press('Enter')
+    await focused('Builds and runes')
     // One switch covers the build and the skill order beside it.
     const order = page.getByRole('region', { name: 'Skill order' })
     const steps = order.getByRole('group', { name: 'Max order' }).getByRole('listitem')

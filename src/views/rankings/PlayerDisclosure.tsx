@@ -98,7 +98,7 @@ export function PlayerRankingCard({
           ) : null}
           {currentLineup?.missingRoles.length ? <small>Missing roles: {currentLineup.missingRoles.join(', ')}</small> : null}
         </div>
-        <CountBadge>{players.length} players</CountBadge>
+        <CountBadge>{players.length} {players.length === 1 ? 'player' : 'players'}</CountBadge>
       </div>
 
         <Table containerClassName="player-rank-table mt-4 max-h-[360px] overflow-auto rounded-md border border-line max-sm:max-h-none max-sm:overflow-visible [&_.right]:text-right [&_.ent_b]:block [&_.ent_b]:overflow-hidden [&_.ent_b]:text-ellipsis [&_.ent_b]:whitespace-nowrap [&_.ent_small]:block [&_.ent_small]:overflow-hidden [&_.ent_small]:text-ellipsis [&_.ent_small]:whitespace-nowrap [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:max-sm:block [&_tbody]:max-sm:block [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-3 [&_td]:text-left [&_td]:align-middle [&_td]:text-sm [&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:border-b [&_th]:border-line [&_th]:bg-line [&_th]:py-3 [&_tr:last-child_td]:border-b-0">

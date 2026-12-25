@@ -2,7 +2,7 @@ import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLef
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { MatchTabs } from './matches/MatchTabs'
 import { plainError } from '../shared/errors'
-import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
+import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, subscribeToVisits, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
@@ -119,6 +119,7 @@ export function RouteFrame({
   after?: ReactNode
   children: ReactNode
 }) {
+  useEffect(() => subscribeToVisits(() => void import('../browser/routeFocus').then((module) => module.keepRouteFocus(mode))), [mode])
   return (
     <div className={cn('flex min-h-full flex-col', className)}>
       <SkipLink onActivate={mainRef ? () => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) } : undefined} />

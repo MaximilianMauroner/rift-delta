@@ -67,3 +67,14 @@ button.blind-line:hover { background: var(--active); }
   .blind-line .blind-drop { gap: 0; }
   .blind-line .blind-drop::before { content: '−'; }
 }
+
+/* Large text on a phone: one column of numbers under each name. */
+@container blind (max-width: 15rem) {
+  .blind-highlights button { flex-wrap: wrap; }
+  .blind-highlights strong { width: 100%; text-align: left; }
+  .blind-line { grid-template-columns: auto minmax(0, 1fr); }
+  .blind-line > :nth-child(n) { grid-row: auto; grid-column: 2; }
+  .blind-line > :first-child { grid-column: 1; }
+  .blind-line > :nth-child(2) { overflow-wrap: anywhere; }
+  .blind-labels { display: none; }
+}

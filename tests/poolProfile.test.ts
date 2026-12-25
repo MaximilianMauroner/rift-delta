@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { PersonalHistory, PersonalMatch } from '../src/domains/champions/personal'
 import { analyzeProfile, sessionResults, suggestPool } from '../src/domains/champions/pool'
+import { counted } from '../src/views/pool/count'
 import { poolKey, readChampionPool, saveChampionPool } from '../src/views/pool/storage'
 
 function match(minutes: number, won: boolean, deaths: number): PersonalMatch {
@@ -53,4 +54,10 @@ test('pool edits round-trip in Draft format, keep pins separate and isolate acco
   assert.equal(saveChampionPool(key, [...rows, rows[0]]), false)
   assert.ok(saveChampionPool(key, []))
   assert.deepEqual(readChampionPool(key), [])
+})
+
+test('counts use the singular for one only', () => {
+  assert.deepEqual([0, 1, 1204].map(n => counted(n, 'game')), ['0 games', '1 game', '1,204 games'])
+  assert.equal(counted(1, 'game in another queue', 'games in other queues'), '1 game in another queue')
+  assert.equal(counted(2, 'game in another queue', 'games in other queues'), '2 games in other queues')
 })

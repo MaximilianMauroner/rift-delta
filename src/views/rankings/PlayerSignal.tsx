@@ -31,7 +31,7 @@ export function PlayerSignalDetails({ signal }: { signal: PlayerSignal }) {
     <dl>{signal.measures.map(({ key, value, games, points }) =>
       <div key={key}>
         <dt>{playerPerformanceMetrics[key].label}</dt>
-        <dd>{formatMetric(key, value)} <span>· {games} games</span></dd>
+        <dd>{formatMetric(key, value)} <span>· {games} {games === 1 ? 'game' : 'games'}</span></dd>
         <div className="r8-player-meter" role="img" aria-label={`Adjusted percentile ${Math.round(points)}`}><i style={{ width: `${points}%` }} /></div>
       </div>
     )}</dl>

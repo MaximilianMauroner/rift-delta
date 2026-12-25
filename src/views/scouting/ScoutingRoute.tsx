@@ -16,6 +16,7 @@ import type { Role } from '../../domains/rankings/types'
 import { FilterSummary, LeagueFilter, ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { playerLeague } from '../rankings/playerData'
 import { Freshness } from '../rankings/ScopeBar'
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -30,8 +31,9 @@ import { plainError } from '../../shared/errors'
 
 export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   const { state, retry } = useScoutingIndex()
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-scouting-retry], .sc-page'))
   if (state.status === 'loading') return <LoadingState presentation="inline" className="px-5" label="Loading scouting report…" />
-  if (state.status !== 'ready') return <DataState className="mx-4" title="Scouting data unavailable" action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Scouting reports are not published yet.'}</DataState>
+  if (state.status !== 'ready') return <DataState className="mx-4" title="Scouting data unavailable" action={<Button variant="outline" data-scouting-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Scouting reports are not published yet.'}</DataState>
   const player = state.data.players.find(row => row.id === id && row.role === role)
   if (!player || player.games < SCOUTING_RULES.minGames) return <DataState className="mx-4" title="Too few games for a report">A report needs {SCOUTING_RULES.minGames} recorded games in this role.</DataState>
   return <div className="sc-page"><div className="sc-body">
@@ -43,12 +45,13 @@ export function PlayerScouting({ id, role }: { id: string; role: Role }) {
 function PlayerReportView({ index, player, role, page = false }: { index: ScoutingIndex; player: ScoutingPlayer; role: Role; page?: boolean }) {
   const { state, retry } = usePlayerGames(index, player)
   const report = useMemo(() => state.status === 'ready' && index.through ? scoutingReport(player, state.data, index.through) : undefined, [state, player, index])
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-report-retry], .sc-hero h1, .sc-hero h2'))
   const field = useMemo(() => scoutingField(index.players, role), [index, role])
   const measures = useMemo(() => scoutingMeasures(player, field), [player, field])
   const baseline = index.roles[role]
   if (state.status === 'loading') return <LoadingState presentation="page" layout="board" label={`Loading the report for ${player.name}`} />
   if (state.status !== 'ready' || !report || !index.through) return <>{page ? <h1 className="page-title">{player.name}</h1> : null}<Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs={page ? 'h2' : 'h3'} title={`The report for ${player.name} could not be loaded`}
-    action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'The published data has no games for this player.'}</DataState></Panel></>
+    action={<Button variant="outline" data-report-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'The published data has no games for this player.'}</DataState></Panel></>
   return <>
     <ScoutingHero player={report} roles={index.roles} through={index.through} since={index.since} measures={measures} />
     <RankStrips role={role} measures={measures} />
@@ -154,6 +157,7 @@ export function ScoutingRoute() {
     }
     return subscribeToVisits(restore)
   }, [])
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-scouting-retry], .sc-controls select'))
   const scope = readScope() ?? currentSeasonScope()
   const directory = !query.has('player')
   return <RouteFrame mode="scouting" scope={scope} nav={directory ? { search, onSearch: setSearch, searchLabel: 'Find a player or team', searchRef } : undefined}
@@ -167,7 +171,7 @@ export function ScoutingRoute() {
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports could not be loaded"
-            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
+            action={<Button variant="outline" data-scouting-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
   </RouteFrame>
 }

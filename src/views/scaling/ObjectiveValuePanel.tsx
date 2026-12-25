@@ -8,7 +8,7 @@ import { Badge } from '../../components/ui/badge'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ObjectiveKind, ObjectiveMeanDelta, ObjectiveStats, ObjectiveValue } from '../../domains/game-state/artifacts'
-import { count, interval, percent, points } from './format'
+import { count, counted, interval, percent, points } from './format'
 
 const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   voidgrub: 'Voidgrubs (camp)',
@@ -53,7 +53,7 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
           </summary>
           <p>{stats ? <>
             {even && row.even && `${percent(row.even.meanBefore)} → ${percent(row.even.meanBefore + stats.meanDelta)} · `}
-            95% range {interval(stats.low, stats.high)}. {count(stats.n)} takes in {count(stats.matches)} matches.
+            95% range {interval(stats.low, stats.high)}. {counted(stats.n, 'take')} in {counted(stats.matches, 'match', 'matches')}.
           </> : `Fewer than ${objectives.method.minimumMatches} matches. No estimate available.`}</p>
         </details>
       ))}
@@ -114,7 +114,7 @@ function clearOf(low: number, high: number): 'up' | 'down' | undefined {
 function ObjectiveCell({ stats, emphasis = false }: { stats: ObjectiveStats | null; emphasis?: boolean }) {
   if (!stats) return <TableCell className="text-right text-muted">—</TableCell>
   const clear = clearOf(stats.low, stats.high)
-  const title = `${count(stats.n)} takes · ${count(stats.matches)} matches · ${percent(stats.contestedShare, 0)} contested`
+  const title = `${counted(stats.n, 'take')} · ${counted(stats.matches, 'match', 'matches')} · ${percent(stats.contestedShare, 0)} contested`
   return (
     <TableCell className="scaling-objective-cell" data-clear={clear} title={title}>
       <span className={emphasis ? 'scaling-objective-value font-semibold' : 'scaling-objective-value'}>{points(stats.meanDelta)}</span>
@@ -127,7 +127,7 @@ function ObjectiveCell({ stats, emphasis = false }: { stats: ObjectiveStats | nu
 function AllTakesCell({ stats, evenShare }: { stats: ObjectiveMeanDelta | null; evenShare: number }) {
   if (!stats) return <TableCell className="text-right text-muted">—</TableCell>
   return (
-    <TableCell className="scaling-objective-cell" title={`95% CI ${interval(stats.low, stats.high)} · ${count(stats.n)} takes in ${count(stats.matches)} matches`}>
+    <TableCell className="scaling-objective-cell" title={`95% CI ${interval(stats.low, stats.high)} · ${counted(stats.n, 'take')} in ${counted(stats.matches, 'match', 'matches')}`}>
       <span className="scaling-objective-value">{points(stats.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(stats.low, stats.high)}</span>
       <span className="scaling-objective-meta">{percent(evenShare, 0)} even · n {count(stats.n)}</span>
@@ -149,7 +149,7 @@ function SoloCell({ stats }: { stats: ObjectiveStats | null }) {
   const solo = stats?.solo
   if (!solo) return <TableCell className="text-right text-muted">—</TableCell>
   return (
-    <TableCell className="scaling-objective-cell" title={`95% interval ${interval(solo.low, solo.high)} · ${count(solo.n)} solo takes in ${count(solo.matches)} matches`}>
+    <TableCell className="scaling-objective-cell" title={`95% interval ${interval(solo.low, solo.high)} · ${counted(solo.n, 'solo take')} in ${counted(solo.matches, 'match', 'matches')}`}>
       <span className="scaling-objective-value">{points(solo.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(solo.low, solo.high)}</span>
       <span className="scaling-objective-meta">n {count(solo.n)}</span>

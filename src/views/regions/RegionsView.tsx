@@ -10,9 +10,12 @@ import {
 } from '../../domains/rankings/read'
 import type { PublicMatchHistoryEntry, PublicRegionHistorySeries, PublicTeamStanding } from '../../domains/rankings/types'
 import type { MatchHistoryState, RegionHistoryScopeState } from '../../browser/rankings/usePublicArtifacts'
+import { currentQuery, queryEnum, queryParam, subscribeToVisits, useQuerySync } from '../../browser/navigation'
+import { focusIfLost } from '../../browser/focus'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
 import {
   formatDate,
+  formatEventName,
   formatNumber,
   formatRating,
   formatRatio,
@@ -47,6 +50,19 @@ import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 const SECTIONS = ['Standings', 'Head to head', 'International'] as const
 type Section = typeof SECTIONS[number]
+const SECTION_PARAMS = { Standings: '', 'Head to head': 'head-to-head', International: 'international' } as const satisfies Record<Section, string>
+/** Teams counted in Head to head: 0 is all of them. */
+const DEPTHS = [1, 3, 4, 0]
+
+/** The section, and the two sides and team count of Head to head, as the address has them. */
+function readView() {
+  const depth = queryParam('seeds')
+  return {
+    section: SECTIONS.find((name) => SECTION_PARAMS[name] === queryEnum('view', Object.values(SECTION_PARAMS), '')) ?? 'Standings',
+    pair: queryParam('sides')?.split(',') ?? [],
+    depth: DEPTHS.find((value) => String(value) === depth) ?? 3,
+  }
+}
 /** Teams at these positions in `topTeams` make up the region score. */
 const SCORED_TEAM_COUNT = 3
 
@@ -80,8 +96,17 @@ export function RegionsView({
   onCompare: (pair: [RegionStrength, RegionStrength]) => void
   onRequestRegionHistory?: () => void
 }) {
-  const { value: selectedRegionId, open: openRegionDetail, close: closeRegionDetail } = useHistoryDetail('regionDetail')
-  const [section, setSection] = useState<Section>('Standings')
+  const { value: selectedRegionId, open: openRegionDetail, close: closeHistoryDetail } = useHistoryDetail('regionDetail')
+  // The address changes before the view renders, so a second press can still arrive here.
+  const closeRegionDetail = () => { if (currentQuery().has('regionDetail')) closeHistoryDetail() }
+  const [{ section, pair, depth }, setView] = useState(readView)
+  useEffect(() => subscribeToVisits(() => setView(readView())), [])
+  const headToHead = section === 'Head to head'
+  useQuerySync('regions', {
+    view: SECTION_PARAMS[section],
+    sides: headToHead ? pair.join(',') : undefined,
+    seeds: headToHead && depth !== 3 ? String(depth) : undefined,
+  })
   // Compare works as on Team rankings: a Compare switch shows a tick on each
   // row, and the tray appears once a region is ticked.
   const [comparing, setComparing] = useState(pickedIds.size > 0)
@@ -138,7 +163,7 @@ export function RegionsView({
   return (
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
-        <Segmented kind="view" ariaLabel="Region views" fill="phone" className="sm:w-fit" value={section} onChange={setSection}
+        <Segmented kind="view" ariaLabel="Region views" fill="phone" className="sm:w-fit" value={section} onChange={(next) => setView((view) => ({ ...view, section: next }))}
           options={SECTIONS.map(name => ({ value: name, label: name }))} />
 
         {section === 'Standings' ? <>
@@ -146,7 +171,7 @@ export function RegionsView({
             <h2 className="section-title">
               {runnerUp ? <>{leader.region} leads {runnerUp.region} by {formatRating(lead)} Power</> : <>{leader.region} · {formatRating(displayRegionPowerScore(leader))} Power</>}
             </h2>
-            <p>A region’s Power is the average of its top three teams. International series test it against the other regions.</p>
+            <p>A region’s Power is the average of its top three ranked teams. International series test it against the other regions.</p>
           </header>
 
           <Panel className="regions-standings">
@@ -194,7 +219,7 @@ export function RegionsView({
                           {region.region !== league ? <small>{league}</small> : null}
                         </button>
                         <span className="regions-top-teams">
-                          <span className="sr-only">Top three: </span>
+                          <span className="sr-only">Top three ranked: </span>
                           {region.topTeams.slice(0, SCORED_TEAM_COUNT).map((team) => (
                             <span className="regions-top-team" key={team.team} title={`${team.team} · Power ${formatRating(team.rating)}`}>
                               <TeamMark team={team.team} code={team.code} className="size-4 border-0 bg-transparent" imageClassName="p-0" />
@@ -224,13 +249,14 @@ export function RegionsView({
           </Panel>
 
           <Panel>
-            <PanelHeader title="Region power over time" description={pickedIds.size > 0 ? 'Ticked regions · top three teams · daily average' : 'Top three teams · daily average'} />
+            <PanelHeader title="Region power over time" description={pickedIds.size > 0 ? 'Ticked regions · top three ranked teams · daily average' : 'Top three ranked teams · daily average'} />
             <PanelBody className="px-0 pt-0 pb-1">
               <RegionPowerHistory state={regionHistoryState} lines={historyLines} standings={standings} />
             </PanelBody>
           </Panel>
         </> : section === 'Head to head' ? (
-          <RegionHeadToHead regions={regions} standings={standings} movement={regionHistoryState} onCompare={onCompare} />
+          <RegionHeadToHead regions={regions} standings={standings} movement={regionHistoryState} onCompare={onCompare}
+            pair={pair} depth={depth} onView={(next) => setView((view) => ({ ...view, ...next }))} />
         ) : (
           <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
         )}
@@ -258,6 +284,8 @@ type RegionTeam = {
   code?: string
   rating: number
   rank?: number
+  /** Counted in the region score. Others are listed, but have no rank yet. */
+  ranked: boolean
 }
 
 type DepthAxisScale = { min: number; max: number; ticks: number[] }
@@ -318,7 +346,7 @@ function DepthStrip({ region, league, axis }: { region: RegionStrength; league: 
 function DepthLegend() {
   return (
     <ul className="depth-legend" aria-label="Team spread legend">
-      <li><span className="depth-strip-dot" data-counts="" aria-hidden="true" />Top three, counted in Power</li>
+      <li><span className="depth-strip-dot" data-counts="" aria-hidden="true" />Top three ranked, counted in Power</li>
       <li><span className="depth-strip-dot" aria-hidden="true" />Other ranked team</li>
       <li><span className="depth-strip-score" aria-hidden="true" />Region power</li>
     </ul>
@@ -329,20 +357,23 @@ function DepthLegend() {
  * Two regions seed by seed: each region's best team against the other's
  * best, and so on, then how the gap between them moved over the season.
  */
-function RegionHeadToHead({ regions, standings, movement, onCompare }: {
+function RegionHeadToHead({ regions, standings, movement, onCompare, pair, depth, onView }: {
   regions: RegionStrength[]
   standings: RegionStanding[]
   movement: RegionHistoryScopeState
   onCompare: (pair: [RegionStrength, RegionStrength]) => void
+  pair: string[]
+  depth: number
+  onView: (next: { pair?: string[]; depth?: number }) => void
 }) {
-  const [pair, setPair] = useState<string[]>([])
-  const [depth, setDepth] = useState(3)
-  const leagues = regions.flatMap(region => {
-    const teams = flagshipTeamsForRegion(region, standings)
-    const field = (teams.length ? teams : region.topTeams).slice(0, depth || undefined)
-    if (!field.length) return []
-    const score = Math.round(field.reduce((sum, team) => sum + team.rating, 0) / field.length)
-    return [{ region, name: region.region, field, score, color: leagueColor(region.flagshipLeague ?? region.region) }]
+  const leagues = regions.map(region => {
+    // The teams behind the published region score, so three teams give the number Standings shows.
+    const field = region.topTeams.slice(0, depth || undefined)
+    const score = depth === 3 ? displayRegionPowerScore(region)
+      : !field.length ? undefined
+      : depth === 0 ? displayRegionTotalTeamRating(region)
+      : field.reduce((sum, team) => sum + team.rating, 0) / field.length
+    return { region, name: region.region, field, score: Math.round(score ?? NaN), color: leagueColor(region.flagshipLeague ?? region.region) }
   })
   if (!leagues.length) return null
   const left = leagues.find(l => l.name === pair[0]) ?? leagues[0]
@@ -351,13 +382,14 @@ function RegionHeadToHead({ regions, standings, movement, onCompare }: {
 
   const sideColors = { '--left': left.color, '--right': right.color } as CSSProperties
   const gap = left.score - right.score
-  const counted = depth === 1 ? 'best team' : depth ? `top ${depth} teams` : 'flagship teams'
+  const unranked = [left, right].filter(l => !l.field.length).map(l => l.name)
+  const counted = depth === 1 ? 'best ranked team' : depth ? `top ${depth === 3 ? 'three' : 'four'} ranked teams` : 'ranked teams'
   const rows = Array.from({ length: Math.max(left.field.length, right.field.length) }, (_, i) => {
     const a = left.field[i], b = right.field[i]
     return { a, b, delta: a && b ? a.rating - b.rating : 0 }
   })
   const scale = Math.max(1, ...rows.map(row => Math.abs(row.delta)))
-  const club = (team?: RegionTeam) => <span className="region-seed-team" title={team?.team}>
+  const club = (team?: RegionStrength['topTeams'][number]) => <span className="region-seed-team" title={team?.team}>
     {team && <>
       <TeamMark team={team.team} code={team.code} className="size-6" />
       <TeamLink team={team.team}>{team.code ?? team.team}</TeamLink><b>{formatRating(team.rating)}</b>
@@ -367,7 +399,7 @@ function RegionHeadToHead({ regions, standings, movement, onCompare }: {
     const other = side ? left.name : right.name
     const current = side ? right.name : left.name
     const remaining = next === other ? current : other
-    setPair(side ? [remaining, next] : [next, remaining])
+    onView({ pair: side ? [remaining, next] : [next, remaining] })
   }
 
   return <section className="region-h2h" style={sideColors} aria-label="Two regions head to head">
@@ -381,16 +413,16 @@ function RegionHeadToHead({ regions, standings, movement, onCompare }: {
           {leagues.map(l => <option key={l.name}>{l.name}</option>)}
         </Select>
       </div>
-      <Segmented size="sm" ariaLabel="Teams counted" value={String(depth)} onChange={value => setDepth(Number(value))}
-        options={[1, 3, 4, 0].map(n => ({ value: String(n), label: n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams' }))} />
+      <Segmented size="sm" ariaLabel="Teams counted" value={String(depth)} onChange={value => onView({ depth: Number(value) })}
+        options={DEPTHS.map(n => ({ value: String(n), label: n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams' }))} />
       <Button variant="outline" size="sm" className="region-h2h-full" onClick={() => onCompare([left.region, right.region])}>
         Full comparison<ArrowRight aria-hidden="true" />
       </Button>
     </div>
 
     <header className="regions-answer" data-first-answer="regions">
-      <h2 className="section-title">{gap ? `${(gap > 0 ? left : right).name} leads ${(gap > 0 ? right : left).name} by ${formatRating(Math.abs(gap))} Power` : 'Equal Power'}</h2>
-      <p>Average Power of each region’s {counted}. Each bar is one seed’s lead and points to the stronger team.</p>
+      <h2 className="section-title">{unranked.length ? `${unranked.join(' and ')} ${unranked.length === 1 ? 'has' : 'have'} no ranked team to compare` : gap ? `${(gap > 0 ? left : right).name} leads ${(gap > 0 ? right : left).name} by ${formatRating(Math.abs(gap))} Power` : 'Equal Power'}</h2>
+      <p>Average Power of each region’s {counted}. {unranked.length ? (depth === 3 ? 'Without one, the published score is only a placeholder.' : '') : 'Each bar is one seed’s lead and points to the stronger team.'}</p>
     </header>
 
     <div className="region-pair">
@@ -468,8 +500,8 @@ const REGION_STATS: Array<{
 }> = [
   { label: 'Adjusted win rate', hint: 'International win rate after opponent strength. 50% means as expected.', better: 'higher', value: (region) => region.opponentAdjustedWinRate, sample: internationalSeries, unit: 'international series', format: formatRatio },
   { label: 'Wins vs expected', hint: 'International wins minus the wins the ratings expected.', better: 'higher', value: (region) => region.winsOverExpected, sample: internationalSeries, unit: 'international series', format: formatSignedDecimal },
-  { label: 'Best team', hint: 'Power of its strongest team.', better: 'higher', value: (region) => region.topTeamRating, sample: (region) => region.teamCount, unit: 'teams', format: formatRating },
-  { label: 'Average team', hint: 'Average Power of all its ranked flagship teams.', better: 'higher', value: displayRegionTotalTeamRating, sample: (region) => region.teamCount, unit: 'teams', format: formatRating },
+  { label: 'Best team', hint: 'Power of its strongest ranked team.', better: 'higher', value: (region) => region.topTeams.length ? region.topTeamRating : undefined, sample: (region) => region.topTeams.length, unit: 'teams', format: formatRating },
+  { label: 'Average team', hint: 'Average Power of all its ranked flagship teams.', better: 'higher', value: (region) => region.topTeams.length ? displayRegionTotalTeamRating(region) : undefined, sample: (region) => region.topTeams.length, unit: 'teams', format: formatRating },
   { label: 'Opponent strength', hint: 'Average Power of its international opponents. Context, not better or worse.', better: null, value: (region) => region.averageOpponentRating, sample: internationalSeries, unit: 'international series', format: formatRating },
   { label: 'International sample', hint: 'How much the region score rests on its own international games. More games give a higher share.', better: null, value: (region) => region.connectivity, sample: internationalSeries, unit: 'international series', format: formatRatio },
 ]
@@ -501,7 +533,7 @@ function RegionDossier({
     if (regionId) headingRef.current?.focus({ preventScroll: true })
   }, [regionId])
   if (!region) return null
-  const displayedTeams = teams.length > 0 ? teams : region.topTeams
+  const displayedTeams: RegionTeam[] = teams.length > 0 ? teams : region.topTeams.map((team) => ({ ...team, ranked: true }))
 
   return (
     <Panel
@@ -560,7 +592,7 @@ function RegionDossier({
           <DetailStat label="International" value={formatRecord(region.internationalWins, region.internationalLosses)} description={`${formatRatio(region.internationalWinRate)} won · Bo2 ties count half`} />
           <DetailStat label="Wins vs expected" value={formatSignedDecimal(region.winsOverExpected)} description="Against what the ratings expected" />
           <DetailStat label="Opponent Power" value={formatRating(region.averageOpponentRating)} description="Average international opponent" />
-          <DetailStat label="All-team average" value={formatRating(displayRegionTotalTeamRating(region))} description={formatCountWithUnit(region.teamCount, 'flagship team')} />
+          <DetailStat label="All ranked teams" value={region.topTeams.length ? formatRating(displayRegionTotalTeamRating(region)) : '—'} description={`Average of ${formatCountWithUnit(region.topTeams.length, 'team')}`} />
         </dl>
         <details className="border-t border-line p-3">
           <SectionSummary>Compared with other regions</SectionSummary>
@@ -587,7 +619,7 @@ function RegionDossier({
                 />
               ))}
             </ol>
-            <FieldStripKey subject={region.region} others="Other regions" />
+            <FieldStripKey subject={region.region} others="Other regions" ticks={regions.length < 10} />
           </div>
         </details>
 
@@ -598,15 +630,15 @@ function RegionDossier({
 
         <section className="grid gap-3 border-t border-line px-4 py-4 max-sm:px-3" aria-label={`${region.region} teams`}>
           <h3 className="group-title">Teams</h3>
-          <div className="grid max-h-[min(420px,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
+          <div className="grid max-h-[min(26.25rem,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
             {displayedTeams.length > 0 ? (
-              displayedTeams.map((team, index) => (
+              displayedTeams.map((team) => (
                 <div className="region-dossier-team grid grid-cols-[2.5rem_1.75rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-2 first:border-t-0 max-sm:gap-2" key={team.team}>
-                  <span className="text-sm text-muted">{team.rank ? `#${team.rank}` : `#${index + 1}`}</span>
+                  <span className="text-sm text-muted">{team.ranked && team.rank ? `#${team.rank}` : '—'}</span>
                   <TeamMark team={team.team} code={team.code} className="size-7" />
                   <div>
                     <b className="block text-sm text-text [overflow-wrap:anywhere]"><TeamLink team={team.team}>{team.team}</TeamLink></b>
-                    {team.code ? <small className="block text-xs text-muted">{team.code}</small> : null}
+                    {team.code || !team.ranked ? <small className="block text-xs text-muted">{[team.code, team.ranked ? '' : 'Not ranked in this scope'].filter(Boolean).join(' · ')}</small> : null}
                   </div>
                   <strong className="text-text tabular-nums">{formatRating(team.rating)}</strong>
                 </div>
@@ -708,9 +740,15 @@ function RegionMatchHistory({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-sm:px-3" aria-label={`${region.region} match history pagination`}>
               <span>{formatNumber(pageStart + 1)}–{formatNumber(pageStart + visibleRefs.length)} of {formatNumber(refs.length)}</span>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="icon" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>
+                <Button type="button" variant="outline" size="icon" onClick={() => {
+                  setPage(Math.max(1, currentPage - 1))
+                  focusIfLost(`[aria-label="Next ${region.region} match history page"]`)
+                }} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>
                 <span className="min-w-20 text-center font-semibold text-text">Page {currentPage} of {pageCount}</span>
-                <Button type="button" variant="outline" size="icon" onClick={() => setPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage === pageCount} aria-label={`Next ${region.region} match history page`}><ChevronRight /></Button>
+                <Button type="button" variant="outline" size="icon" onClick={() => {
+                  setPage(Math.min(pageCount, currentPage + 1))
+                  focusIfLost(`[aria-label="Previous ${region.region} match history page"]`)
+                }} disabled={currentPage === pageCount} aria-label={`Next ${region.region} match history page`}><ChevronRight /></Button>
               </div>
             </div>
           ) : null}
@@ -764,7 +802,7 @@ function RegionMatchRow({
         <span className="mt-1 block">Bo{summary.bestOf} · {match.games.length} {match.games.length === 1 ? 'game' : 'games'}</span>
       </div>
       <div className="min-w-0">
-        <p className="text-sm text-muted [overflow-wrap:anywhere]">{summary.event}</p>
+        <p className="text-sm text-muted [overflow-wrap:anywhere]">{formatEventName(summary.event)}</p>
         <div className="mt-1.5 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-sm">
           <strong className={cn('[overflow-wrap:anywhere]', teamAIsRegional && 'text-text')}>{summary.teamA.name}</strong>
           <span className="shrink-0 font-bold text-text tabular-nums">{summary.seriesWinsA}–{summary.seriesWinsB}</span>
@@ -839,6 +877,7 @@ function regionMatchSeries(matches: PublicMatchHistoryEntry[], teamNames: Set<st
 }
 
 function flagshipTeamsForRegion(region: RegionStrength, standings: RegionStanding[]): RegionTeam[] {
+  const ranked = new Set(region.topTeams.map((team) => team.team))
   return standings
     .filter((team) => isRegionPowerTeam(region, team))
     .slice()
@@ -848,6 +887,7 @@ function flagshipTeamsForRegion(region: RegionStrength, standings: RegionStandin
       code: team.code,
       rating: team.rating,
       rank: team.rank,
+      ranked: ranked.has(team.team),
     }))
 }
 

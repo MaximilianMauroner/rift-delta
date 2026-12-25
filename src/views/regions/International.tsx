@@ -4,7 +4,7 @@ import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
 import type { PublicMatchHistoryEntry, PublicTeamStanding } from '../../domains/rankings/types'
-import { formatDate } from '../../shared/display'
+import { formatDate, formatEventName } from '../../shared/display'
 import { plainError } from '../../shared/errors'
 import { isUnresolvedSeries } from '../matches/seriesOutcome'
 
@@ -49,10 +49,11 @@ export function International({ regions, standings, state, request }: Props) {
       wins: reversed ? last.seriesWinsB : last.seriesWinsA, losses: reversed ? last.seriesWinsA : last.seriesWinsB }]
   })
   if (!rows.length) return <p role="status">No completed cross-league series in this scope.</p>
-  return <Results key={catalog.generatedAt + catalog.filter.season} rows={rows} leagues={regions.map(r => r.region)} />
+  return <Results key={catalog.generatedAt + catalog.filter.season} rows={rows} regions={regions} />
 }
 
-function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
+function Results({ rows, regions }: { rows: Result[]; regions: RegionStrength[] }) {
+  const leagues = regions.map(region => region.region)
   const [event, setEvent] = useState('')
   const [pair, setPair] = useState(() => leagues.slice(0, 2))
   const events = [...new Set(rows.map(row => row.event))]
@@ -64,15 +65,21 @@ function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
     return { name, games, rate: games.length ? wins / games.length : -1 }
   }).sort((a, b) => b.rate - a.rate || b.games.length - a.games.length)
   const lead = table[0]
+  // Standings can count series that the match list does not have. Name them only for the full list.
+  const uncounted = matches === rows ? table.flatMap(({ name, games }) => {
+    const region = regions.find(entry => entry.region === name)!
+    const more = region.internationalWins + region.internationalLosses - games.length
+    return more > 0 ? [{ name, more }] : []
+  }) : []
   const selected = sides.find(row => row.a === pair[0] && row.b === pair[1]) ?? lead.games[0]
   const series = sides.filter(row => row.a === selected.a && row.b === selected.b)
   const pct = (rate: number) => rate < 0 ? '—' : Math.round(rate * 100) + '%'
   return <section className="intl-grid" aria-label="International series">
     <header data-first-answer="regions">
-      <h2 className="section-title">{table.filter(row => row.rate === lead.rate).map(row => row.name).join(' · ')} wins {pct(lead.rate)} of its international series</h2>
+      <h2 className="section-title">{table.filter(row => row.rate === lead.rate).map(row => row.name).join(' · ')} won {pct(lead.rate)} of its series in the match list</h2>
       <Select aria-label="International event" value={events.includes(event) ? event : ''} onChange={e => setEvent(e.target.value)}>
         <option value="">All events</option>
-        {events.map(name => <option key={name}>{name}</option>)}
+        {events.map(name => <option key={name} value={name}>{formatEventName(name)}</option>)}
       </Select>
     </header>
     <table aria-label="Cross-league series records">
@@ -94,10 +101,11 @@ function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
         <th>{pct(rate)}</th>
       </tr>)}</tbody>
     </table>
-    <small>{matches.length} completed series · Row vs column{matches.some(row => row.wins === row.losses) && ' · Draws count half'}</small>
+    <small>{matches.length} completed series in the match list · Row vs column{matches.some(row => row.wins === row.losses) && ' · Draws count half'}</small>
+    {uncounted.length > 0 && <small>Standings also count series that this list does not have: {uncounted.map(({ name, more }) => `${more} more for ${name}`).join(', ')}.</small>}
     <h3 className="subsection-title" aria-live="polite">{selected.a} vs {selected.b} · {series.length} series</h3>
     <ol className="intl-series">{series.map((row, i) => <li key={i} data-outcome={row.wins === row.losses ? 'even' : row.wins > row.losses ? 'win' : 'loss'}>
-      <small>{formatDate(row.date)}<span>{row.event}</span></small>
+      <small>{formatDate(row.date)}<span>{formatEventName(row.event)}</span></small>
       <span>{row.home}</span><b>{row.wins}–{row.losses}</b><span>{row.away}</span>
     </li>)}</ol>
   </section>

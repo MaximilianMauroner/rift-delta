@@ -211,7 +211,7 @@ export function PowerField({
       <details open={!phone}>
         <SectionSummary className="power-field__summary">Power field</SectionSummary>
         <div className="power-field__readout">
-          <strong>{formatNumber(teams.length)} teams</strong>
+          <strong>{formatNumber(teams.length)} {teams.length === 1 ? 'team' : 'teams'}</strong>
           {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}
         </div>
         <PowerFieldPlot

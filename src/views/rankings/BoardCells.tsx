@@ -52,7 +52,7 @@ export function RegionalStrengthTeaser({ regions, href }: { regions: RegionStren
         ))}
       </div>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-4 py-3 text-xs leading-[1.35] text-muted">
-        Average of each region’s top three eligible flagship teams.
+        Average of each region’s top three ranked teams.
         {href ? <a className="text-link min-h-6" href={href}>Open Regions</a> : null}
       </p>
     </details>

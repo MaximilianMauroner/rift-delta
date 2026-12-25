@@ -9,7 +9,7 @@ import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type GameRole, type GoldValue } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { interval, niceTicks, percent, points, VIZ } from './format'
+import { interval, niceTicks, percent, points, remPx, VIZ } from './format'
 
 const TABLE_MINUTES = [5, 10, 15, 20, 25, 30, 35]
 
@@ -117,7 +117,7 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
                     <ComposedChart data={data} margin={{ top: 6, right: 8, bottom: 2, left: 0 }}>
                       <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
                       <XAxis dataKey="minute" type="number" domain={[2, 40]} ticks={[10, 20, 30, 40]} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
-                      <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => points(value, 0).replace(' pp', '')} tickLine={false} width={34} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
+                      <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => points(value, 0).replace(' pp', '')} tickLine={false} width={remPx(2.125)} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
                       <ReferenceLine y={0} stroke="var(--muted)" strokeOpacity={0.7} />
                       <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                         const point = payload?.[0]?.payload as (typeof data)[number] | undefined

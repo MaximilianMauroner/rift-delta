@@ -46,7 +46,10 @@ export function useBoardDrag(onDrop: (item: DragItem, to: Spot) => void) {
   }, [])
 
   const place = useCallback(() => {
-    if (ghost.current) ghost.current.style.transform = `translate(${point.current.x + 12}px, ${point.current.y + 12}px)`
+    if (!ghost.current) return
+    // It stops at the right edge, so a phone's right-hand team still shows the whole name.
+    const x = Math.max(0, Math.min(point.current.x + 12, document.documentElement.clientWidth - ghost.current.offsetWidth))
+    ghost.current.style.transform = `translate(${x}px, ${point.current.y + 12}px)`
   }, [])
 
   /** Ref for the element that follows the pointer. */

@@ -1,4 +1,4 @@
-import { useChampionFocus } from './useChampionFocus'
+import { filterTrigger, focusIfLost, headingIn, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -33,7 +33,7 @@ function ChampionsContent({
   controls,
   routeState,
   listHeading,
-  focusedState,
+  focusedRef,
   batch,
   setBatch,
   onSelectChampion,
@@ -41,7 +41,7 @@ function ChampionsContent({
 }: {
   index: WindowIndex
   listHeading: RefObject<HTMLHeadingElement | null>
-  focusedState: RefObject<ChampionsRouteState>
+  focusedRef: RefObject<FocusedState>
   batch: TierBatch
   setBatch: (batch: TierBatch) => void
   rolling?: boolean
@@ -52,7 +52,7 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId, routeState.role)
   const championId = routeState.championId
-  useChampionFocus(routeState, focusedState, championId === null || detailState.status === 'ready', listHeading)
+  useChampionFocus(routeState, focusedRef, championId === null || detailState.status === 'ready', listHeading)
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
@@ -88,7 +88,10 @@ function ChampionsContent({
         <TooltipProvider>
           <RoleTierTable key={(routeState.allRoles ? '*' : routeState.role) + routeState.rank} index={index}
             role={routeState.allRoles ? '*' : routeState.role} search={search} batch={batch} setBatch={setBatch}
-            clearSearch={() => writeAddress(addressWithParam('find', null), 'replace')} onSelectChampion={onSelectChampion} />
+            clearSearch={() => {
+              writeAddress(addressWithParam('find', null), 'replace')
+              focusIfLost(() => document.querySelector<HTMLElement>('.ch-filters input[type=search]'))
+            }} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
@@ -103,6 +106,10 @@ function ChampionsContent({
           role={routeState.role}
           onSelectChampion={onSelectChampion}
           onBack={() => onBack(routeState.role)}
+          onViewPatch={period => {
+            focusedRef.current = { ...focusedRef.current, filter: 'Time period' }
+            writeAddress(addressWithParam('period', period), 'replace')
+          }}
         />
       ) : (
         <div className="ch-body">
@@ -113,7 +120,11 @@ function ChampionsContent({
             actions={
               <>
                 {detailState.status === 'error' ? (
-                  <Button type="button" variant="outline" onClick={retry}>
+                  <Button type="button" variant="outline" onClick={() => {
+                    // The champion's name takes focus once it has loaded.
+                    focusedRef.current = { role: routeState.role, championId: null }
+                    retry()
+                  }}>
                     <RefreshCw size={15} aria-hidden="true" />
                     Retry
                   </Button>
@@ -169,12 +180,12 @@ function currentList({ view }: ChampionsRouteState): TierList {
 
 export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
-  const { state: indexState, retry, controls, coverage, hasInventory, unavailable, rolling } = useChampionPeriod()
   const [visit, setVisit] = useState(0)
   const listHeading = useRef<HTMLHeadingElement>(null)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
-  const focusedState = useRef(routeState)
+  const focusedState = useRef<FocusedState>(routeState)
   const [batch, setBatch] = useState<TierBatch>({ key: '', count: 0 })
+  const { state: indexState, retry, controls, coverage, hasInventory, unavailable, rolling } = useChampionPeriod(filter => { focusedState.current = { ...focusedState.current, filter } })
 
   useEffect(() => {
     const sync = () => {
@@ -189,6 +200,15 @@ export function ChampionsRoute() {
       reset()
     }
   }, [])
+
+  // A period with no data shows only the filters, so the changed one takes its focus back here.
+  const empty = Boolean(unavailable)
+  useEffect(() => {
+    const { filter, ...opened } = focusedState.current
+    if (!empty || !filter) return
+    focusedState.current = opened
+    focusIfLost(() => filterTrigger(filter))
+  }, [empty])
 
   const index = indexState.status === 'ready' ? indexState.data : undefined
   const available = Object.keys(index?.rankTiers ?? {})
@@ -260,7 +280,7 @@ export function ChampionsRoute() {
                   role="alert"
                   title="Champion evidence could not be loaded"
                   actions={
-                    <Button type="button" variant="outline" onClick={retry}>
+                    <Button type="button" variant="outline" onClick={() => { retry(); focusIfLost(() => headingIn(document.querySelector('main'))) }}>
                       <RefreshCw size={15} aria-hidden="true" />
                       Retry
                     </Button>
@@ -274,7 +294,7 @@ export function ChampionsRoute() {
             <ChampionsContent
               key={visit}
               listHeading={listHeading}
-              focusedState={focusedState}
+              focusedRef={focusedState}
               batch={batch}
               setBatch={setBatch}
               rolling={rolling}

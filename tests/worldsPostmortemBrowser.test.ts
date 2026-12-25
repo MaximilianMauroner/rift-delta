@@ -290,8 +290,7 @@ test(
       await page.getByText('A style, not better or worse', { exact: true }).first().waitFor()
       await overview
         .getByRole('button', {
-          name: 'Open BET team report from Biggest gold swings after 15',
-          exact: true,
+          name: /BET .*Open BET team report$/,
         })
         .click()
       await page

@@ -1,9 +1,18 @@
 import { useState } from 'react'
 import { teamBrandingFor } from '../data/teamBranding'
+import { teamBranding } from '../data/teamBranding.generated'
 import { cn } from '../shared/utils'
 
 /** Below these widths a code of that length would drop under 11px, so the mark shows its first letter. */
 const HIDE_REST = ['', '', '@max-[0.875rem]:hidden', '@max-[1.25rem]:hidden', '@max-[1.75rem]:hidden']
+
+let namesByLowerCase: Map<string, string> | undefined
+
+/** A source may write a name in another case, such as GIANTX for GiantX. */
+function nameInOurCase(team: string) {
+  namesByLowerCase ??= new Map(Object.keys(teamBranding).map((name) => [name.toLowerCase(), name]))
+  return namesByLowerCase.get(team.toLowerCase()) ?? ''
+}
 
 export function TeamMark({
   team,
@@ -19,7 +28,7 @@ export function TeamMark({
   /** Marks too small for a code show its first letter when no logo loads. */
   fallback?: 'code' | 'initial'
 }) {
-  const branding = teamBrandingFor(team)
+  const branding = teamBrandingFor(team) ?? teamBrandingFor(nameInOurCase(team))
   const label = branding?.code ?? code ?? team.replace(/\s+/g, '').slice(0, 4).toUpperCase()
   const text = fallback === 'initial' ? label.slice(0, 1) : label
   // Bypass full-resolution copies cached before the icon-sized assets shipped.

@@ -43,7 +43,7 @@
 .style-comparison-head { text-align: right; }
 .style-reading { font-size: var(--type-sm); max-width: 74ch; color: var(--text); }
 .style-sample-note { padding-top: 4px; font-size: var(--type-xs); color: var(--text); }
-.style-radar { --radar-size: min(100% - 48px, 640px); position: relative; aspect-ratio: 1; width: var(--radar-size); margin: 0 auto; pointer-events: none; }
+.style-radar { --radar-size: min(100% - 48px, 40rem); position: relative; aspect-ratio: 1; width: var(--radar-size); margin: 0 auto; pointer-events: none; }
 .style-radar .style-axis { pointer-events: auto; }
 .style-plot { display: contents; }
 .style-radar-canvas { position: absolute; inset: 8.5714286%; }
@@ -232,6 +232,14 @@
 /* The three controls share the row at 320px instead of holding their wider minimums. */
 @media (max-width: 23.9375em) {
   .style-controls:not([data-scope="all"]) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr); }
+  /* "Percentile" stays whole. With a larger font the table is wider than the screen and scrolls. */
+  .style-table { --style-table-w: max(100cqw, 17.5rem); width: var(--style-table-w); }
+  .style-table[data-comparison="true"] { width: calc(2 * var(--style-table-w) - 6rem); }
+  .style-table :is(th, td) { padding-inline: 4px; }
+  .style-table .style-col-measure { width: 6rem; min-width: 6rem; }
+  .style-table .style-col-value { width: calc(var(--style-table-w) - 14.75rem); }
+  .style-table .style-col-percentile { width: 4.625rem; }
+  .style-table .style-col-games { width: 4.125rem; }
 }
 
 .style-discovery-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

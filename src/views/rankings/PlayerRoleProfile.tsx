@@ -121,7 +121,7 @@ export function PlayerRoleProfile({
                 midpoint="Median"
                 key={position.metric}
                 label={playerPerformanceMetrics[position.metric].label}
-                note={`${position.n} games`}
+                note={`${position.n} ${position.n === 1 ? 'game' : 'games'}`}
                 within={profile.league ? `in ${profile.league}` : 'in the field'}
                 subject={player.name}
                 subjectId={player.id}

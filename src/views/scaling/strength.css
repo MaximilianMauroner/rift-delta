@@ -1,4 +1,9 @@
 .strength-layout .scale-explorer .segmented-item { padding-inline: 1px; }
+/* Beside each other the icons leave no room for the role names. */
+@container part (max-width: 29.5rem) {
+  .scale-explorer .segmented-item { flex: 1 0 auto; padding-inline: 1px; }
+  .scale-explorer .segmented-item svg { display: none; }
+}
 .strength-layout .scale-row { grid-template-columns: minmax(6.25rem, 1fr) minmax(3rem, 1fr) 4rem; }
 .strength-layout .scale-row > :nth-child(2) { display: block; }
 .strength-layout .scale-row[data-slot="1"] .mini-curve { color: var(--second); }
@@ -11,3 +16,6 @@
 .strength-layout .scale-track + .scale-track .strength-status { color: var(--second); }
 .strength-divider { padding: 16px 8px 8px; color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .win-gap { font-weight: 600; font-variant-numeric: tabular-nums; }
+@container part (max-width: 14rem) {
+  .strength-layout .scale-row { grid-template-columns: minmax(0, 1fr) auto; }
+}

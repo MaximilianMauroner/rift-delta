@@ -7,6 +7,7 @@ import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champio
 import type { Role } from '../../domains/champions/types'
 import { championName } from '../../domains/coach/catalog'
 import { formatPct, formatSignedPp } from '../champions/format'
+import { counted } from './count'
 import type { ChampionPool } from './storage'
 
 const record = z.object({ games: z.int().positive(), wins: z.int().nonnegative() })
@@ -48,7 +49,9 @@ export function ProfileInsights({ history, index, pool }: {
   const allInPool = report.observations.every(row => championIds.includes(row.champion))
   const remoteBans = allInPool ? remote.recommendedPoolBans?.map(Number).filter(id => id > 0 && !championIds.includes(id)) : undefined
   const name = (id: number) => index?.champions[id]?.name ?? championName(id)
-  const result = (row: z.infer<typeof record>) => formatPct(row.wins / row.games) + ' · ' + row.games + ' games'
+  const result = (row: z.infer<typeof record>) => formatPct(row.wins / row.games) + ' · ' + counted(row.games, 'game')
+  // Only opponents who held the player below the expected rate are hard; one that rounds to 0.0 pp is not.
+  const hardest = report.matchups.filter(row => row.aboveExpected != null && row.aboveExpected < -.0005)
   const poolHint = pool.length ? 'Too few comparable games.' : 'Add champions to your pool to compare results.'
   function results(rows: typeof report.strength, opponent = false) {
     const estimate = (id: number) => opponent
@@ -56,7 +59,7 @@ export function ProfileInsights({ history, index, pool }: {
       : remote.championStrength?.find(row => row.champion === id)?.adjustedStrength
     return rows.slice(0, 5).map(row => <li key={row.championId}>
       <b>{name(row.championId)}</b><span>{result(row)}<small>{row.aboveExpected == null ? 'No matching baseline' :
-        formatSignedPp(row.aboveExpected) + ' vs expected · ' + row.comparable + ' games'}</small>
+        formatSignedPp(row.aboveExpected) + ' vs expected · ' + counted(row.comparable, 'game')}</small>
         {row.comparable === row.games && estimate(row.championId) != null && <small>Model strength {formatPct(estimate(row.championId)!)}</small>}
       </span>
     </li>)
@@ -64,11 +67,13 @@ export function ProfileInsights({ history, index, pool }: {
   return <div className="pool-insights">
     <section>
       <h2>Opponent-adjusted strength</h2>
-      <p>Results above the expected win rate against the opposing role’s champion in the same patch, region and queue.</p>
+      <p>Your win rate compared with the expected win rate against the opposing role’s champion in the same patch, region and queue.</p>
       <ul>{results(report.strength)}</ul>
       <h3>Hardest matchups</h3>
-      <ul>{results(report.matchups, true)}</ul>
-      {!report.matchups.length && <p>No matched lane opponents.</p>}
+      <ul>{results(hardest, true)}</ul>
+      {!hardest.length && <p>{!report.matchups.length ? 'No matched lane opponents.'
+        : report.matchups.every(row => row.aboveExpected == null) ? 'No lane opponent has a matching baseline.'
+        : 'No lane opponent held you below the expected win rate.'}</p>}
     </section>
     <section>
       <h2>Suggested bans for your pool</h2>
@@ -82,7 +87,7 @@ export function ProfileInsights({ history, index, pool }: {
       <p>Review games with at least three deaths per ten minutes twice in a row on the same pick and role. Check how often you stayed below that rate afterward.</p>
       <ul>{report.mistakes.map(row => <li key={row.championId + row.role}><b>{name(row.championId)} · {ROLE_LABELS[row.role as Role] ?? row.role}</b>
         {row.opportunities ? row.improved + ' of ' + row.opportunities + ' below' : 'Awaiting follow-up'}</li>)}</ul>
-      {remote.recurringMistakes?.map(row => <p key={row.pattern}>{row.pattern} · {row.games} games</p>)}
+      {remote.recurringMistakes?.map(row => <p key={row.pattern}>{row.pattern} · {counted(row.games, 'game')}</p>)}
       {!report.mistakes.length && !remote.recurringMistakes?.length && <p>{matches.some(m => m.participants[m.selfIndex].deaths != null) ? 'No repeated death pattern.' : 'Death counts unavailable in this history.'}</p>}
     </section>
     <section>

@@ -1,11 +1,13 @@
 import { activeHistory, coachMatches } from '../pool/storage'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useResource } from '../../browser/useResource'
 import { SectionHead } from '../../components/matchday'
 import { Select } from '../../components/ui/select'
 import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
-import { formatInt, formatPct } from './format'
+import { formatCount, formatPct } from './format'
+import { focusAfterRemoval } from '../../browser/focus'
+import { focusIfLost, headingIn } from './useChampionFocus'
 import type { Selection, useSetup } from './setup'
 import { resolveSetupAsset, type SetupAssetKind } from '../../browser/branding/coachIcons'
 import {
@@ -31,12 +33,21 @@ function DraftContext({ context, change, index, championId }: ContextProps & { c
     const group = context[key]
     return <div>
       <label>{label}
-        <Select aria-label={label} value="" disabled={group.length >= 4} onChange={event => change({ ...context, [key]: [...group, Number(event.target.value)] })}>
+        <Select aria-label={label} value="" disabled={group.length >= 4} onChange={event => {
+          const team = event.currentTarget.closest('div')
+          change({ ...context, [key]: [...group, Number(event.target.value)] })
+          // The fourth champion disables this select.
+          focusIfLost(() => team?.querySelector<HTMLElement>('button:last-of-type'))
+        }}>
           <option value="">Add champion</option>{options()}
         </Select>
       </label>
-      {group.map(id => <button key={id} type="button" aria-label={'Remove ' + name(id)}
-        onClick={() => change({ ...context, [key]: group.filter(other => other !== id), aheadEnemy: context.aheadEnemy === id ? undefined : context.aheadEnemy })}>{name(id)} ×</button>)}
+      {group.map((id, i) => <button key={id} type="button" data-remove aria-label={'Remove ' + name(id)}
+        onClick={event => {
+          const team = event.currentTarget.closest('div')
+          change({ ...context, [key]: group.filter(other => other !== id), aheadEnemy: context.aheadEnemy === id ? undefined : context.aheadEnemy })
+          focusAfterRemoval(team, i, team?.querySelector('select'))
+        }}>{name(id)} ×</button>)}
     </div>
   }
   return <div className="build-context" role="group" aria-label="Draft">
@@ -74,7 +85,7 @@ function Evidence({ pick }: { pick: Recommendation }) {
     {confidence !== 'Descriptive' && <>
       <span className="build-confidence" data-level={confidence}>{confidence}</span>
       <small>Adjusted ΔWR {pick.adjustedPp! > 0 && '+'}{pick.adjustedPp} pp · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {interval?.join(' to ')} pp</small>
-      <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatInt(Math.round(pick.effectiveGames)) + ' effective games'}</small>
+      <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatCount(Math.round(pick.effectiveGames), 'effective game')}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
       {confidence === 'Toss-up' && <small>Popular options are statistically indistinguishable within 3 pp</small>}
       {pick.slot === 'builds' && <small>Compared from purchase {pick.firstDifference}, the first difference. Unfinished games included.</small>}
@@ -104,6 +115,12 @@ function ChoiceName({ slot, name, patch, iconsOnly = false }: { slot: Slot; name
     </span>
     {label ? <span className="build-choice-name">{label}{label !== name && <span className="sr-only"> ({name})</span>}</span> : <span className="sr-only">{name}</span>}
   </span>
+}
+
+/** The reset buttons leave with what they reset, so focus goes to their section's heading. */
+function headingAfter(event: MouseEvent<HTMLElement>) {
+  const head = event.currentTarget.closest<HTMLElement>('.md-section-head')
+  focusIfLost(() => headingIn(head))
 }
 
 const MAX_SWAPS = 3
@@ -169,7 +186,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
     const changed = !pins[slot] && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
     return <div className="build-pick" data-changed={Boolean(changed)} aria-live="polite">
       {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
-      {played && <small title={formatInt(played.games) + ' games'}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${played.games} ${played.games === 1 ? 'game' : 'games'}`}</small>}
+      {played && <small title={formatCount(played.games, 'game')}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${formatCount(played.games, 'game')}`}</small>}
       {changed && <strong>Changed</strong>}
       {pins[slot] && <strong>Your pick</strong>}
       {pick && chosen === pick.option && <Evidence pick={pick} />}
@@ -200,7 +217,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   return <>
     <SectionHead level={2} title="Builds and runes" action={<>
       {available && <TextSwitch pressed={alternatives} onClick={() => setAlternatives(!alternatives)}>Alternatives</TextSwitch>}
-      {context !== emptyContext && <TextButton onClick={() => setContext(emptyContext)}>Reset context</TextButton>}
+      {context !== emptyContext && <TextButton onClick={event => { setContext(emptyContext); headingAfter(event) }}>Reset context</TextButton>}
       {scope}
     </>} />
     {!available ? <>
@@ -221,7 +238,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
         </details>
       </section>
       <section className="build-phase" aria-label="In game">
-        <SectionHead level={3} title="In game" action={swapped && <TextButton onClick={() => setPins(pregame.pins)}>Reset swaps</TextButton>} />
+        <SectionHead level={3} title="In game" action={swapped && <TextButton onClick={event => { setPins(pregame.pins); headingAfter(event) }}>Reset swaps</TextButton>} />
         <GameContext context={context} change={setContext} index={index} />
         <ol className="build-timeline">
           {rows.filter(row => STEPS[row.slot]).map(row => <li key={row.slot} data-slot-kind={row.slot}>

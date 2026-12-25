@@ -1,6 +1,6 @@
 .skip-link {
   position: fixed;
-  top: -64px;
+  bottom: 100%;
   left: 12px;
   z-index: 80;
   padding: 12px 16px;
@@ -11,6 +11,7 @@
 }
 .skip-link:focus-visible {
   top: 12px;
+  bottom: auto;
 }
 
 .bug-find {
@@ -612,9 +613,10 @@ div:has(> .site-rail) {
   line-height: 1.55;
 }
 /* While a placeholder is on screen the footer waits just below the window.
-   Beside a short placeholder it showed first and then jumped away. */
-.app-main:has([aria-busy="true"]) { min-height: calc(100dvh + 12rem); }
-.app-main:has([aria-busy="true"]) > .app-footer { position: sticky; top: 100%; }
+   Beside a short placeholder it showed first and then jumped away. A panel
+   that only marks its content as stale is no placeholder and has no status role. */
+.app-main:has([role="status"][aria-busy="true"]) { min-height: calc(100dvh + 12rem); }
+.app-main:has([role="status"][aria-busy="true"]) > .app-footer { position: sticky; top: 100%; }
 .app-footer a {
   display: inline-flex;
   min-width: 1.5rem;

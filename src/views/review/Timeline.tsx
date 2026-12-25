@@ -78,8 +78,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
     <div className="ml-11 mr-4 flex justify-between text-xs text-muted">
       {[0, 0.25, 0.5, 0.75, 1].map(f => <span key={f}>{clock(Math.round(end * f))}</span>)}
     </div>
-    {/* 8px wider than the chart on each side, half a thumb, so the thumb's centre meets the cursor. */}
-    <input className="ml-9 w-[calc(100%-44px)]" type="range" min={0} max={end} value={current.second}
+    <div className="ml-11 mr-4"><input className="review-slider" type="range" min={0} max={end} value={current.second}
       aria-label="Inspect timeline" aria-valuetext={clock(current.second) + ' ' + percent(probability(current.blueProb))}
       onChange={e => inspect(+e.target.value)}
       onKeyDown={event => {
@@ -87,7 +86,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
         if (!step || event.metaKey || event.ctrlKey || event.altKey) return
         event.preventDefault()
         setIndex(Math.min(points.length - 1, Math.max(0, selected + step)))
-      }} />
+      }} /></div>
     {alternative && <p className="text-sm">Simulation difference at {clock(current.second)} · {signed(100 * (probability(alternative.blueProb) - probability(current.blueProb)))} pp</p>}
     {table && <div className="max-h-80 overflow-auto">
       <Table aria-label={side + ' win probability timeline'}>

@@ -114,6 +114,11 @@
   .ch-filter-trigger:last-of-type svg:first-child { display: none; }
   .ch-role-tabs button { font-size: var(--type-2xs); }
 }
+/* Large text on a phone: the roles take two rows. */
+@container champion-filters (max-width: 15rem) {
+  .ch-role-tabs { flex-wrap: wrap; }
+  .ch-role-tabs button { flex: 1 1 30%; }
+}
 @media (max-width: 23.9375em) {
   .ch-filter-grid button { font-size: var(--type-caption); padding: 0 2px; }
 }
@@ -157,12 +162,21 @@
   .ch-tier .ch-sort-note { font-size: var(--type-2xs); }
 }
 /* Champion page: one header with the numbers, then dark panels that hold raised cards, as in Draft. */
+.ch-detail { container: champion / inline-size; }
 .ch-detail-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 16px var(--page-x) 12px; }
 .ch-detail .ch-hero { margin: 0 var(--page-x); padding: 20px; border-radius: var(--r-xl); background: var(--raised); }
 .ch-hero .md-head-media { border-radius: var(--r-xl); background: var(--sunk); }
 .ch-hero .md-head-title { font-size: var(--type-hero); font-stretch: var(--title-stretch); font-weight: 700; letter-spacing: var(--tracking-title); text-transform: none; }
 .ch-hero .segmented { margin-top: 12px; background: var(--sunk); }
 .ch-hero .md-rail { align-items: flex-start; }
+/* Portrait, role tabs and four numbers share one line only when all of them fit. */
+@container champion (max-width: 71rem) {
+  .ch-hero.md-head { grid-template-columns: auto minmax(0, 1fr); }
+  .ch-hero .md-rail { grid-column: 1 / -1; margin-top: 16px; }
+}
+@container champion (max-width: 45rem) {
+  .ch-hero .setup-roles > .segmented-item { gap: 4px; padding-inline: 8px; }
+}
 .ch-hero .md-rail-stat dd { display: flex; align-items: flex-end; min-height: var(--type-display); font-weight: 700; color: var(--curve); }
 .ch-hero .md-rail-stat small { display: block; font-size: var(--type-caption); }
 .ch-stack, .ch-side { display: grid; align-content: start; gap: 16px; min-width: 0; }
@@ -472,7 +486,7 @@
 .ch-detail .ch-pair[data-thin] { display: flex; justify-content: space-between; }
 .ch-pair .md-haze { background: linear-gradient(var(--muted),var(--muted)) center/1px 100% no-repeat, linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat; }
 .ch-pair .md-haze .md-haze-open { border-radius: var(--r-pill); top: 4px; bottom: 4px; background: color-mix(in srgb,var(--curve) 55%,transparent); }
-.ch-pair .md-haze .md-haze-point { top: 2px; bottom: 2px; width: 0.75rem; margin-left: -6px; border-radius: 50%; background: var(--curve); }
+.ch-pair .md-haze .md-haze-point { top: 2px; bottom: 2px; width: 0.75rem; margin-left: 0; transform: translateX(-50%); border-radius: 50%; background: var(--curve); }
 .ch-pair-stats { text-align: right; color: var(--curve); font-size: var(--type-sm); }
 .ch-pair-stats summary { cursor: pointer; padding-block: 8px; }
 .ch-pair-stats[open] { grid-column: 1/-1; }
@@ -510,24 +524,33 @@
 .ch-length-key span { display: inline-flex; align-items: center; gap: 6px; }
 .ch-length-key span::before { content: ''; width: 1.125rem; border-top: 2px dashed var(--muted); }
 .ch-length-key span + span::before { border: 0; height: 10px; background: var(--curve); opacity: .3; border-radius: var(--r-xs); }
-.ch-length-plot { display: flex; position: relative; height: 13.125rem; margin: 32px 0 40px 32px; }
+/* The gutters hold text, so they grow with it. */
+.ch-length-plot { --axis: 2rem; --foot: 2.5rem; display: flex; position: relative; height: 13.125rem; margin: var(--axis) 0 var(--foot) var(--axis); }
 .ch-length-plot svg { position: absolute; width: 100%; height: 100%; color: var(--curve); }
 .ch-length-plot line { vector-effect: non-scaling-stroke; }
-.ch-length-grid { position: absolute; left: -32px; right: 0; display: flex; align-items: center; gap: 6px; transform: translateY(-50%); font-size: var(--type-2xs); }
+.ch-length-grid { position: absolute; left: calc(-1 * var(--axis)); right: 0; display: flex; align-items: center; gap: 6px; transform: translateY(-50%); font-size: var(--type-2xs); }
 .ch-length-grid::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .ch-length-plot button { flex: 1; position: relative; border-radius: var(--r-lg); cursor: pointer; }
 .ch-length-plot button[aria-pressed=true] { background: color-mix(in srgb, var(--curve) 8%, transparent); color: var(--text); }
 .ch-length-plot :is(b, button span) { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
 .ch-length-plot button span { top: calc(100% + 9px); font-size: var(--type-caption); }
-.ch-length-plot b { color: var(--text); text-shadow: 0 0 3px var(--surface), 0 0 5px var(--surface); line-height: 1rem; margin-top: -28px; }
-.ch-length-plot b::after { content: ''; position: absolute; left: 50%; top: 28px; transform: translate(-50%, -50%); width: 9px; height: 9px; border-radius: 50%; background: var(--curve); box-shadow: 0 0 0 2px var(--surface); }
+.ch-length-plot b { color: var(--text); text-shadow: 0 0 3px var(--surface), 0 0 5px var(--surface); line-height: 1rem; margin-top: calc(-1lh - 12px); }
+.ch-length-plot b::after { content: ''; position: absolute; left: 50%; top: calc(1lh + 12px); transform: translate(-50%, -50%); width: 9px; height: 9px; border-radius: 50%; background: var(--curve); box-shadow: 0 0 0 2px var(--surface); }
 .ch-length-plot [aria-pressed=true] b::after { background: var(--text); box-shadow: 0 0 0 4px var(--active); }
+/* Large text on a phone: only the chosen point names its rate, and the windows take two lines. */
+.ch-length { container: length / inline-size; }
+@container length (max-width: 15rem) {
+  .ch-length-plot { --foot: 4rem; }
+  .ch-length-plot button { min-width: 0; }
+  .ch-length-plot button:not([aria-pressed=true]) b { color: transparent; text-shadow: none; }
+  .ch-length-plot button:nth-of-type(even) span { top: calc(100% + 9px + 1lh); }
+}
 .ch-length-readout { padding-top: 12px; border-top: 1px solid var(--line); }
 .ch-length-readout strong { color: var(--text); }
 @media (max-width: 39.9375em) {
   .ch-length-card, .ch-length-plot button span { font-size: var(--type-2xs); }
   .ch-length-plot { height: 9.6875rem; }
-  .ch-detail .md-rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ch-detail .md-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.75rem, 1fr)); gap: 8px; }
   .ch-detail .md-rail .md-rail-stat dd { min-height: 0; font-size: var(--type-lg); }
   .ch-detail .ch-hero, .ch-panel { padding: 12px; }
   .ch-hero .md-rail-stat small { font-size: var(--type-2xs); }
@@ -692,6 +715,7 @@
   .ch-relations { margin-block: 0 6px; }
   .ch-pairs > .md-section-head:first-child { margin: 0; min-height: 0; }
   .ch-pairs > .md-section-head:first-child :is(h2,.md-section-note) { position: absolute; clip-path: inset(50%); }
+  .ch-pairs > .md-section-head:first-child:has(.ch-confidence) { margin-bottom: 8px; }
   .ch-pairs .ch-panel-controls { gap: 6px 8px; }
   .ch-pairs .ch-scale-note { margin: 4px 0; }
   .ch-pairs .md-section-head { margin: 8px 0; }

@@ -1,5 +1,5 @@
 import { TooltipProvider } from '../../components/ui/tooltip'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { History, Zap } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../../domains/rankings/types'
 import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
@@ -20,6 +20,7 @@ import { LoadingState } from '../../components/ui/loading'
 import { currentQuery, queryInt, queryParam, useQuerySync } from '../../browser/navigation'
 import { groupedMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
 import { SeriesList, type MatchSeries } from './SeriesLedger'
+import { useFocusHandoff } from './useFocusHandoff'
 import './matches.css'
 import { plainError } from '../../shared/errors'
 
@@ -56,6 +57,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   const [resultsHeight, setResultsHeight] = useState(0)
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const headingId = useId()
+  const handOffFocus = useFocusHandoff(() => document.getElementById(headingId)
+    ?? (state.status === 'loading' ? null : document.querySelector<HTMLElement>('.md-data-state-actions button')))
   const catalog = state.status === 'ready' ? state.data.catalog : undefined
   const refs = useMemo(() => catalog?.series ?? [], [catalog])
   const eventGroups = useMemo(() => groupedMatchEvents(refs, view.league), [refs, view.league])
@@ -145,7 +148,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
     setView((current) => ({ ...current, ...patch, scopeKey, ...(resetPage ? { page: 1 } : {}) }))
   }
 
-  function clearFilters() {
+  function clearFilters(event: MouseEvent<HTMLElement>) {
+    handOffFocus(event)
     onSearchChange('')
     if (archiveYear && archiveYear !== 'All') onYearChange?.('All')
     update({ league: 'All', event: 'All' })
@@ -177,7 +181,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
           <DataState
             icon={<History size={26} aria-hidden="true" />}
             title="Match ledger unavailable"
-            action={<Button type="button" variant="outline" onClick={() => onRequestPages([1])}>Retry</Button>}
+            action={<Button type="button" variant="outline" onClick={(event) => { handOffFocus(event); onRequestPages([1]) }}>Retry</Button>}
           >
             {plainError(state.message)}
           </DataState>
@@ -216,7 +220,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
             ))}
           </Select>
         </label>
-        {yearActive && onYearChange ? <Button variant="outline" className="matches-year" onClick={() => onYearChange('All')} aria-label={`Show every calendar year, not only ${archiveYear}`}>Played in {archiveYear} <span aria-hidden="true">×</span></Button> : null}
+        {yearActive && onYearChange ? <Button variant="outline" className="matches-year" onClick={(event) => { handOffFocus(event); onYearChange('All') }} aria-label={`Show every calendar year, not only ${archiveYear}`}>Played in {archiveYear} <span aria-hidden="true">×</span></Button> : null}
         {search.trim() ? <p className="matches-search-note text-xs text-muted">Teams matching “{search.trim()}”</p> : null}
         {filtersActive ? <Button className="matches-clear" variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
       </div>
@@ -251,7 +255,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
               <Alert className="m-4 w-auto">
                 {plainError(pageFailure.message)}
-                {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={() => onRequestPages(neededPages)}>Retry</Button> : null}
+                {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={(event) => { handOffFocus(event); onRequestPages(neededPages) }}>Retry</Button> : null}
               </Alert>
             ) : null}
           </TooltipProvider>

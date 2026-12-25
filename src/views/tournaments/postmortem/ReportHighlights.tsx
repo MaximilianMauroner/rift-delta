@@ -6,6 +6,7 @@ import {
   type HighlightUnit,
 } from '../../../domains/rankings/report-highlights'
 import { formatDate } from '../../../shared/display'
+import { reportStage } from './reportStage'
 import type { TournamentReport } from '../../../domains/rankings/tournament-reports'
 
 const FORMATS: Record<HighlightUnit, (value: number) => string> = {
@@ -29,7 +30,7 @@ function describe(subject: HighlightSubject, report: TournamentReport): { label:
       const loser = subject.winnerId === a ? b : a
       const teams = subject.winnerId ? `${code(subject.winnerId)} beat ${code(loser)}` : `${code(a)} vs ${code(b)}`
       const holder = subject.holderId && subject.holderId !== subject.winnerId ? `${code(subject.holderId)}, in ${teams}` : teams
-      return { label: holder, date: subject.date, phase: subject.phase }
+      return { label: holder, date: subject.date, phase: reportStage(report, subject.phase) }
     }
     case 'team':
       return { label: report.teams.find((team) => team.id === subject.teamId)?.name ?? subject.teamId }

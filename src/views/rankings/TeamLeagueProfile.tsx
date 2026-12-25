@@ -53,7 +53,7 @@ export function TeamLeagueProfile({
           )
         })}
       </ol>
-      <FieldStripKey subject={subject} others={`Other ${team.league} teams`}>
+      <FieldStripKey subject={subject} others={`Other ${team.league} teams`} ticks={profile.positions.every((position) => position.field.length < 10)}>
         <span>Teams need {TEAM_FIELD_MIN_MATCHES} series to count.</span>
       </FieldStripKey>
     </section>

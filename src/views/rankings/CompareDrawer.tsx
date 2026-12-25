@@ -4,25 +4,8 @@ import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { Select } from '../../components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { RegionStrength } from '../../domains/rankings/read'
-
-export type CompareColumn = {
-  id: string
-  name: string
-  sub?: string
-  badge?: ReactNode
-  /** Chart colour for this entity, from its league. */
-  color?: string
-}
-
-export type CompareRow<E> = {
-  key: string
-  label: string
-  cell: (entity: E) => ReactNode
-  score?: (entity: E) => number
-  better?: 'high' | 'low'
-}
+import { CompareTable, type CompareColumn, type CompareRow } from './CompareTable'
 
 export type CompareDrawerProps<E> = {
   open: boolean
@@ -89,11 +72,14 @@ type RegionCompareDrawerProps = CompareDrawerProps<RegionStrength> & {
   onChange: (selection: RegionStrength[]) => void
 }
 
+const ignore = () => {}
+
 export function RegionCompareDrawer(latest: RegionCompareDrawerProps) {
   // Closing clears the comparison at once, so the sheet slides out with what it last showed.
   const [shown, setShown] = useState(latest)
   if (latest.open && shown !== latest) setShown(latest)
-  const { regions, onChange, ...props } = latest.open ? latest : { ...shown, open: false }
+  // The sheet that slides out only shows. Its controls would act on a comparison that is already closed.
+  const { regions, onChange, ...props } = latest.open ? latest : { ...shown, open: false, onChange: ignore, onClose: ignore, onRemove: ignore }
   const { entities } = props
   function choose(index: number, name: string) {
     const region = regions.find((entry) => entry.region === name)
@@ -126,91 +112,4 @@ export function RegionCompareDrawer(latest: RegionCompareDrawerProps) {
       ))}
     </div>
   } />
-}
-
-/** One column per entity and one row per measure. A unique best value carries a Best mark. */
-export function CompareTable<E>({
-  entities,
-  columns,
-  rows,
-  onRemove,
-}: {
-  entities: E[]
-  columns: CompareColumn[]
-  rows: CompareRow<E>[]
-  onRemove: (id: string) => void
-}) {
-  return (
-    <Table
-      containerClassName="max-w-full rounded-md border border-line [contain:paint] [overscroll-behavior-x:contain]"
-      className="compare-table w-full border-collapse"
-      data-compare-count={columns.length}
-    >
-      <TableHeader>
-        <TableRow>
-          <TableHead aria-label="Metric" />
-          {columns.map((column) => (
-            <TableHead key={column.id}>
-              <div className="compare-entity-heading">
-                <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-text">
-                  {column.badge}
-                  <b>{column.name}</b>
-                </span>
-                <div className="flex min-w-0 items-center justify-between gap-1">
-                  {column.sub ? <small className="text-xs text-muted">{column.sub}</small> : null}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-auto rounded-md"
-                    onClick={() => onRemove(column.id)}
-                    aria-label={`Remove ${column.name} from comparison`}
-                    title={`Remove ${column.name}`}
-                  >
-                    <X size={14} aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row) => {
-          const best = bestIds(entities, columns, row)
-          return (
-            <TableRow key={row.key}>
-              <TableHead scope="row">{row.label}</TableHead>
-              {entities.map((entity, index) => (
-                <TableCell key={columns[index].id} className={best.has(columns[index].id) ? 'best' : ''}>
-                  {row.cell(entity)}
-                  {best.has(columns[index].id) ? (
-                    <span className="ml-2 text-xs font-semibold text-up">
-                      Best<span className="sr-only"> {row.label.toLowerCase()} value</span>
-                    </span>
-                  ) : null}
-                </TableCell>
-              ))}
-            </TableRow>
-          )
-        })}
-      </TableBody>
-    </Table>
-  )
-}
-
-function bestIds<E>(entities: E[], columns: CompareColumn[], row: CompareRow<E>) {
-  const ids = new Set<string>()
-  if (!row.score || entities.length < 2) return ids
-  const scored = entities.map((entity, index) => ({ id: columns[index].id, value: row.score!(entity) }))
-  const valid = scored.filter((entry) => Number.isFinite(entry.value))
-  if (valid.length < 2) return ids
-  const target =
-    row.better === 'low'
-      ? Math.min(...valid.map((entry) => entry.value))
-      : Math.max(...valid.map((entry) => entry.value))
-  const winners = valid.filter((entry) => entry.value === target)
-  if (winners.length !== 1) return ids
-  ids.add(winners[0].id)
-  return ids
 }

@@ -27,12 +27,14 @@ export function measureStatus(measure: StyleMeasure) {
     case 'ok': return `${ordinal(measure.percentile)} percentile`
   }
 }
+/** A label inside a sentence. An acronym such as CS keeps its capitals. */
+const inSentence = (label: string) => label.replace(/^[A-Z](?![A-Z])/, first => first.toLowerCase())
 export function profileReading(measures: StyleMeasure[], compare?: StyleMeasure[], compareName?: string) {
   const ranked = measures.filter(m => m.metric.axis && m.percentile !== null).sort((a, b) => b.percentile! - a.percentile!)
   if (!ranked.length) return 'No percentile is available. Select a measure to see its value, coverage and sample limit.'
   const high = ranked.filter(m => m.percentile! >= 75).slice(0, 2)
   const low = ranked.filter(m => m.percentile! <= 25).slice(-2).reverse()
-  const list = (rows: StyleMeasure[]) => rows.map(m => `${m.metric.label.toLowerCase()} (${ordinal(m.percentile!)})`).join(' and ')
+  const list = (rows: StyleMeasure[]) => rows.map(m => `${inSentence(m.metric.label)} (${ordinal(m.percentile!)})`).join(' and ')
   const parts = []
   if (high.length) parts.push(`Furthest out are ${list(high)}.`)
   if (low.length) parts.push(`Closest to the centre are ${list(low)}.`)
@@ -42,7 +44,12 @@ export function profileReading(measures: StyleMeasure[], compare?: StyleMeasure[
       const c = compare.find(c => c.metric.key === m.metric.key)
       return m.metric.axis && m.percentile !== null && c?.percentile != null ? [{ measure: m, gap: m.percentile - c.percentile }] : []
     }).sort((a, b) => Math.abs(b.gap) - Math.abs(a.gap)).slice(0, 2)
-    if (gaps.length) parts.push(`Largest gaps to ${compareName} are ${gaps.map(g => `${g.measure.metric.label.toLowerCase()} (${g.gap > 0 ? '+' : '−'}${Math.abs(g.gap)} points)`).join(' and ')}.`)
+    if (gaps.length) parts.push(`Largest gaps to ${compareName} are ${gaps.map(g => `${inSentence(g.measure.metric.label)} (${g.gap > 0 ? '+' : '−'}${Math.abs(g.gap)} points)`).join(' and ')}.`)
   }
   return parts.join(' ')
+}
+/** Names the profile, or pair of profiles, an address shows. Null when it shows the list. */
+export function stylePairKey(query: URLSearchParams) {
+  const [a, b] = query.get('view') === 'team' ? ['ta', 'tb'] : ['pa', 'pb']
+  return query.get(a) ? `${query.get(a)}~${query.get(b) ?? ''}` : null
 }

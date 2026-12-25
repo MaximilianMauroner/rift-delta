@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { focusNextRemoval } from '../../browser/focus'
 import type { ReactNode } from 'react'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { estimatePublicMatchup, type PublicMatchupModel } from '../../domains/rankings/read'
@@ -66,7 +67,11 @@ export function CompareDock({
               variant="ghost"
               size="icon-xs"
               className="shrink-0 hover:text-text"
-              onClick={() => onRemove(entity.id)}
+              data-remove
+              onClick={(event) => {
+                focusNextRemoval(event.currentTarget, event.currentTarget.closest('[role=region]'))
+                onRemove(entity.id)
+              }}
               aria-label={`Remove ${entity.name}`}
             >
               <X aria-hidden="true" />

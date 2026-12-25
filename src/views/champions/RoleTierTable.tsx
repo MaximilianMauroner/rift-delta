@@ -1,4 +1,4 @@
-import { championFocusKey } from './useChampionFocus'
+import { championFocusKey, focusIfLost } from './useChampionFocus'
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { memo, useCallback, useMemo, useState } from 'react'
@@ -18,7 +18,7 @@ import {
 import { PHONE_QUERY } from '../../shared/breakpoints'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
-import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
+import { RATE_AXIS, formatCount, formatInt, formatInterval, formatPct } from './format'
 import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
@@ -80,11 +80,12 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
               actions={
                 <>
                   {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
-                  {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={onShowLowSample}>Include {lowSampleCount} low-sample picks</Button> : null}
+                  {/* A search already covers low-sample picks. */}
+                  {!search.trim() && !showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={onShowLowSample}>Include {formatCount(lowSampleCount, 'low-sample pick')}</Button> : null}
                 </>
               }
             >
-              {formatInt(totalRoleRows)} champion picks were observed in {roleLabel} on patch {patch}.
+              {formatCount(totalRoleRows, 'champion pick')} {totalRoleRows === 1 ? 'was' : 'were'} observed in {roleLabel} on patch {patch}.
             </StatePlate>
           </TableCell>
         </TableRow>
@@ -105,7 +106,7 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
                 <span>
                   <span className="ch-champ-name">{champ.name}</span>
                   {all && <span className="ch-subline ch-mobile-role">{ROLE_LABELS[row.role]}</span>}
-                  <span className="ch-subline ch-mobile-games">{formatInt(row.distinctGames)} games</span>
+                  <span className="ch-subline ch-mobile-games">{formatCount(row.distinctGames, 'game')}</span>
                   {!row.supported ? (
                     <span className="ch-subline">Low sample</span>
                   ) : null}
@@ -218,7 +219,10 @@ export function RoleTierTable({
   // A short tail comes along, so the list never ends in a button for a few rows.
   const visibleLimit = filteredRows.length - count <= batchSize / 2 ? filteredRows.length : count
   const visibleRows = useMemo(() => filteredRows.slice(0, visibleLimit), [filteredRows, visibleLimit])
-  const handleShowLowSample = useCallback(() => setShowLowSample(true), [])
+  const handleShowLowSample = useCallback(() => {
+    setShowLowSample(true)
+    focusIfLost(() => document.querySelector<HTMLElement>('.ch-tier-table .ch-champ-btn'))
+  }, [])
 
   function toggleSort(key: TierSortKey) {
     if (sortKey === key) {
@@ -378,7 +382,10 @@ export function RoleTierTable({
         </Table>
         {visibleLimit < filteredRows.length ? (
           <div className="p-3">
-            <TextToggle onClick={() => setBatch({ key: batchKey, count: visibleLimit + batchSize })}>
+            <TextToggle onClick={() => {
+              setBatch({ key: batchKey, count: visibleLimit + batchSize })
+              focusIfLost(() => document.querySelectorAll<HTMLElement>('.ch-tier-table .ch-champ-btn')[visibleLimit])
+            }}>
               Show more champions ({formatInt(visibleLimit)} of {formatInt(filteredRows.length)} shown)
             </TextToggle>
           </div>

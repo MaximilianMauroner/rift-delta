@@ -12,7 +12,7 @@ import { MiniCurve, Portrait, ScalingComparison } from './ScalingComparison'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntry, type GameRole } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { championLabel, count, decimal, interval, percent, points, VIZ } from './format'
+import { championLabel, count, decimal, interval, percent, points, remPx, VIZ } from './format'
 
 export type RoleFilter = GameRole | 'ALL'
 type SortKey = 'games' | 'later' | 'earlier'
@@ -205,7 +205,7 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
             <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
               <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
               <XAxis dataKey="minute" type="number" domain={minutes} ticks={minuteTicks(minutes)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
-              <YAxis domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
+              <YAxis domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={remPx(2.75)} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
               <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                 const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                 return point ? <ChartTooltip title={`Minute ${point.minute}`} rows={[

@@ -465,16 +465,16 @@ body {
 }
 .power-lane__band {
   position: absolute;
-  top: 8px;
+  top: calc(50% - 1px);
   height: 2px;
   background: var(--league-color);
 }
 .power-lane__dot {
   position: absolute;
-  top: 4px;
-  width: 10px;
-  height: 10px;
-  transform: translateX(-50%);
+  top: 50%;
+  width: 0.625rem;
+  height: 0.625rem;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: var(--league-color);
   outline: 2px solid var(--surface);

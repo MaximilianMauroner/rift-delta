@@ -1,4 +1,3 @@
-import { addressWithParam, writeAddress } from '../../browser/navigation'
 import { SkillOrder } from './SkillOrder'
 import { Segmented } from '../../components/ui/segmented'
 import { SetupView } from './SetupView'
@@ -24,8 +23,9 @@ import {
 } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { DamageSplitBar, TierMark } from './ChampionVisuals'
-import { formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
+import { formatCount, formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
 import { clearExtremes, type ChampionTier } from './ranking'
+import { focusIfLost } from './useChampionFocus'
 import { pairVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
@@ -92,7 +92,7 @@ function PairRow({
         <ChampionAvatar champion={champ} patch={patch} size="md" eager />
         <span>
           <span className="ch-champ-name">{champ.name}</span>
-          <span className="ch-subline ch-num">{ROLE_LABELS[otherRole]}, {formatInt(games)} {games === 1 ? 'game' : 'games'}</span>
+          <span className="ch-subline ch-num">{ROLE_LABELS[otherRole]}, {formatCount(games, 'game')}</span>
         </span>
       </button>
       {supported && limit ? <>
@@ -228,7 +228,7 @@ function PairTableSection({
       <SectionHead
         level={2}
         title={title}
-        note={<span className="ch-num">{formatInt(total)} {relation === 'enemy' ? 'opponents' : 'partners'}</span>}
+        note={<span className="ch-num">{formatCount(total, relation === 'enemy' ? 'opponent' : 'partner')}</span>}
         action={shownSignalNote && <span className="ch-confidence" role="note">{shownSignalNote}</span>}
       />
 
@@ -277,12 +277,17 @@ function PairTableSection({
                 event.currentTarget.closest('.ch-pairs')?.querySelector<HTMLElement>('input[type=search]')?.focus()
                 setSearch('')
               }}>Clear the search</Button> : null}
-              {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant="outline" onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
+              {/* A search already covers these pairings. */}
+              {!q && !showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant="outline" onClick={event => {
+                const pairs = event.currentTarget.closest('.ch-pairs')
+                setShowInsufficient(true)
+                focusIfLost(() => pairs?.querySelector<HTMLElement>('.ch-pair button'))
+              }}>Show {formatCount(scopedInsufficient.length, 'cell')} under {minCellGames} games</Button> : null}
             </>
           }
         >
           {scopedInsufficient.length > 0
-            ? `${formatInt(scopedInsufficient.length)} pairings have fewer than ${minCellGames} games.`
+            ? `${formatCount(scopedInsufficient.length, 'pairing')} ${scopedInsufficient.length === 1 ? 'has' : 'have'} fewer than ${minCellGames} games.`
             : 'No games were recorded for this pairing filter in the cohort.'}
         </StatePlate>
       ) : (
@@ -303,7 +308,12 @@ function PairTableSection({
               <SectionHead level={3} title="Inconclusive" note={formatInt(groups.open.length)} />
               <ul className="md-h2h ch-pair-grid">{openRows.map(row)}</ul>
               {groups.open.length > openRows.length ? (
-                <TextToggle onClick={() => setShowAllOpen(true)}>
+                <TextToggle onClick={event => {
+                  const list = event.currentTarget.previousElementSibling
+                  const first = openRows.length
+                  setShowAllOpen(true)
+                  focusIfLost(() => list?.children[first]?.querySelector('button'))
+                }}>
                   Show {formatInt(groups.open.length - openRows.length)} more
                 </TextToggle>
               ) : null}
@@ -357,6 +367,7 @@ export function ChampionDetailView({
   role,
   onSelectChampion,
   onBack,
+  onViewPatch,
 }: {
   index: PublishedChampionsIndex
   detail: PublishedChampionDetail
@@ -367,6 +378,7 @@ export function ChampionDetailView({
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
   onBack: () => void
+  onViewPatch: (patch: string) => void
 }) {
   const [relation, setRelation] = useState<'enemy' | 'ally' | 'blind'>('enemy')
   const patch = index.meta.scope.patch
@@ -406,7 +418,7 @@ export function ChampionDetailView({
     return <button type="button" className="setup-opponent" key={opponent.id}
       data-verdict={pairVerdict(cell)} onClick={() => onSelectChampion(role, opponent.id)}>
       <ChampionAvatar champion={opponent} patch={patch} />
-      <span>{opponent.name}<small>{formatInt(cell.distinctGames)} games</small></span>
+      <span>{opponent.name}<small>{formatCount(cell.distinctGames, 'game')}</small></span>
       <span>{formatSignedPp(cell.shrunkAssociation)}<small>{formatSignedPpInterval(cell.shrunk95)}</small></span>
     </button>
   }
@@ -429,7 +441,7 @@ export function ChampionDetailView({
           return <button type="button" className="setup-opponent" key={opponent.id} onClick={() => onSelectChampion(role, opponent.id)}>
             <ChampionAvatar champion={opponent} patch={patch} />
             <span>{opponent.name}</span>
-            <span>{cell.distinctGames} {cell.distinctGames === 1 ? 'game' : 'games'}</span>
+            <span>{formatCount(cell.distinctGames, 'game')}</span>
           </button>
         })}
       </div>}
@@ -491,7 +503,7 @@ export function ChampionDetailView({
         rail={
           <>
             <RailStat lead value={formatPct(summary.winRate)} label={<>{index.meta.weighting?.weighted ? 'Weighted win rate' : 'Win rate'}{summary.wilson95 && <small>95% range {formatInterval(summary.wilson95)}</small>}</>} />
-            <RailStat value={formatInt(summary.distinctGames)} label={<>Games<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L{index.meta.weighting?.weighted ? ' raw' : ''}</small></>} />
+            <RailStat value={formatInt(summary.distinctGames)} label={<>{summary.distinctGames === 1 ? 'Game' : 'Games'}<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L{index.meta.weighting?.weighted ? ' raw' : ''}</small></>} />
             <RailStat value={formatPct(summary.pickShare)} label="Pick share" />
             {summary.banRate !== null && <RailStat value={formatPct(summary.banRate)} label="Ban rate" />}
           </>
@@ -512,7 +524,7 @@ export function ChampionDetailView({
               {pairings}
               <div className="ch-panel ch-patch-note">
                 <p>Items and runes are counted per patch.</p>
-                <Button type="button" variant="outline" onClick={() => writeAddress(addressWithParam('period', latestPatch), 'replace')}>View patch {latestPatch}</Button>
+                <Button type="button" variant="outline" onClick={() => onViewPatch(latestPatch)}>View patch {latestPatch}</Button>
               </div>
               <SkillOrder className="ch-panel" level={2} championId={detail.championId} role={role} />
             </div>

@@ -20,6 +20,7 @@ import { splitEdition } from '../../shared/competition'
 import { upsetAlert } from '../matches/draft'
 import { SwissPreview } from './SwissPreview'
 import { CompetitionEvidence } from './CompetitionEvidence'
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
 import { cn } from '../../shared/utils'
@@ -55,6 +56,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
 }) {
   const [requestedEvent, setRequestedEvent] = useState(() => queryParam('event') ?? '')
   const { state, now, forecastArtifacts, refresh } = useTournamentResources(view)
+  // A refresh can move or remove its own button, between the stale notice and the footer.
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-schedule-refresh]'))
   const events = state.status === 'ready' ? state.feed.events : EMPTY_EVENTS
   useEffect(() => {
     const onVisit = () => {
@@ -104,13 +107,13 @@ export function TournamentsView({ view, onAvailabilityChange }: {
     onAvailabilityChange(hasEvent, swissAvailable, selectedAddress ? { address: selectedAddress, edition: selectedEdition } : undefined)
   }, [hasEvent, onAvailabilityChange, selectedAddress, selectedEdition, swissAvailable])
   if (state.status === 'loading') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2"><LoadingState presentation="page" layout="schedule" delay={false} label="Loading tournament schedule" /></div>
-  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable. {plainError(state.message)} <Button variant="outline" className="ml-2" onClick={() => void refresh()}>Retry</Button></div></Alert></div>
+  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable. {plainError(state.message)} <Button variant="outline" className="ml-2" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Retry</Button></div></Alert></div>
   const sourceAge = now - Date.parse(state.health?.checkedAt ?? state.feed.fetchedAt)
   const stale = Boolean(state.error) || (state.health
     ? !state.health.complete || !Number.isFinite(sourceAge) || sourceAge > STALE_MS
     : !state.healthPending)
   const fixture = state.feed.dataMode === 'synthetic-fixture'
-  const refreshButton = <Button variant="outline" size="sm" onClick={() => void refresh()}>Refresh</Button>
+  const refreshButton = <Button variant="outline" size="sm" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Refresh</Button>
   const sourceNotice = forecastSourceUnavailable(state.feed.source)
   const worldsPanel = selected?.competition === 'worlds' ? <WorldsTournamentPanel
     key={JSON.stringify([state.feed.source, worldsFeedEventKey(selected), forecastArtifacts.basis?.snapshotId, forecastArtifacts.basis?.model.version,

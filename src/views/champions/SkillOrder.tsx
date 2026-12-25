@@ -8,7 +8,7 @@ import { fullOrder, skillCell, skillPlan, SKILLS, skillOrdersSchema, type Evolve
 import { skillValuesSchema, skillVerdicts, type SkillValues, type SkillVerdict } from '../../domains/coach/skillValues'
 import { SectionHead } from '../../components/matchday'
 import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
-import { formatInt, formatPct } from './format'
+import { formatCount, formatPct } from './format'
 import './skillOrder.css'
 
 async function loadSetup<T>(file: string, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, signal: AbortSignal): Promise<T | undefined> {
@@ -30,7 +30,7 @@ const loadSkillValues = (signal: AbortSignal) => loadSetup<SkillValues>('skill-v
 const MIN_WIN_GAMES = 20
 const letters = (order: readonly number[]) => order.map(slot => SKILLS[slot - 1])
 const share = (count: number, total: number) => count / total < .005 ? '<1%' : Math.round(100 * count / total) + '%'
-const games = (count: number) => `${formatInt(count)} ${count === 1 ? 'game' : 'games'}`
+const games = (count: number) => formatCount(count, 'game')
 
 export function SkillOrder({ championId, role, className = '', level = 3, shared }: {
   championId: number, role: Role, className?: string, level?: 2 | 3

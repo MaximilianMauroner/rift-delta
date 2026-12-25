@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { currentPath } from '../../browser/navigation'
@@ -86,6 +86,11 @@ export function ReviewRoute() {
   const errorId = useId()
   // A failed simulation is not a problem with the ID, so only a failed lookup marks the field.
   const lookupFailed = !!response?.error && !query.change && lookup.trim() === query.lookup
+  const simulationFailed = !!response?.error && !!query.change
+  // A failed simulation takes the match and its Run button with it.
+  useLayoutEffect(() => {
+    if (simulationFailed && document.activeElement === document.body) form.current?.focus({ preventScroll: true })
+  }, [simulationFailed])
   /** The error leaves with its buttons, so focus moves to the form that stays. */
   const again = (next: MatchReviewRequest) => { form.current?.focus({ preventScroll: true }); setQuery(next) }
   return <CoachPage title="Match review">

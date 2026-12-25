@@ -15,6 +15,7 @@ import { providerFreshness } from '../../domains/rankings/evidence'
 import { losingStandout, playerDiscovery, playersForScope } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, SnapshotFilter } from '../../domains/rankings/types'
 import { formatDate, formatNumber } from '../../shared/display'
+import { focusIfLost } from '../../browser/focus'
 import { plainError } from '../../shared/errors'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
@@ -113,6 +114,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const clearFilters = () => {
     onSearchChange('')
     setFilters({ view: defaultView, role: 'All', region: 'All', profile: '' })
+    focusIfLost('.r8-player-filters input:checked')
   }
   const seeded = manifest.dataMode === 'seeded-sample' || manifest.coverage.seededSample || manifest.playerData.status === 'seeded-demo-rosters'
   const statSource = providerFreshness([], manifest.sources.filter((source) => source.kind !== 'seed'))
@@ -185,6 +187,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   }
 
   function closeProfile() {
+    if (!currentQuery().has('profile')) return
     returnFocus.current = profilePlayer?.id ?? ''
     const index = visible.findIndex((player) => player.id === returnFocus.current)
     if (index >= visibleCount) {
@@ -287,7 +290,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                                     {player.teamCode ?? player.team}
                                     <span>{player.role}</span>
                                     <RegionBadge region={league} size="sm" />
-                                    <span className="r8-player-games">{formatNumber(player.teamGames ?? player.games)} games</span>
+                                    <span className="r8-player-games">{formatNumber(player.teamGames ?? player.games)} {(player.teamGames ?? player.games) === 1 ? 'game' : 'games'}</span>
                                   </span>
                                   {signal && <span className="r8-player-compact">
                                     <PlayerMetric signal={signal} />

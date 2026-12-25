@@ -1,9 +1,9 @@
 import { useMemo, type CSSProperties } from 'react'
 import type { PublicRegionHistoryPoint, PublicRegionHistoryScope, PublicTeamHistoryDirectory as TeamHistoryDirectory, PublicTeamHistoryPoint, PublicTeamHistoryShard, PublicTeamStanding as RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatModelVersion, formatRating, formatRecord, teamKey } from '../../shared/display'
+import { formatDate, formatEventName, formatModelVersion, formatRating, formatRecord, teamKey } from '../../shared/display'
 import { plainError } from '../../shared/errors'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
-import type { CompareColumn } from './CompareDrawer'
+import type { CompareColumn } from './CompareTable'
 import {
   REGION_PROFILE_METRICS,
   type CompareProfileMetric,
@@ -15,6 +15,8 @@ import { TeamHistoryLineChart } from './TeamHistoryLineChart'
 import { dailyChartPointsFromHistory } from './teamHistoryChart'
 import type { RegionHistoryScopeState, TeamHistoryArtifactState } from '../../browser/rankings/usePublicArtifacts'
 import { cn } from '../../shared/utils'
+import { isEventTier } from './boardFormat'
+import { eventTierText } from './eventTierText'
 import { LoadingState } from '../../components/ui/loading'
 
 const REGION_TREND_TEAM_LIMIT = 5
@@ -91,7 +93,7 @@ export function CompareProfileChart<E>({
       <div className={compareChartHeadClassName}>
         <h3>{title}</h3>
       </div>
-      <p className="px-4 pt-3 text-xs text-muted">Bars span the selected range. Longer is better.</p>
+      <p className="px-4 pt-3 text-xs text-muted">Bars span the selected range. Longer is better, except for context rows.</p>
       <div className="grid min-w-0 gap-4 px-4 pt-4 pb-4 max-sm:px-4 max-sm:py-3">
         {metrics.map((metric) => {
           const values = entities.map(metric.value)
@@ -102,7 +104,7 @@ export function CompareProfileChart<E>({
             <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1 max-lg:gap-2" key={metric.key}>
               <div className="min-w-0 pt-1">
                 <span className="block text-xs font-semibold text-muted">{metric.label}</span>
-                <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : ''}</span>
+                <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : metric.better === null ? ' · context' : ''}</span>
               </div>
               <div className="grid min-w-0 gap-2">
                 {entities.map((entity, index) => {
@@ -132,12 +134,12 @@ export function CompareProfileChart<E>({
   )
 }
 
-function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[], better: 'high' | 'low' = 'high') {
+function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[], better: 'high' | 'low' | null = 'high') {
   const valid = values
     .map((value, index) => ({ id: columns[index].id, value }))
     .filter((entry): entry is { id: string; value: number } => typeof entry.value === 'number' && Number.isFinite(entry.value))
   const ids = new Set<string>()
-  if (valid.length < 2) return ids
+  if (valid.length < 2 || better === null) return ids
   const target = better === 'low' ? Math.min(...valid.map((entry) => entry.value)) : Math.max(...valid.map((entry) => entry.value))
   for (const entry of valid) {
     if (entry.value === target) ids.add(entry.id)
@@ -145,7 +147,7 @@ function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[]
   return ids
 }
 
-function profilePercent(value: number | undefined, values: (number | undefined)[], better: 'high' | 'low' = 'high') {
+function profilePercent(value: number | undefined, values: (number | undefined)[], better: 'high' | 'low' | null = 'high') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0
   const valid = values.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry))
   if (valid.length < 2) return 100
@@ -291,11 +293,11 @@ function RegionTrendEvents({ events }: { events: RegionTrendEvent[] }) {
             <div className="flex min-w-0 items-center gap-2 text-text [&_b]:overflow-hidden [&_b]:text-ellipsis [&_b]:whitespace-nowrap [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap">
               <b className="text-sm font-semibold text-text">{event.team}</b>
               {event.opponent ? <span className="text-sm text-muted">vs {event.opponent}</span> : null}
-              {formatRegionTrendMatchScore(event) ? <em className="inline-grid size-[19px] shrink-0 place-items-center rounded-md bg-line text-xs font-bold text-muted not-italic">{formatRegionTrendMatchScore(event)}</em> : null}
+              {formatRegionTrendMatchScore(event) ? <em className="inline-grid h-[1.1875rem] min-w-[1.1875rem] shrink-0 place-items-center rounded-md bg-line px-1 text-xs whitespace-nowrap font-bold text-muted not-italic">{formatRegionTrendMatchScore(event)}</em> : null}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1 [&>span]:max-w-full [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>span]:rounded-md [&>span]:border [&>span]:border-line [&>span]:bg-surface [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:text-muted">
-              <span>{event.event ?? 'Unknown event'}</span>
-              {event.tier ? <span>{formatTierLabel(event.tier)}</span> : null}
+              <span>{event.event ? formatEventName(event.event) : 'Unknown event'}</span>
+              {event.tier ? <span>{isEventTier(event.tier) ? eventTierText(event.tier).label : formatTierLabel(event.tier)}</span> : null}
               <span>{formatRating(event.rating)}</span>
               {event.source ? <span>{event.source}</span> : null}
             </div>

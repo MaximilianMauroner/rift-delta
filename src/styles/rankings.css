@@ -353,11 +353,13 @@
   border-top: 0;
 }
 
-.player-rank-table th:nth-child(2),
-.player-rank-table td:nth-child(2),
-.player-rank-table th:nth-child(3),
-.player-rank-table td:nth-child(3) {
-  width: 4.75rem;
+@media (min-width: 40em) {
+  .player-rank-table th:nth-child(2),
+  .player-rank-table td:nth-child(2),
+  .player-rank-table th:nth-child(3),
+  .player-rank-table td:nth-child(3) {
+    width: 4.75rem;
+  }
 }
 
 @media (max-width: 39.9375em) {

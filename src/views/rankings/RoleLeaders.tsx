@@ -61,7 +61,7 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
                 {priorities[role].filter(key => key !== current.stat).map(key => {
                   const metric = player.diagnostics?.performance?.metrics[key]
                   return <span key={key}><span className="sr-only">, {labels[key]} </span>{metric?.value != null ? formatMetric(key, metric.value) : '—'}{' '}
-                    <small>{metric?.games ?? 0} games</small>
+                    <small>{metric?.games ?? 0} {metric?.games === 1 ? 'game' : 'games'}</small>
                   </span>
                 })}
               </button></li>)}

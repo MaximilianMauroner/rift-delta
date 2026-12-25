@@ -5,7 +5,7 @@ import { memo, useId, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
 import { championIconUrl, championInitials } from '../../browser/branding/championIcons'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScalingEntry as Entry } from '../../domains/game-state/artifacts'
-import { count, percent, points } from './format'
+import { counted, percent, points } from './format'
 
 type Sample = Pick<Entry['curve'][number], 'minute' | 'p' | 'low' | 'high'>
 
@@ -104,7 +104,7 @@ export function ScalingComparison({ band, first, pair, entries, patch, reference
                 <strong>{reading(value)}</strong>
                 <small>{!sample ? entry.fewPlayers ? 'Few players' : 'No estimate'
                   : showRange ? `${percent(sample.low)}–${percent(sample.high)}`
-                    : relative && base !== undefined ? `${percent(base)} at ${reference}′` : `${count(sample.running)} games`}</small>
+                    : relative && base !== undefined ? `${percent(base)} at ${reference}′` : counted(sample.running, 'game')}</small>
               </div>
             </div>
           ))}

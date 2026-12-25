@@ -35,8 +35,8 @@ import {
   regionKey,
 } from './compareAnalysisData'
 import { CompareDock, type CompareDockEntity } from './CompareDock'
-import { ComparePage } from './ComparePage'
 import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
+import { ComparePage } from './ComparePage'
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { Freshness, ScopeBar } from './ScopeBar'
@@ -49,6 +49,9 @@ type MovementBaseline = {
 }
 
 const COMPARE_LIMIT = 4
+
+/** True while a search field has focus: the change came from typing, so the reader keeps the field. */
+const typing = () => document.activeElement instanceof HTMLInputElement
 
 /** The tray wraps to several rows on phones, so the space main reserves for it follows its real height. */
 function reserveTrayHeight(tray: HTMLDivElement | null) {
@@ -156,6 +159,11 @@ export function RankingRoute() {
     // The search finds teams on the board, so typing from another view, or
     // from the comparison page, takes the reader to the board.
     if (compareKeys) compare.dismiss()
+    if (mode === 'rankings') return
+    // The board reads its filters from the address when it mounts.
+    writeAddress(scopedHref('rankings', effectiveScope, new URLSearchParams({ team: value })), 'push')
+    setTournamentFilter('All')
+    setBoardQuery(currentQuery())
     setMode('rankings')
   }
 
@@ -176,7 +184,10 @@ export function RankingRoute() {
       const nextMode = readMode()
       setMode(nextMode)
       setMatchYear(queryParam('matchesYear'))
-      if (nextMode === 'regions') setLoadRegionHistory(true)
+      if (nextMode === 'regions') {
+        setLoadRegionHistory(true)
+        setTeamSearch('')
+      }
       if (nextMode === 'players') setLoadPlayers(true)
       if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
       if (nextMode === 'matches') {
@@ -210,7 +221,7 @@ export function RankingRoute() {
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     if (didMountModeRef.current) {
-      mainRef.current?.focus({ preventScroll: true })
+      if (!typing()) mainRef.current?.focus({ preventScroll: true })
     } else {
       didMountModeRef.current = true
     }
@@ -313,7 +324,7 @@ export function RankingRoute() {
       const top = boardScrollRef.current
       requestAnimationFrame(() => {
         window.scrollTo({ top, left: 0, behavior: 'auto' })
-        mainRef.current?.focus({ preventScroll: true })
+        if (!typing()) mainRef.current?.focus({ preventScroll: true })
       })
     }
     wasComparePage.current = comparePage
@@ -327,7 +338,11 @@ export function RankingRoute() {
 
   function compareRegions(selection: RegionStrength[]) {
     setRegionPicks(selection)
-    if (!selection.length) return regionComparison.close()
+    if (!selection.length) {
+      // The address changes before the view renders, so a second press can still arrive here.
+      if (currentQuery().has('regionCompare')) regionComparison.close()
+      return
+    }
     regionComparison.open(selection.map(regionKey).join(','), regionDrawerOpen ? 'replace' : 'push')
   }
 
@@ -351,7 +366,7 @@ export function RankingRoute() {
         id: regionKey(region),
         code: region.region,
         name: region.region,
-        meta: `${region.teamCount} flagship teams`,
+        meta: `${region.teamCount} flagship ${region.teamCount === 1 ? 'team' : 'teams'}`,
         badge: <LeagueDot league={region.region} />,
       }))
     : activeTeamPicks.map((team) => ({
@@ -558,7 +573,7 @@ export function RankingRoute() {
                   scopeLabel={scopeLabel(effectiveScope)}
                   pair={compare.pair}
                   onChoosePair={compare.choosePair}
-                  onClose={compare.close}
+                  onClose={() => { if (currentQuery().has('compare')) compare.close() }}
                   onRemove={(id) => {
                     setTeamPicks((current) => current.filter((team) => teamKey(team) !== id))
                     compare.update(comparedTeams.map(teamKey).filter((key) => key !== id))

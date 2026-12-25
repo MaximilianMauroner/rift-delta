@@ -214,3 +214,12 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-hero .sc-hero-top { padding: 12px; gap: 8px; }
   .sc-hero .sc-ribbon > div { padding: 8px; }
 }
+/* The champion takes its own line: beside three number columns even "Champion" does not fit. */
+@media (max-width: 23.9375em) {
+  .sc-thead, .sc-poolrow { grid-template-columns: repeat(3, minmax(0, 1fr)) 1.2rem; }
+  .sc-thead span:first-child { display: none; }
+  .sc-thead span:nth-child(3) { text-align: center; }
+  .sc-poolrow .sc-cn { grid-column: 1 / 4; }
+  .sc-poolrow .sc-chev { grid-area: 1 / 4 / span 2; }
+  .sc-poolrow .sc-all { justify-content: center; }
+}

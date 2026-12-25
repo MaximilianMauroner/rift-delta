@@ -2,7 +2,7 @@ import { regionLabel } from '../../domains/champions/personal'
 import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { AlertTriangle, ChevronLeft, Database, RefreshCw } from 'lucide-react'
-import { Activity, useCallback, useEffect, useState } from 'react'
+import { Activity, useCallback, useEffect, useRef, useState } from 'react'
 import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
 import { bands, inBand, type Band } from '../../browser/game-state/strata'
 import { loadStrength } from '../../browser/game-state/strength'
@@ -19,7 +19,7 @@ import { currentSeasonScope } from '../../domains/rankings/read'
 import { ModeHeader, RouteFrame } from '../AppShell'
 import { StrengthPreview } from './StrengthPreview'
 import { ChampionScalingPanel, type RoleFilter } from './ChampionScalingPanel'
-import { count, dateSpan } from './format'
+import { counted, dateSpan } from './format'
 import { GoldValuePanel } from './GoldValuePanel'
 import { ModelCardPanel } from './ModelCardPanel'
 import { ObjectiveValuePanel } from './ObjectiveValuePanel'
@@ -60,6 +60,16 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
   const empty = !methodology && state.status === 'missing' && !(standalone && (strength || preview.state.status === 'loading'))
   const found = state.status === 'ready' || !!strength
   useEffect(() => { if (empty || found) rememberScalingEmpty(empty) }, [empty, found])
+  // Loading replaces the page, so the control that started it gets its focus back, or the title does.
+  const refocus = useRef('')
+  useEffect(() => {
+    if (!refocus.current || state.status === 'loading') return
+    const target = document.querySelector<HTMLElement>(`main :is(${refocus.current})`)
+    refocus.current = ''
+    if (!target || document.activeElement !== document.body) return
+    if (target.matches('h1')) target.tabIndex = -1
+    target.focus()
+  }, [state.status])
   const available = (value: Band) => !!(ready?.strata.champions?.[value] || strength?.strata?.[value] || value === 'even')
   const championPanel = <>
     <div className="scale-heading">
@@ -73,6 +83,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
       : <p role="status">No curve for this state. Choose another game state.</p>}
   </>
   const chooseDataset = (next: string) => {
+    refocus.current = 'select[aria-label="Dataset"]'
     setDatasetId(next)
     setBand('even')
     setRole('ALL')
@@ -111,7 +122,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
               </Panel></section>
             ) : state.status === 'error' ? (
               <section className="scaling-page"><Panel>
-                <DataState titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title="Game-state data could not be loaded" action={<Button variant="outline" onClick={retry}><RefreshCw aria-hidden="true" />Try again</Button>}>
+                <DataState titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title="Game-state data could not be loaded" action={<Button variant="outline" onClick={() => { refocus.current = 'h1'; retry() }}><RefreshCw aria-hidden="true" />Try again</Button>}>
                   {plainError(state.message)}
                 </DataState>
               </Panel></section>
@@ -119,7 +130,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
               methodology ? <div className="scaling-page"><ModelCardPanel modelCard={state.products.modelCard} /></div> : (
                 <div className="scaling-sheet" key={state.datasetId}>
                   <ModeHeader mode="scaling" className="scale-header"
-                    description={`${regionLabel(state.products.champions.platform)} · Patch ${state.products.champions.patch} · ${entries && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}`}>
+                    description={`${regionLabel(state.products.champions.platform)} · Patch ${state.products.champions.patch} · ${entries && view === 'Champions' ? source : counted(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches, 'game')}`}>
                     {state.datasets.length > 1 ? <Select value={state.datasetId} onChange={event => chooseDataset(event.target.value)} aria-label="Dataset">
                       {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
                     </Select> : null}
@@ -157,9 +168,9 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   return (
     <div className="scope scaling-scope">
       <details>
-        <TextSummary>{regionLabel(meta.platform)} · Patch {meta.patch} · {count(meta.matches)} matches</TextSummary>
+        <TextSummary>{regionLabel(meta.platform)} · Patch {meta.patch} · {counted(meta.matches, 'match', 'matches')}</TextSummary>
         <p className="mt-1 text-xs text-muted">{meta.population} · Observed association</p>
-        <p className="text-xs text-muted tabular-nums">{count(meta.frames)} minute frames · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
+        <p className="text-xs text-muted tabular-nums">{counted(meta.frames, 'minute frame')} · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
       </details>
       {datasets.length > 1 ? (
         <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">

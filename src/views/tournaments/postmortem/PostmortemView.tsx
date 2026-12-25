@@ -1,6 +1,6 @@
 import { TextSummary } from '../../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, type MouseEvent } from 'react'
 import {
   useTournamentReport,
   useTournamentReports,
@@ -18,6 +18,7 @@ import {
   type TournamentReport,
   type TournamentReportIndex,
 } from '../../../domains/rankings/tournament-reports'
+import { useFocusHandoff } from '../../matches/useFocusHandoff'
 import { TeamRun } from './TeamRun'
 import { TeamReportCard } from './TeamReportCard'
 import { PlayerEvidence } from './PlayerEvidence'
@@ -28,6 +29,8 @@ import { plainError } from '../../../shared/errors'
 
 export function PostmortemView({ onEditionChange }: { onEditionChange: (edition: string | undefined) => void }) {
   const { state, retry } = useTournamentReports()
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-catalog-retry], #report-event'))
+  const retryCatalog = (event: MouseEvent<HTMLElement>) => { handOffFocus(event); retry() }
   return (
     <section
       className="grid min-w-0 gap-3 px-[var(--page-x)] pt-3 pb-5"
@@ -36,7 +39,7 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
       {state.status !== 'ready' ? (
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="section-title">Tournament and split reports</h2>
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" onClick={retryCatalog}>
             Refresh reports
           </Button>
         </div>
@@ -46,19 +49,19 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           Tournament reports are unavailable in this published generation.{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-catalog-retry onClick={retryCatalog}>
             Retry catalog
           </Button>
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
           Report catalog could not be loaded. {plainError(state.message)}{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-catalog-retry onClick={retryCatalog}>
             Retry catalog
           </Button>
         </div></Alert>
       ) : (
-        <ReportCatalog index={state.data} retryCatalog={retry} onEditionChange={onEditionChange} />
+        <ReportCatalog index={state.data} retryCatalog={retryCatalog} onEditionChange={onEditionChange} />
       )}
     </section>
   )
@@ -70,7 +73,7 @@ function ReportCatalog({
   onEditionChange,
 }: {
   index: TournamentReportIndex
-  retryCatalog: () => void
+  retryCatalog: (event: MouseEvent<HTMLElement>) => void
   onEditionChange: (edition: string | undefined) => void
 }) {
   const query = useTournamentReportAddress()
@@ -82,6 +85,7 @@ function ReportCatalog({
       ? matchingEdition ?? (scheduleEdition || query.has('scheduleEvent') ? undefined : index.tournaments[0])
       : index.tournaments.find((event) => event.id === requested)
   const { state, retry } = useTournamentReport(index, entry)
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-report-retry], #report-team'))
   const edition = entry?.id
   useEffect(() => {
     onEditionChange(edition)
@@ -125,14 +129,14 @@ function ReportCatalog({
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           This report artifact is unavailable.{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-report-retry onClick={(event) => { handOffFocus(event); retry() }}>
             Retry report
           </Button>
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
           This report could not be loaded. {plainError(state.message)}{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-report-retry onClick={(event) => { handOffFocus(event); retry() }}>
             Retry report
           </Button>
         </div></Alert>
