@@ -88,7 +88,7 @@ The lobby worker and collector share one private temporary SQLite rank cache per
 
 ## Use the labels offline
 
-`pnpm champions:build` and `pnpm analytics:game-state` read `samples/` beside or inside the archive path (or `--samples <dir>`). Both report the regime and tier mix of the matches they keep. Matches without a label count as `unknown`. Add `--exclude-regime retrospective_stratified` for any analysis that conditions on rank.
+`pnpm champions:build` reads `samples/` beside or inside the archive path (or `--samples <dir>`). It reports the regime and tier mix of the matches they keep. Matches without a label count as `unknown`. Add `--exclude-regime retrospective_stratified` for any analysis that conditions on rank.
 
 ## Limits and failures
 
