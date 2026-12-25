@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -525,7 +526,8 @@ def test_fit_transfer_cuda_no_deadlock_and_matches_cpu(monkeypatch):
         torch, "device", lambda d: orig_device("cpu") if str(d) == "cuda" else orig_device(d)
     )
 
-    # Verify _GPU_LOCK is NOT held during CPU-side eigh/nnls.
+    # Verify _GPU_LOCK is NOT held during CPU-side eigh/nnls. One slot makes a held lock visible.
+    monkeypatch.setattr(gpu_solve, "_GPU_LOCK", threading.Lock())
     orig_eigh = np.linalg.eigh
     lock_held_in_eigh = []
 

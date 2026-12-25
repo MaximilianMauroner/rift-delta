@@ -21,10 +21,12 @@ from .runes import CellIndex, matchup_effect
 from .transfer import (
     COMPOSITION_WIDTH,
     INVERTED,
+    ActionFeatures,
     Entities,
     champion_class,
     empirical_fit,
     features,
+    grouped_rows,
     item_alignment,
     nuisance_design,
 )
@@ -552,8 +554,7 @@ def covariance(z, h, residual, rows, width):
     influence = np.linalg.solve(h, (z.T * (weight * residual))).T[:, 1 : 1 + width]
 
     def meat(index, groups):
-        matrix = np.zeros((groups, influence.shape[1]))
-        np.add.at(matrix, index, influence)
+        matrix = grouped_rows(influence, index, groups)
         return matrix.T @ matrix * groups / (groups - 1)
 
     match, n_m = _factorize([r.match for r in rows])
@@ -1383,8 +1384,7 @@ def _covariance_packed(z, h, residual, sub, width):
     influence = np.linalg.solve(h, (z.T * (weight * residual))).T[:, 1 : 1 + width]
 
     def meat(index, groups):
-        matrix = np.zeros((groups, influence.shape[1]))
-        np.add.at(matrix, index, influence)
+        matrix = grouped_rows(influence, index, groups)
         return matrix.T @ matrix * groups / (groups - 1)
 
     match, n_m = _factorize(sub["match_code"])
@@ -1403,7 +1403,7 @@ def _transfer_fit_packed(sub, lookup, n_options, key, arrays, context=True, use_
     c, a, observed, controls = lookup.design(sub, True, use_controls)
     ctx = observed if context else np.zeros_like(observed)
     mean = ctx.mean(axis=0)
-    x = features(c, a, ctx - mean)
+    x = ActionFeatures(c, a, ctx - mean)
     cells_code = sub["champion"].astype(np.int64) * max(1, n_options) + sub["action_idx"].astype(np.int64)
     w = sub["weight"].astype(np.float64, copy=False)
     extra = {}

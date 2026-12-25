@@ -19,6 +19,7 @@ from .estimator import _factorize, design, estimate, grouped_folds, logistic, to
 from .transfer import (
     ALIGNED,
     INVERTED,
+    ActionFeatures,
     Entities,
     _logistic_cuda,
     champion_class,
@@ -743,7 +744,7 @@ def transfer_gates_packed(
             mean = ctx.mean(axis=0)
             try:
                 full = fit_transfer(
-                    features(c, a, ctx - mean),
+                    ActionFeatures(c, a, ctx - mean),
                     y,
                     z0,
                     cells_code,
@@ -817,7 +818,7 @@ def transfer_gates_packed(
                 )
             try:
                 full = fit_transfer(
-                    features(c, a, ctx - mean),
+                    ActionFeatures(c, a, ctx - mean),
                     y,
                     z0,
                     cells_code,
@@ -916,7 +917,7 @@ def transfer_gates_packed(
             cells_perm = train_sub["champion"].astype(np.int64) * max(1, n_opt) + train_sub["action_idx"][perm].astype(np.int64)
             try:
                 fake = fit_transfer(
-                    features(c, a[perm], ctx - mean),
+                    ActionFeatures(c, a[perm], ctx - mean),
                     y,
                     z0,
                     cells_perm,

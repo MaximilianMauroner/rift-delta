@@ -64,3 +64,50 @@ def test_other_versions_and_lengths_are_rejected(tmp_path):
     write(tmp_path / "long.bin", extra=b"\0")
     with pytest.raises(ValueError, match="oversized"):
         g._parse_probs_bin(str(tmp_path / "long.bin"))
+
+
+@pytest.mark.parametrize("width", [None, 0, 15])
+def test_device_features_round_like_numpy(width):
+    from rift_ml.choices.transfer import ActionFeatures, _x_on_device, features
+
+    rng = np.random.default_rng(5)
+    c, a = rng.normal(size=(200, 6)), rng.normal(size=(200, 6)) * rng.choice([0, 1, 1e-7], (200, 6))
+    ctx = None if width is None else rng.normal(size=(200, width)) * 1e3
+    x = ActionFeatures(c, a, ctx)
+    want = features(c, a, ctx)
+    assert x.shape == want.shape and len(x) == 200 and x.dense().tobytes() == want.tobytes()
+    got = _x_on_device(x, torch.device("cpu")).numpy()
+    assert got.tobytes() == want.astype(np.float32).tobytes()
+
+
+def test_factored_and_dense_transfer_fits_are_identical(monkeypatch):
+    from rift_ml.choices import transfer
+
+    device = torch.device
+    monkeypatch.setattr(torch, "device", lambda d: device("cpu") if str(d) == "cuda" else device(d))
+    rng = np.random.default_rng(8)
+    n = 900
+    c, a, ctx = rng.normal(size=(n, 6)), rng.normal(size=(n, 6)), rng.normal(size=(n, 3))
+    controls, z0 = rng.normal(size=(n, 4)), rng.normal(scale=0.2, size=n)
+    y = (rng.random(n) < transfer.expit(z0 + 0.6 * a[:, 0] + 0.5 * c[:, 1] * a[:, 1])).astype(float)
+    cells = np.arange(n) % 40
+    for hessian in (True, False):
+        args = (y, z0, cells, controls, np.ones(n), (6, 42), hessian, None)
+        fits = [
+            transfer._fit_transfer_cuda(x, *args)
+            for x in (transfer.features(c, a, ctx), transfer.ActionFeatures(c, a, ctx))
+        ]
+        assert fits[0].selected.any() and (fits[0].z is not None) == hessian
+        for name in ("weights", "tau", "z", "hessian", "errors", "selected", "intercept", "nuisance_beta"):
+            left, right = (np.asarray(getattr(f, name)) for f in fits)
+            assert left.tobytes() == right.tobytes() if left.dtype != object else left == right
+
+
+def test_grouped_rows_match_add_at_bits():
+    from rift_ml.choices.transfer import grouped_rows
+
+    rng = np.random.default_rng(6)
+    rows, index = rng.normal(size=(5000, 9)) * 10.0 ** rng.integers(-6, 6, (5000, 9)), rng.integers(0, 70, 5000)
+    want = np.zeros((71, 9))
+    np.add.at(want, index, rows)
+    assert grouped_rows(rows, index.astype(np.uint32), 71).tobytes() == want.tobytes()
