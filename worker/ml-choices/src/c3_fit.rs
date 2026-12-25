@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
@@ -24,6 +25,36 @@ use crate::pcg::grouped_folds_sorted_keys;
 use crate::solve::{Problem, SolveResult, solve_one};
 
 const CTRL_LEN: usize = 19;
+
+/// Cheap hasher for maps keyed by small integer codes, where SipHash dominated the grouping.
+/// Nothing may depend on these maps' iteration order.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(u64::from(v));
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn write_i64(&mut self, v: i64) {
+        self.write_u64(v as u64);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
 #[derive(Deserialize)]
 struct MetaInput {
@@ -1325,7 +1356,7 @@ fn plan_direct_problem(
     kit: &KitTable,
     match_rank: &[u32],
     player_code: &[u32],
-    traces: Option<&HashMap<usize, Vec<TraceStep>>>,
+    traces: Option<&IdMap<usize, Vec<TraceStep>>>,
 ) -> Option<DirectPlan> {
     let mut na = 0usize;
     let mut nb = 0usize;
@@ -1425,19 +1456,21 @@ fn plan_direct_problem(
     // Collect sorted unique inventory item IDs.
     let mut inv_items: Vec<i64> = Vec::new();
     for (ri, _, _, dp) in &kept {
-        inv_items.extend_from_slice(point_inventory(&rows[*ri], dp));
+        for &item in point_inventory(&rows[*ri], dp) {
+            if let Err(at) = inv_items.binary_search(&item) {
+                inv_items.insert(at, item);
+            }
+        }
     }
-    inv_items.sort_unstable();
-    inv_items.dedup();
 
     // Dense player_codes and pair_codes.
-    let mut p_map: HashMap<u32, u32> = HashMap::new();
+    let mut p_map: IdMap<u32, u32> = IdMap::default();
     let mut p_codes = Vec::with_capacity(n);
     for (ri, _, _, _) in &kept {
         let next = p_map.len() as u32;
         p_codes.push(*p_map.entry(player_code[*ri]).or_insert(next));
     }
-    let mut pair_map: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut pair_map: IdMap<(u32, u32), u32> = IdMap::default();
     let mut pair_codes = Vec::with_capacity(n);
     for (&mc, &pc) in m_codes.iter().zip(p_codes.iter()) {
         let next = pair_map.len() as u32;
@@ -1455,13 +1488,31 @@ fn plan_direct_problem(
     })
 }
 
+/// Each string's position among the sorted distinct strings.
+fn string_ranks<'a>(values: impl Iterator<Item = &'a str>) -> Vec<u32> {
+    let mut seen: HashMap<&str, u32> = HashMap::new();
+    let first: Vec<u32> = values
+        .map(|s| {
+            let next = seen.len() as u32;
+            *seen.entry(s).or_insert(next)
+        })
+        .collect();
+    let mut distinct: Vec<(&str, u32)> = seen.into_iter().collect();
+    distinct.sort_unstable();
+    let mut rank = vec![0u32; distinct.len()];
+    for (i, &(_, id)) in distinct.iter().enumerate() {
+        rank[id as usize] = i as u32;
+    }
+    first.into_iter().map(|id| rank[id as usize]).collect()
+}
+
 /// Qualified options in `subset`: distinct players (max weight per player) >= 40.
 fn qualified_options(
     subset: &[(usize, f64, usize)], // (row_idx, weight, opt_idx)
     player_code: &[u32],
     n_options: usize,
 ) -> Vec<usize> {
-    let mut by_opt: Vec<HashMap<u32, f64>> = vec![HashMap::new(); n_options];
+    let mut by_opt: Vec<IdMap<u32, f64>> = vec![IdMap::default(); n_options];
     for &(ri, w, oi) in subset {
         let pc = player_code[ri];
         let entry = by_opt[oi].entry(pc).or_insert(0.0);
@@ -1639,18 +1690,7 @@ pub fn run_fit_shard(
     let n_rows = rows.len();
 
     // Global per-shard rank-preserving match_rank and player_code and patch_idx.
-    let mut uniq_matches: Vec<&str> = rows.iter().map(|r| r.match_id.as_str()).collect();
-    uniq_matches.sort_unstable();
-    uniq_matches.dedup();
-    let match_map: HashMap<&str, u32> = uniq_matches
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| (s, i as u32))
-        .collect();
-    let match_rank: Vec<u32> = rows
-        .iter()
-        .map(|r| match_map[r.match_id.as_str()])
-        .collect();
+    let match_rank = string_ranks(rows.iter().map(|r| r.match_id.as_str()));
 
     let mut player_map: HashMap<&str, u32> = HashMap::new();
     let mut player_code = Vec::with_capacity(n_rows);
@@ -1660,17 +1700,35 @@ pub fn run_fit_shard(
     }
 
     let mut patch_list: Vec<String> = Vec::new();
-    let mut patch_to_idx: HashMap<String, u16> = HashMap::new();
-    let mut by_patch: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut rows_of_patch: Vec<Vec<usize>> = Vec::new();
+    let mut row_patch_idx: Vec<u16> = Vec::with_capacity(n_rows);
     for (i, r) in rows.iter().enumerate() {
-        if !patch_to_idx.contains_key(&r.patch) {
-            let idx = patch_list.len() as u16;
-            patch_to_idx.insert(r.patch.clone(), idx);
+        let known = patch_list.iter().position(|p| *p == r.patch);
+        let idx = known.unwrap_or_else(|| {
             patch_list.push(r.patch.clone());
-        }
-        by_patch.entry(r.patch.clone()).or_default().push(i);
+            rows_of_patch.push(Vec::new());
+            patch_list.len() - 1
+        });
+        rows_of_patch[idx].push(i);
+        row_patch_idx.push(idx as u16);
     }
-    let row_patch_idx: Vec<u16> = rows.iter().map(|r| patch_to_idx[&r.patch]).collect();
+    let by_patch: BTreeMap<String, Vec<usize>> =
+        patch_list.iter().cloned().zip(rows_of_patch).collect();
+
+    // Distinct actions of the shard, so grouping by action needs no list hashing.
+    let mut actions: Vec<&[i64]> = Vec::new();
+    let mut action_map: HashMap<&[i64], u32> = HashMap::new();
+    let row_action: Vec<u32> = rows
+        .iter()
+        .map(|r| {
+            *action_map.entry(r.action.as_slice()).or_insert_with(|| {
+                actions.push(r.action.as_slice());
+                actions.len() as u32 - 1
+            })
+        })
+        .collect();
+    let t_index = t_start.elapsed().as_secs_f64() - t_read;
+    let mut t_group = 0.0f64;
 
     let rayon_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads.max(1))
@@ -1685,6 +1743,7 @@ pub fn run_fit_shard(
     let patches_sorted: Vec<String> = by_patch.keys().cloned().collect();
 
     for patch in patches_sorted {
+        let tg0 = std::time::Instant::now();
         let own_indices = &by_patch[&patch];
         let kit = kits
             .get(&patch)
@@ -1699,19 +1758,20 @@ pub fn run_fit_shard(
         }
 
         // pooled_rows: ref = most common action in own (encounter-order tiebreak).
-        let mut own_counts: HashMap<&[i64], (usize, usize)> = HashMap::new();
+        let mut own_counts: Vec<(usize, usize)> = vec![(0, 0); actions.len()];
         for (seq, &ri) in own_indices.iter().enumerate() {
-            let a = rows[ri].action.as_slice();
-            own_counts
-                .entry(a)
-                .and_modify(|e| e.0 += 1)
-                .or_insert((1, seq));
+            let e = &mut own_counts[row_action[ri] as usize];
+            if e.0 == 0 {
+                e.1 = seq;
+            }
+            e.0 += 1;
         }
-        let own_ref: Vec<i64> = own_counts
+        let own_ref: &[i64] = own_counts
             .iter()
-            .max_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| b.1.1.cmp(&a.1.1)))
-            .map(|(k, _)| k.to_vec())
-            .unwrap_or_default();
+            .enumerate()
+            .filter(|(_, e)| e.0 > 0)
+            .max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+            .map_or(&[], |(a, _)| actions[a]);
 
         let item_k = is_item_kind(kind);
         let mut group: Vec<(usize, f64)> =
@@ -1719,50 +1779,58 @@ pub fn run_fit_shard(
         for &ri in own_indices {
             group.push((ri, 1.0));
         }
+        // A weight depends only on the source patch, the champion and (for items) the action.
+        let mut weights: IdMap<(u32, i64, u32), f64> = IdMap::default();
         let mut items_buf: Vec<i64> = Vec::new();
         for &ri in &earlier_indices {
             let r = &rows[ri];
-            items_buf.clear();
-            if item_k {
-                items_buf.extend_from_slice(&r.action);
-                items_buf.extend_from_slice(&own_ref);
-            }
-            let w = pool.weight(&r.patch, &patch, r.champion, &items_buf);
+            let act = if item_k { row_action[ri] } else { 0 };
+            let w = *weights
+                .entry((u32::from(row_patch_idx[ri]), r.champion, act))
+                .or_insert_with(|| {
+                    items_buf.clear();
+                    if item_k {
+                        items_buf.extend_from_slice(&r.action);
+                        items_buf.extend_from_slice(own_ref);
+                    }
+                    pool.weight(&r.patch, &patch, r.champion, &items_buf)
+                });
             if w > 0.0 {
                 group.push((ri, w));
             }
         }
 
         // Compute mass, current, and exact Python-ordered options.
-        let mut mass_map: HashMap<Vec<i64>, (f64, usize)> = HashMap::new();
+        let mut opt_of_action = vec![usize::MAX; actions.len()];
+        let mut mass: Vec<(u32, f64)> = Vec::new(); // in order of first appearance
         for &(ri, w) in &group {
-            let len = mass_map.len();
-            let entry = mass_map
-                .entry(rows[ri].action.clone())
-                .or_insert((0.0, len));
-            entry.0 += w;
+            let slot = &mut opt_of_action[row_action[ri] as usize];
+            if *slot == usize::MAX {
+                *slot = mass.len();
+                mass.push((row_action[ri], 0.0));
+            }
+            mass[*slot].1 += w;
         }
-        let mut opt_sort: Vec<(usize, f64, usize, Vec<i64>)> = mass_map
+        let mut opt_sort: Vec<(usize, f64, usize, u32)> = mass
             .into_iter()
-            .map(|(act, (m, seen))| {
-                let cur = own_counts.get(act.as_slice()).map_or(0, |x| x.0);
-                (cur, m, seen, act)
-            })
+            .enumerate()
+            .map(|(seen, (act, m))| (own_counts[act as usize].0, m, seen, act))
             .collect();
         opt_sort.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.total_cmp(&a.1))
                 .then_with(|| a.2.cmp(&b.2))
         });
-        let options: Vec<Vec<i64>> = opt_sort.iter().map(|x| x.3.clone()).collect();
-        let opt_to_idx: HashMap<&[i64], usize> = options
+        let options: Vec<Vec<i64>> = opt_sort
             .iter()
-            .enumerate()
-            .map(|(i, a)| (a.as_slice(), i))
+            .map(|x| actions[x.3 as usize].to_vec())
             .collect();
+        for (i, x) in opt_sort.iter().enumerate() {
+            opt_of_action[x.3 as usize] = i;
+        }
         let group_opt: Vec<(usize, f64, usize)> = group
             .iter()
-            .map(|&(ri, w)| (ri, w, opt_to_idx[rows[ri].action.as_slice()]))
+            .map(|&(ri, w)| (ri, w, opt_of_action[row_action[ri] as usize]))
             .collect();
 
         let top_cur = opt_sort.first().map_or(0, |x| x.0);
@@ -1770,9 +1838,10 @@ pub fn run_fit_shard(
         let pooled_rows_cnt = group.len() - own_indices.len();
         let pooled_weight: f64 = group.iter().map(|x| x.1).sum::<f64>() - own_indices.len() as f64;
 
+        t_group += tg0.elapsed().as_secs_f64();
         // Precompute legendary history traces in parallel ONCE per unique row in group!
         let ts0 = std::time::Instant::now();
-        let traces_map: Option<HashMap<usize, Vec<TraceStep>>> = if kind == "legendary" {
+        let traces_map: Option<IdMap<usize, Vec<TraceStep>>> = if kind == "legendary" {
             let unique_ris: Vec<usize> = group.iter().map(|&(ri, _)| ri).collect();
             let pairs: Vec<(usize, Vec<TraceStep>)> = rayon_pool.install(|| {
                 unique_ris
@@ -1788,6 +1857,7 @@ pub fn run_fit_shard(
         t_trace += ts0.elapsed().as_secs_f64();
 
         // 1. Direct comparisons across all champions present in own.
+        let tj0 = std::time::Instant::now();
         let mut own_by_champ: HashMap<i64, Vec<usize>> = HashMap::new();
         for &ri in own_indices {
             own_by_champ.entry(rows[ri].champion).or_default().push(ri);
@@ -1801,18 +1871,19 @@ pub fn run_fit_shard(
         }
 
         let mut champ_meta: BTreeMap<i64, (usize, f64)> = BTreeMap::new();
-        struct DirectJob {
+        struct ChampRows<'a> {
             champ: i64,
-            a_opt: usize,
             ref_opt: usize,
-            subset: Vec<(usize, f64, usize)>,
+            sample: &'a [(usize, f64, usize)],
+            by_act: BTreeMap<usize, Vec<usize>>,
         }
-        let mut direct_jobs: Vec<DirectJob> = Vec::new();
+        let mut champ_rows: Vec<ChampRows> = Vec::new();
+        let mut direct_jobs: Vec<(usize, usize)> = Vec::new(); // (champ_rows index, option)
         for (c, sample) in &grp_by_champ {
             let own_c = &own_by_champ[c];
             let mut c_counts: HashMap<usize, (usize, usize)> = HashMap::new();
             for (seq, &ri) in own_c.iter().enumerate() {
-                let oi = opt_to_idx[rows[ri].action.as_slice()];
+                let oi = opt_of_action[row_action[ri] as usize];
                 c_counts
                     .entry(oi)
                     .and_modify(|e| e.0 += 1)
@@ -1832,50 +1903,59 @@ pub fn run_fit_shard(
             if nref < 2 {
                 continue;
             }
-            let ref_positions = &by_act[&ref_opt];
             for (&a_opt, a_positions) in &by_act {
                 let na = a_positions.len();
                 if a_opt == ref_opt || na < 2 || na + nref < 10 {
                     continue;
                 }
-                let mut pos_merged = Vec::with_capacity(na + nref);
-                pos_merged.extend_from_slice(a_positions);
-                pos_merged.extend_from_slice(ref_positions);
-                pos_merged.sort_unstable();
-
-                let mut cmp_items = Vec::new();
-                if item_k {
-                    cmp_items.extend_from_slice(&options[a_opt]);
-                    cmp_items.extend_from_slice(&options[ref_opt]);
-                }
-                let mut pair_sub = Vec::with_capacity(pos_merged.len());
-                for p_idx in pos_merged {
-                    let (ri, w, oi) = sample[p_idx];
-                    if rows[ri].patch == patch
-                        || pool.weight(&rows[ri].patch, &patch, *c, &cmp_items) > 0.0
-                    {
-                        pair_sub.push((ri, w, oi));
-                    }
-                }
-                direct_jobs.push(DirectJob {
-                    champ: *c,
-                    a_opt,
-                    ref_opt,
-                    subset: pair_sub,
-                });
+                direct_jobs.push((champ_rows.len(), a_opt));
             }
+            champ_rows.push(ChampRows {
+                champ: *c,
+                ref_opt,
+                sample,
+                by_act,
+            });
         }
+        // Both options' rows in sample order, without those the pair's own items rule out.
+        let pair_subset = |cr: &ChampRows, a_opt: usize| -> Vec<(usize, f64, usize)> {
+            let (mut a, mut b) = (&cr.by_act[&a_opt][..], &cr.by_act[&cr.ref_opt][..]);
+            let mut cmp_items = Vec::new();
+            if item_k {
+                cmp_items.extend_from_slice(&options[a_opt]);
+                cmp_items.extend_from_slice(&options[cr.ref_opt]);
+            }
+            let mut usable: Vec<Option<bool>> = vec![None; patch_list.len()];
+            let mut out = Vec::with_capacity(a.len() + b.len());
+            while !a.is_empty() || !b.is_empty() {
+                let from_a = b.is_empty() || (!a.is_empty() && a[0] < b[0]);
+                let side = if from_a { &mut a } else { &mut b };
+                let entry = cr.sample[side[0]];
+                *side = &side[1..];
+                let src = row_patch_idx[entry.0] as usize;
+                let keep = *usable[src].get_or_insert_with(|| {
+                    patch_list[src] == patch
+                        || pool.weight(&patch_list[src], &patch, cr.champ, &cmp_items) > 0.0
+                });
+                if keep {
+                    out.push(entry);
+                }
+            }
+            out
+        };
+        t_group += tj0.elapsed().as_secs_f64();
 
         let tb0 = std::time::Instant::now();
         let built_probs: Vec<(i64, usize, usize, DirectWork)> = rayon_pool.install(|| {
             direct_jobs
                 .into_par_iter()
-                .filter_map(|job| {
+                .filter_map(|(champ, a_opt)| {
+                    let cr = &champ_rows[champ];
                     let plan = plan_direct_problem(
                         &rows,
-                        &job.subset,
-                        job.a_opt,
-                        job.ref_opt,
+                        &pair_subset(cr, a_opt),
+                        a_opt,
+                        cr.ref_opt,
                         &options,
                         kind,
                         kit,
@@ -1888,7 +1968,7 @@ pub fn run_fit_shard(
                     } else {
                         DirectWork::Dense(plan.materialize(&rows))
                     };
-                    Some((job.champ, job.a_opt, job.ref_opt, work))
+                    Some((cr.champ, a_opt, cr.ref_opt, work))
                 })
                 .collect()
         });
@@ -1963,7 +2043,7 @@ pub fn run_fit_shard(
         let mut rune_cells_json: Map<String, Value> = Map::new();
         if kind == "runes" && !solved_pairs_for_runes.is_empty() {
             type RuneEntries = Vec<(usize, f64, usize)>;
-            let mut by_co: HashMap<(i64, i64), RuneEntries> = HashMap::new();
+            let mut by_co: IdMap<(i64, i64), RuneEntries> = IdMap::default();
             for &entry in &group_opt {
                 let r = &rows[entry.0];
                 by_co
@@ -2405,10 +2485,12 @@ pub fn run_fit_shard(
         let avg_n = sum_n / n_direct_probs.max(1);
         let avg_p = sum_p / n_direct_probs.max(1);
         eprintln!(
-            "[c3-prof] {role}/{kind}/{slot} rows={n_rows} probs={n_direct_probs} avg_n={avg_n} avg_p={avg_p} max_p={max_p} | read={t_read:.2}s trace={t_trace:.2}s build={t_build:.2}s solve={t_solve:.2}s rune={t_rune:.2}s folds={t_folds:.2}s total={:.2}s",
+            "[c3-prof] {role}/{kind}/{slot} rows={n_rows} probs={n_direct_probs} avg_n={avg_n} avg_p={avg_p} max_p={max_p} | read={t_read:.2}s index={t_index:.2}s group={t_group:.2}s trace={t_trace:.2}s build={t_build:.2}s solve={t_solve:.2}s rune={t_rune:.2}s folds={t_folds:.2}s total={:.2}s",
             t_start.elapsed().as_secs_f64()
         );
     }
+    // The process ends here; freeing millions of small row buffers first is wasted time.
+    std::mem::forget(rows);
     Ok(())
 }
 
@@ -2483,6 +2565,12 @@ mod tests {
         fn u32s(&mut self, n: usize) -> Vec<u32> {
             (0..n).map(|_| u32::from_le_bytes(self.take())).collect()
         }
+    }
+
+    #[test]
+    fn string_ranks_follow_sorted_distinct_order() {
+        let ids = ["b", "a", "c10", "b", "c2", "a"];
+        assert_eq!(string_ranks(ids.into_iter()), [1, 0, 2, 1, 3, 0]);
     }
 
     /// Decoding the shared states must give the exact dense problem, including repeated
