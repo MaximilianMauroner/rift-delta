@@ -2490,7 +2490,7 @@ mod tests {
     #[test]
     fn shared_states_reproduce_every_dense_problem() {
         let rows: Vec<ShardRow> = (0..12)
-            .map(|i| row(i, &[[7, 7, 5].as_slice(), &[], &[8]][i as usize % 3]))
+            .map(|i| row(i, [[7, 7, 5].as_slice(), &[], &[8]][i as usize % 3]))
             .collect();
         let plan = |ids: &[usize], fork: Option<usize>, weight: f64| {
             let kept: Vec<_> = ids
