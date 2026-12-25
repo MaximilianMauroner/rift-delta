@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
+import math
 import os
 
 import numpy as np
@@ -116,6 +117,30 @@ def _x_on_device(x, dev):
     return out
 
 
+def _cell_sums(x, weight, ids, n_cells, block=32):
+    """Weighted column sums by cell, with the same bits on every run.
+
+    CUDA adds floats in `index_add_` in no fixed order, which moved the variance components
+    enough to flip gates that sit on their tolerance. Whole numbers add up the same in any
+    order, so each block of columns is summed in fixed point that cannot overflow int64.
+    """
+    import torch
+
+    out = torch.empty((n_cells, x.shape[1]), dtype=torch.float64, device=x.device)
+    scale_w = weight.double().unsqueeze(1)
+    for lo in range(0, x.shape[1], block):
+        rows = x[:, lo : lo + block].double() * scale_w
+        top = float(rows.abs().amax()) if rows.numel() else 0.0
+        if not math.isfinite(top):
+            out[:, lo : lo + block] = math.nan
+            continue
+        scale = 2.0 ** min(1000, 62 - math.frexp(top)[1] - len(x).bit_length())
+        total = torch.zeros((n_cells, rows.shape[1]), dtype=torch.int64, device=x.device)
+        total.index_add_(0, ids, rows.mul_(scale).round_().long())
+        out[:, lo : lo + block] = total.double() / scale
+    return out
+
+
 def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
     import torch
     from .gpu_solve import _GPU_LOCK
@@ -175,10 +200,8 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
             full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
             del sx_t
 
-            cell_x_t = torch.zeros((n_cells, x.shape[1]), dtype=torch.float32, device=dev)
-            cell_x_t.index_add_(0, ids_t, x_t * w_slope2_t.unsqueeze(1))
-            cell_x = cell_x_t.double().cpu().numpy()
-            del cell_x_t, slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
+            cell_x = _cell_sums(x_t, w_slope2_t, ids_t, n_cells).cpu().numpy()
+            del slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
 
         for i, (a_i, b_i) in enumerate(slices):
             rhs[i] = float(np.sum(x_swr[a_i:b_i] ** 2) - diagonal[i] @ w2_res2)

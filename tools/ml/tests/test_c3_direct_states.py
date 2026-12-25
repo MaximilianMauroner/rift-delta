@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
-from rift_ml.choices import gpu_solve as g  # noqa: E402
+from rift_ml.choices import gpu_solve as g, transfer  # noqa: E402
 
 
 def write(path, version=g._VERSION, extra=b""):
@@ -111,3 +111,27 @@ def test_grouped_rows_match_add_at_bits():
     want = np.zeros((71, 9))
     np.add.at(want, index, rows)
     assert grouped_rows(rows, index.astype(np.uint32), 71).tobytes() == want.tobytes()
+
+
+def test_cell_sums_do_not_depend_on_row_order():
+    rng = np.random.default_rng(3)
+    n, k, cells = 5000, 70, 37
+    x = (rng.normal(size=(n, k)) * 10.0 ** rng.integers(-4, 4, size=(1, k))).astype(np.float32)
+    x[:, 5] = 0.0
+    weight = rng.random(n).astype(np.float32)
+    ids = rng.integers(0, cells, n)
+    exact = np.zeros((cells, k))
+    np.add.at(exact, ids, x.astype(float) * weight.astype(float)[:, None])
+
+    def total(order):
+        return transfer._cell_sums(
+            *(torch.from_numpy(a[order]) for a in (x, weight)), torch.from_numpy(ids[order]), cells
+        ).numpy()
+
+    first = total(np.arange(n))
+    for _ in range(3):
+        assert np.array_equal(first, total(rng.permutation(n)))
+    np.testing.assert_allclose(first, exact, rtol=1e-9, atol=1e-9)
+    assert np.isnan(
+        transfer._cell_sums(torch.full((2, 1), torch.nan), torch.ones(2), torch.zeros(2, dtype=torch.long), 1).numpy()
+    ).all()
