@@ -353,7 +353,7 @@ class Runner:
                 first.wait()
         if any(codes):
             raise StageFailed(f"transfer failed with exit codes {codes}")
-        time.sleep(3)
+        time.sleep(min(3, self.args.poll_s))  # Let the tunnel close before the next call.
 
     def stream_to_file(self, argv, path):
         self.show(f"{shlex.join(argv)} > {shlex.quote(str(path))}")

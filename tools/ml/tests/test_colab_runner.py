@@ -249,6 +249,13 @@ def test_ssh_identity_reaches_every_ssh_call(env):
     assert ssh and all("colab ssh -s test-session -i /keys/colab --" in line for line in ssh)
 
 
+QUIET = ("--heartbeat-s", "30")  # These tests do not look at heartbeats.
+
+
+def quiet(env, *extra, **kw):
+    return run(env, *QUIET, *extra, **kw)
+
+
 def tagged(name, tag="v1", needs=None):
     """A stage whose output names its own version and copies what it read upstream."""
     read = f"cat models/{needs}/done;" if needs else ""
@@ -300,14 +307,14 @@ def forget_identity(env):
     ],
 )
 def test_resume_reruns_stages_from_other_inputs_and_everything_after(env, change, rerun, fresh_vm):
-    assert run(env, stages=chain()).returncode == 0
+    assert quiet(env, stages=chain()).returncode == 0
     if fresh_vm:
         shutil.rmtree(env["remote"])
     (env["tmp"] / "colab.log").unlink()
     stages = change(env)
     if not fresh_vm and change is forget_identity:
         rerun = []  # The VM still proves its own run, so only the download repeats.
-    result = run(env, "--resume", "--attach", stages=stages)
+    result = quiet(env, "--resume", "--attach", stages=stages)
     assert result.returncode == 0, result.stderr
     assert launched(env) == rerun
     tag = "v2" if change is change_command else "v1"
@@ -315,31 +322,31 @@ def test_resume_reruns_stages_from_other_inputs_and_everything_after(env, change
 
 
 def test_restore_replaces_outputs_of_another_run(env):
-    assert run(env, stages=chain()).returncode == 0
+    assert quiet(env, stages=chain()).returncode == 0
     (env["remote"] / "models/c2/done").write_text("c1-v1 other-run")
     (env["remote"] / ".runner/c2.run").write_text("0 0")
-    result = run(env, "--resume", stages=[*chain(), tagged("c4", needs="c2")])
+    result = quiet(env, "--resume", stages=[*chain(), tagged("c4", needs="c2")])
     assert result.returncode == 0, result.stderr
     assert launched(env)[3:] == ["c4"]
     assert result_of(env, "c4") == ["c1-v1", "c2-v1", "c4-v1"]
 
 
 def test_attached_resume_skips_an_unchanged_upload(env):
-    assert run(env, "--keep-session", stages=[tagged("c1")]).returncode == 0
+    assert quiet(env, "--keep-session", stages=[tagged("c1")]).returncode == 0
     (env["tmp"] / "colab.log").unlink()
     more = [tagged("c1"), tagged("c2", needs="c1")]
-    assert run(env, "--attach", "--resume", stages=more).returncode == 0
+    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
     assert not any(line.endswith("tar -xf -") for line in ssh_lines(env))
     (env["bundle"] / "notes.txt").write_text("changed")
     (env["tmp"] / "colab.log").unlink()
-    assert run(env, "--attach", "--resume", stages=more).returncode == 0
+    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
     assert any(line.endswith("tar -xf -") for line in ssh_lines(env))
 
 
 def test_resume_adopts_a_stage_still_running_from_the_same_inputs(env):
     slow = [stage("c1", "sleep 3; mkdir -p models/c1 && echo done > models/c1/done")]
     first = subprocess.Popen(
-        argv(env, "--keep-session", stages=slow), env=env["env"],
+        argv(env, *QUIET, "--keep-session", stages=slow), env=env["env"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     deadline = time.time() + 30
@@ -349,13 +356,13 @@ def test_resume_adopts_a_stage_still_running_from_the_same_inputs(env):
     first.send_signal(signal.SIGTERM)
     first.wait(timeout=30)
     (env["tmp"] / "colab.log").unlink()
-    result = run(env, "--attach", "--resume", stages=slow)
+    result = quiet(env, "--attach", "--resume", stages=slow)
     assert result.returncode == 0, result.stderr
     assert "already running" in result.stderr and launched(env) == []
 
 
 def test_resume_needs_the_bundle(env):
-    command = argv(env, "--resume")
+    command = argv(env, *QUIET, "--resume")
     at = command.index("--bundle")
     del command[at : at + 2]
     result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
@@ -364,7 +371,7 @@ def test_resume_needs_the_bundle(env):
 
 
 def test_default_plan_needs_native_binaries_and_every_input(env):
-    command = argv(env)
+    command = argv(env, *QUIET)
     at = command.index("--plan")
     del command[at : at + 2]
     result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
@@ -378,7 +385,7 @@ def test_default_plan_recipe_and_native_environment():
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
     plan = runner.load_plan(None)
-    text = {s["name"]: runner.stage_script(plan, s, "/r") for s in plan["stages"]}
+    text = {s["name"]: runner.stage_script(plan, s, "/r").replace("'\"'\"'", "'") for s in plan["stages"]}
     assert "--width 128 --layers 4 --batch-size 32 --epochs 20 --trees 1000" in text["c2"]
     assert "device='cuda')" in text["oof"]  # No recipe override: the defaults apply.
     assert "decisions_parquet=p" in text["c3"]
@@ -390,7 +397,7 @@ def test_default_plan_recipe_and_native_environment():
 @pytest.mark.parametrize("output", ["/etc", "../other", "."])
 def test_outputs_stay_inside_the_remote_root(env, output):
     bad = dict(stage("c1"), outputs=[output])
-    assert "inside the remote root" in run(env, stages=[bad]).stderr
+    assert "inside the remote root" in quiet(env, stages=[bad]).stderr
 
 
 def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypatch):
