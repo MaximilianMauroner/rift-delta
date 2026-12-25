@@ -50,16 +50,26 @@ def bundle(lake, root, target):
 
 def evaluate_oof(lake, path):
     import numpy as np
+    import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
     from .contracts.metrics import ece, log_loss
 
     matches = pq.read_table(lake / "matches.parquet", columns=["match_id", "blue_win"])
-    labels = dict(zip(matches["match_id"].to_pylist(), matches["blue_win"].to_pylist()))
+    games = matches["match_id"].combine_chunks()
+    if len(pc.unique(games)) != len(games):
+        raise ValueError("Duplicate match IDs in the lake")
     table = pq.read_table(path)
-    ids = table["match_id"].to_pylist()
-    y = np.array([labels[i] for i in ids])
-    _, first = np.unique(ids, return_index=True)
+    # Codes number the matches by first appearance.
+    ids = table["match_id"].combine_chunks().dictionary_encode()
+    at = pc.index_in(ids.dictionary, value_set=games)
+    if ids.null_count or at.null_count:
+        raise KeyError("Predictions for a match that is not in the lake")
+    codes = ids.indices.to_numpy()
+    y = matches["blue_win"].to_numpy()[at.to_numpy()][codes]
+    first = np.flatnonzero(np.diff(np.maximum.accumulate(codes), prepend=-1))
+    # Keep the summation order, and so the exact scores, of a sort by match ID.
+    first = first[pc.sort_indices(ids.dictionary).to_numpy()]
     with path.open("rb") as stream:
         result = dict(
             sha256=file_digest(stream, "sha256").hexdigest(), folds=len(table["fold"].unique())

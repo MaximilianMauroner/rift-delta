@@ -696,7 +696,14 @@ def test_fixed_review_index(tmp_path, monkeypatch):
     receipt = index / (proof["receipt"] + ".json")
     original = receipt.read_bytes()
     assert hashlib.sha256(original).hexdigest() == receipt.stem
-    assert json.loads(original)["oof"] == hashlib.sha256(oof.read_bytes()).hexdigest()
+    record = json.loads(original)
+    assert record["version"] == 2 and record["oof"] == hashlib.sha256(oof.read_bytes()).hexdigest()
+    # The receipt covers every byte of all four tables.
+    for name, table in zip(("matches", "frames", "events", "history"), record["sources"], strict=True):
+        data = (lake / f"{name}.parquet").read_bytes()
+        assert table["stamp"]["len"] == len(data) and table["blocks"] == [
+            hashlib.sha256(data[at : at + (256 << 10)]).hexdigest() for at in range(0, len(data), 256 << 10)
+        ]
     assert pq.read_table(index / "locations.parquet")["with_history"].drop_null().to_pylist() == [0.71]
 
     def rejected(expected, args=(), **override):
@@ -736,6 +743,18 @@ def test_fixed_review_index(tmp_path, monkeypatch):
     receipt.write_bytes(original + b" ")
     rejected(b"receipt digest mismatch")
     receipt.write_bytes(original)
+    # An intact receipt in the previous format is refused, not reinterpreted.
+    previous = dict(record, version=1, sources=[dict(table, sha256="0" * 64) for table in record["sources"]])
+    raw = json.dumps(previous).encode()
+    old_receipt = index / (hashlib.sha256(raw).hexdigest() + ".json")
+    old_receipt.write_bytes(raw)
+    rejected(b"incompatible review index release", RIFT_REVIEW_INDEX=str(old_receipt))
+    # So is a receipt that lost the digest of one block.
+    cut = dict(record, sources=[dict(table, blocks=table["blocks"][:-1]) for table in record["sources"]])
+    raw = json.dumps(cut).encode()
+    short = index / (hashlib.sha256(raw).hexdigest() + ".json")
+    short.write_bytes(raw)
+    rejected(b"incomplete review block table", RIFT_REVIEW_INDEX=str(short))
     directory = catalog / "index.json"
     old = directory.read_bytes()
     directory.write_bytes(old + b" ")
