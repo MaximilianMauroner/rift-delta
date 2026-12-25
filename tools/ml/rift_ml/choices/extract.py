@@ -707,6 +707,41 @@ def load_decisions(path, filters=None, *, include_history=True):
     return rows
 
 
+def shards_dir(path):
+    """Where the per (role, kind, slot) files for a decisions path live."""
+    path = Path(path)
+    return path.with_name(path.name + ".shards")
+
+
+def read_shards(path):
+    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None without a complete set.
+
+    The extractor writes both metadata files last, so an interrupted run has neither.
+    """
+    root = shards_dir(path)
+    try:
+        total = orjson.loads((root / "meta.json").read_bytes())["sourceRows"]
+        shards = {
+            (e["role"], e["kind"], int(e["slot"])): (root / e["file"], int(e["rows"]))
+            for e in orjson.loads((root / "manifest.json").read_bytes())
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if sum(rows for _, rows in shards.values()) != total:
+        return None
+    return shards if all(file.is_file() for file, _ in shards.values()) else None
+
+
+def decision_count(path):
+    """Rows in a decisions file, or in its shards when only those were written."""
+    if Path(path).is_file():
+        return pq.ParquetFile(path).metadata.num_rows
+    shards = read_shards(path)
+    if shards is None:
+        raise FileNotFoundError(f"{path} and its shards are missing or incomplete. Extract again.")
+    return sum(rows for _, rows in shards.values())
+
+
 def export_catalog(ddragon, kits, out):
     """Write the rift_ml.lake.catalog_export layout for the patch dirs ``kits`` uses."""
     out = Path(out)
@@ -733,18 +768,26 @@ def export_catalog(ddragon, kits, out):
 
 
 def extract_native(
-    lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None, shards_dir=None
+    lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None, sharded=False
 ):
-    """Run rift-ml-choices and write c3_decisions.parquet to ``out``."""
+    """Run rift-ml-choices and write every decision to ``out``.
+
+    With ``sharded``, write one file per (role, kind, slot) to ``shards_dir(out)`` instead.
+    The item fits read those, so encoding the same rows again into ``out`` is wasted work.
+    """
     exe = native.binary("ml-choices")
     if exe is None:
         raise FileNotFoundError("rift-ml-choices is not built")
     with tempfile.TemporaryDirectory(prefix="c3-catalog-") as tmp:
         if catalog is None:
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
-        args = [exe, "--lake", lake, "--catalog", catalog, "--out", out]
-        if shards_dir is not None:
-            args += ["--shards-dir", shards_dir]
+        args = [exe, "--lake", lake, "--catalog", catalog]
+        if sharded:
+            # A file left by an earlier run would describe other decisions.
+            Path(out).unlink(missing_ok=True)
+            args += ["--shards-dir", shards_dir(out)]
+        else:
+            args += ["--out", out]
         if oof_c2:
             args += ["--oof", oof_c2]
         if threads:

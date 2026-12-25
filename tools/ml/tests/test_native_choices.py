@@ -79,6 +79,26 @@ def test_smoke_lake_parity(tmp_path):
     assert any(r.history for r in rows)
 
 
+def test_shards_hold_the_combined_rows_in_order(tmp_path):
+    _need(SMOKE, DDRAGON)
+    out = tmp_path / "c3_decisions.parquet"
+    combined = pq.read_table(c3.extract_native(SMOKE, DDRAGON, out=out, threads=3))
+    # A sharded run replaces the combined file, and thread count does not change any byte.
+    files = []
+    for threads in (1, 3):
+        c3.extract_native(SMOKE, DDRAGON, out=out, threads=threads, sharded=True)
+        assert not out.exists() and c3.decision_count(out) == len(combined)
+        files.append({p.name: p.read_bytes() for p in c3.shards_dir(out).iterdir()})
+    assert files[0] == files[1]
+    for (role, kind, slot), (file, rows) in c3.read_shards(out).items():
+        mask = pc.and_(
+            pc.and_(pc.equal(combined["role"], role), pc.equal(combined["kind"], kind)),
+            pc.equal(combined["slot"], slot),
+        )
+        expected = combined.filter(mask)
+        assert len(expected) == rows and pq.read_table(file).equals(expected)
+
+
 def test_new_and_resumed_shards_match_in_memory_fit(tmp_path, monkeypatch):
     """Keep the original rows and weights through a partially completed, parallel fit."""
     _need(SMOKE, DDRAGON)

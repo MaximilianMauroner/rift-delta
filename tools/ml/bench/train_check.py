@@ -646,6 +646,7 @@ def check_predictions(run, work):
     import numpy as np
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
+    from rift_ml.choices.extract import decision_count
     from rift_ml.contracts.metrics import ece, log_loss
 
     fields = ["match_id", "creation_ms", "end_ms"]
@@ -710,7 +711,7 @@ def check_predictions(run, work):
                 score(y, p), expected[name], abs_tol=1e-12, rel_tol=0
             ), (key, name)
     assert (
-        pq.ParquetFile(work / "c3_decisions.parquet").metadata.num_rows
+        decision_count(work / "c3_decisions.parquet")
         == run["decisions"]
     )
 

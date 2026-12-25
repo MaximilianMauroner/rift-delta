@@ -18,6 +18,7 @@ import torch
 from review_refresh import Gateway, sha
 from review_startup import prepare, select_games
 from rift_ml import entities, native, specialists
+from rift_ml.choices.extract import decision_count
 from rift_ml.choices.serve import ChoiceModel
 from rift_ml.coach_train import LOCAL_CONFIG, fit_primary
 from rift_ml.contracts.metrics import purged_splits
@@ -293,9 +294,9 @@ def fit_specialists(args, clock):
             oof,
             out=decisions,
             threads=clock.report["hardware"]["threads"],
-            shards_dir=decisions.with_name(decisions.name + ".shards"),
+            sharded=True,
         )
-        clock.report["decisions"] = pq.ParquetFile(decisions).metadata.num_rows
+        clock.report["decisions"] = decision_count(decisions)
         clock.end("decisions")
     if not clock.done("choices"):
         scores["c3"] = specialists.choices(
