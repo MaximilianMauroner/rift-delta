@@ -8,6 +8,8 @@
 order, every table covers the same matches and the slice spans the real patches. `run` lays
 the slice out as the runner's remote root and executes the plan of <checkout>/tools/ml/colab/
 runner.py without a Colab session. It records wall time, peak memory and output digests.
+With --upstream every stage reads the earlier stages' outputs from that finished root, so two
+arms can be compared stage by stage although GPU fits are not bit-reproducible.
 Slice timings do not predict a full-size run.
 """
 
@@ -121,6 +123,18 @@ def digests(root, outputs):
     return out
 
 
+def restore_upstream(stages, name, source, root):
+    for stage in stages:
+        if stage["name"] == name:
+            return
+        for output in stage["outputs"]:
+            old, new = source / output, root / output
+            if new.is_dir():
+                shutil.rmtree(new)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(old, new) if old.is_dir() else shutil.copy(old, new)
+
+
 def run_plan(args):
     spec = importlib.util.spec_from_file_location("runner", args.checkout / "tools/ml/colab/runner.py")
     runner = importlib.util.module_from_spec(spec)
@@ -151,11 +165,17 @@ def run_plan(args):
         body = compose(plan, stage, str(root)) if compose else (
             f"export PYTHONPATH={shlex.quote(str(root))}; ( {stage['command']}\n)"
         )
+        if args.upstream:
+            restore_upstream(plan["stages"], name, args.upstream, root)
         result = measure(body, root, env, root / f"{name}.log")
         report["stages"][name] = result
         report["digests"].update(digests(root, stage["outputs"]))
         args.out.write_text(json.dumps(report, indent=2) + "\n")
         print(name, json.dumps(result), flush=True)
+        if name == "oof" and not result["exit"]:
+            from rift_ml.pipeline import evaluate_oof
+
+            report["oof"] = evaluate_oof(root / "lake", root / stage["outputs"][0])
         if result["exit"]:
             print((root / f"{name}.log").read_text()[-3000:])
             raise SystemExit(f"{name} exited {result['exit']}")
@@ -175,6 +195,7 @@ def main():
     for name in ("checkout", "lake", "ddragon", "root", "out"):
         r.add_argument("--" + name, type=Path, required=True)
     r.add_argument("--native", type=Path, help="directory with the Rust binaries, staged as bin/")
+    r.add_argument("--upstream", type=Path, help="finished root whose outputs feed every stage")
     r.add_argument("--plan", type=Path)
     r.add_argument("--stages")
     r.add_argument("--keep", action="store_true", help="reuse an existing root and its report")
