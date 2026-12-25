@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
-import { currentPath } from '../../browser/navigation'
+import { currentPath, currentSearch, routes, writeAddress } from '../../browser/navigation'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -74,6 +74,9 @@ function Simulator({ review, simulate, running }: {
   </Panel>
 }
 
+/** Region and number, as Riot writes match IDs. Anything else typed, such as a Riot ID, stays out of the address. */
+const MATCH_ID = /^[a-z]+\d*_\d+$/i
+
 export function ReviewRoute() {
   const routeMatchId = typeof window === 'undefined' ? undefined : reviewMatchIdFromPath(currentPath())
   const [lookup, setLookup] = useState(() => (routeMatchId && !samples.some(s => s.id === routeMatchId) ? routeMatchId : ''))
@@ -91,12 +94,18 @@ export function ReviewRoute() {
   useLayoutEffect(() => {
     if (simulationFailed && document.activeElement === document.body) form.current?.focus({ preventScroll: true })
   }, [simulationFailed])
+  /** Each match has its own address. Back and Forward reopen this page, which reads the match from there. */
+  function choose(id: string) {
+    setQuery({ lookup: id })
+    const path = MATCH_ID.test(id) ? routes.review + '/' + id : routes.review
+    if (path !== currentPath()) writeAddress(path + currentSearch(), 'push')
+  }
   /** The error leaves with its buttons, so focus moves to the form that stays. */
   const again = (next: MatchReviewRequest) => { form.current?.focus({ preventScroll: true }); setQuery(next) }
   return <CoachPage title="Match review">
     <form ref={form} tabIndex={-1} aria-label="Choose a match" className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
-      if (lookup.trim()) setQuery({ lookup: lookup.trim() })
+      if (lookup.trim()) choose(lookup.trim())
     }}>
       <label className="grow">Match ID
         <Input value={lookup} maxLength={120} placeholder="EUW1_…" autoComplete="off" spellCheck={false}
@@ -112,7 +121,7 @@ export function ReviewRoute() {
       <label>Sample match
         <Select value={samples.find(s => s.id === query.lookup)?.id ?? ''} onChange={e => {
           setLookup('')
-          setQuery({ lookup: e.target.value })
+          choose(e.target.value)
         }}>
           <option disabled value="">Select a sample</option>
           {samples.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}

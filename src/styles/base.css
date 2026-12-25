@@ -196,8 +196,10 @@
 
   /* Bottom tab bar on phones and the fixed compare tray. Main content pads
      by these so the last rows are never hidden behind them. */
-  --tabbar-h: 56px;
-  --tray-h: 60px;
+  --tabbar-h: 3.5rem;
+  /* Height of a bar fixed at the bottom (the compare tray, Draft's best pick).
+     Its owner sets it on the root while the bar shows. */
+  --bottom-bar-h: 0px;
   --page-x: 24px;
   /* Space between the page header and the first thing on the page. The header
      already has 12px below its title, so content starts 16px under it. */

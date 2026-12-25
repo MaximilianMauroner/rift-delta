@@ -179,6 +179,15 @@ td.regions-col-expected { font-weight: 600; }
   .regions-top-team > [data-slot="team-mark"] { display: inline-flex; }
 }
 
+/* With the compare box, the spread gives its width to the region name. */
+@container (max-width: 20rem) {
+  .regions-ladder:has(td.regions-col-compare) .regions-col-spread { width: 30%; }
+}
+/* A phone at a very large browser font: no room for the spread and its legend. */
+@container (max-width: 14rem) {
+  .regions-col-spread, .depth-legend { display: none; }
+}
+
 /* ---- Region detail --------------------------------------------------- */
 
 .region-dossier {
@@ -258,10 +267,10 @@ td.regions-col-expected { font-weight: 600; }
 
 /* ---- Head to head ---------------------------------------------------- */
 
-.region-h2h { display: grid; gap: 16px; min-width: 0; }
+.region-h2h { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .region-h2h-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
 .region-h2h-full { margin-left: auto; }
-.region-sides { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-sm); font-weight: 600; }
+.region-sides { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-sm); font-weight: 600; }
 .region-sides select { width: auto; min-width: 6rem; }
 
 .region-pair { display: grid; padding: 4px 16px 8px; background: var(--raised); border-radius: var(--r-lg); container-type: inline-size; }

@@ -18,6 +18,7 @@ import { Panel, PanelFooter } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { LoadingState } from '../../components/ui/loading'
 import { currentQuery, queryInt, queryParam, useQuerySync } from '../../browser/navigation'
+import { regionForLeague } from '../../domains/rankings/evidence'
 import { groupedMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
 import { SeriesList, type MatchSeries } from './SeriesLedger'
 import { useFocusHandoff } from './useFocusHandoff'
@@ -73,6 +74,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   )
   const filteredLeagueCount = useMemo(() => new Set(filtered.map((entry) => entry.league)).size, [filtered])
   const filteredEventCount = useMemo(() => new Set(filtered.map((entry) => entry.event)).size, [filtered])
+  // Rated leagues publish every series they play among themselves. Only events that mix leagues can miss some.
+  const mixedLeagues = useMemo(() => filtered.some((entry) => regionForLeague(entry.league) === 'International'), [filtered])
   const pageCount = Math.max(1, Math.ceil(filtered.length / view.pageSize))
   const scopeKey = catalog ? `${scopeForFilter(catalog.filter)}:${archiveYear ?? 'All'}` : ''
   const requestedPage = view.scopeKey === undefined || view.scopeKey === scopeKey ? view.page : 1
@@ -207,6 +210,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
         <p className="text-xs text-muted">
           {formatNumber(filteredGameCount)} games · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
         </p>
+        {mixedLeagues ? <p className="text-xs text-muted">Only series where both teams are in a rated league are listed, so an international event can have more.</p> : null}
       </div>
       <div className="matches-filters" data-filtered={view.event !== 'All' || yearActive}>
         <label className="matches-event-filter grid min-w-0 gap-1">
@@ -255,7 +259,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
               <Alert className="m-4 w-auto">
                 {plainError(pageFailure.message)}
-                {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={(event) => { handOffFocus(event); onRequestPages(neededPages) }}>Retry</Button> : null}
+                <Button type="button" variant="outline" className="mt-2 w-fit" onClick={(event) => { handOffFocus(event); onRequestPages(neededPages) }}>Retry</Button>
               </Alert>
             ) : null}
           </TooltipProvider>

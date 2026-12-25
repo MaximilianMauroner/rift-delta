@@ -132,9 +132,10 @@
 .leader-stats b { display: flex; align-items: center; gap: 8px; font-size: var(--type-base); letter-spacing: var(--tracking-tight); }
 .leader-stats strong { font-size: var(--type-xl); letter-spacing: var(--tracking-title); line-height: 1; }
 .leader-field { display: grid; gap: 4px; min-width: 0; }
-.leader-field small { font-size: var(--type-2xs); white-space: nowrap; }
+.leader-field small { font-size: var(--type-2xs); }
 @container leader (min-width: 11.875rem) {
   .leader-field { position: absolute; right: 10px; bottom: 10px; width: 40%; justify-items: end; }
+  .leader-field small { white-space: nowrap; }
   .leader-field .peer-density { max-width: 6.375rem; }
 }
 .leader-ranking { grid-column: 1/-1; margin: 4px; min-width: 0; }

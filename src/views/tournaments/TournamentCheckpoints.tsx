@@ -3,8 +3,11 @@ import {
   checkpointOptionsForSeason, checkpointScope, hasRankingSnapshot, orderedSeasonYears, publishedPlayerScope, scopeToFilter, useRankingManifest,
   usePlayerDirectory, useRankingSnapshot, type PublicSnapshotState,
 } from '../../browser/rankings/usePublicArtifacts'
+import type { ReactNode, RefObject, SyntheticEvent } from 'react'
+import { TriangleAlert } from 'lucide-react'
 import { TeamMark } from '../../components/TeamMark'
 import { Alert } from '../../components/ui/alert'
+import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
@@ -14,6 +17,7 @@ import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Role } f
 import { formatDate, formatRating, teamKey } from '../../shared/display'
 import { plainError } from '../../shared/errors'
 import { formatRatingMovement } from '../rankings/boardFormat'
+import { useHeldFocus, useRemountRetry } from '../matches/useFocusHandoff'
 import { checkpointName } from '../../browser/rankings/checkpointLabels'
 
 type Period = { scope: string; year: string; label: string; end?: string }
@@ -35,9 +39,25 @@ function periodsFor(data: PublicRankingManifest): Period[] {
   })
 }
 
-export default function TournamentCheckpoints({ scope, compareScope }: { scope: string; compareScope: string | null }) {
+type Retry = { heldRef: RefObject<boolean>; retry: (event: SyntheticEvent<HTMLElement>) => void }
+
+export default function TournamentCheckpoints(props: { scope: string; compareScope: string | null }) {
+  const { attempt, heldRef, retry } = useRemountRetry()
+  return <Checkpoints key={attempt} {...props} heldRef={heldRef} retry={retry} />
+}
+
+/** A failed file, with the page's Retry. */
+function Failed({ children, className, retry }: { children: ReactNode; className?: string; retry: Retry['retry'] }) {
+  return <Alert variant="warning" role="alert" className={className}><TriangleAlert aria-hidden="true" /><div className="min-w-0">
+    {children} <Button variant="outline" size="sm" className="ml-2" data-checkpoint-retry onClick={retry}>Retry</Button>
+  </div></Alert>
+}
+
+function Checkpoints({ scope, compareScope, heldRef, retry }: { scope: string; compareScope: string | null } & Retry) {
   const manifest = useRankingManifest()
-  if (manifest.status === 'error' || manifest.status === 'missing') return <Alert variant="warning" role="alert" className="mx-[var(--page-x)] mt-3 w-auto">{plainError(manifest.message)}</Alert>
+  // While the checkpoints load, only a failed catalog takes focus back here. The comparison does the rest.
+  useHeldFocus(heldRef, () => manifest.status === 'error' || manifest.status === 'missing' ? document.querySelector<HTMLElement>('[data-checkpoint-retry]') : null)
+  if (manifest.status === 'error' || manifest.status === 'missing') return <Failed className="mx-[var(--page-x)] mt-3 w-auto" retry={retry}>{plainError(manifest.message)}</Failed>
   if (manifest.status !== 'ready') return <LoadingState presentation="inline" className="px-[var(--page-x)] py-5" label="Loading checkpoints…" />
   const periods = periodsFor(manifest.data)
   const to = periods.find(period => period.scope === scope) ?? periods[0]
@@ -53,7 +73,7 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
     writeAddress(routeHref('tournaments', query), 'navigate')
   }
 
-  return <section className="mx-auto max-w-5xl space-y-4 px-[var(--page-x)] py-5">
+  return <section className="@container mx-auto w-full max-w-5xl space-y-4 px-[var(--page-x)] py-5">
     <h2 className="section-title">Compare checkpoints</h2>
     {from ? (
       <div className="grid gap-3 sm:grid-cols-2">
@@ -66,7 +86,7 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
       <a className="text-link" href={scopedHref('players', players)}>Players · {players === to.scope ? to.label : to.year}</a>
       {players !== to.scope && <span className="text-muted">No player snapshot for this checkpoint. The link opens the season.</span>}
     </div>
-    {from ? <CheckpointChanges data={manifest.data} from={from} to={to} /> : null}
+    {from ? <CheckpointChanges data={manifest.data} from={from} to={to} heldRef={heldRef} retry={retry} /> : null}
   </section>
 }
 
@@ -82,14 +102,16 @@ function PeriodPicker({ label, periods, value, onChange }: {
   </label>
 }
 
-function CheckpointChanges({ data, from, to }: { data: PublicRankingManifest; from: Period; to: Period }) {
+function CheckpointChanges({ data, from, to, heldRef, retry }: { data: PublicRankingManifest; from: Period; to: Period } & Retry) {
   const first = scopeToFilter(from.scope)
   const last = scopeToFilter(to.scope)
   const before = useRankingSnapshot(data, first)
   const after = useRankingSnapshot(data, last)
   const directory = usePlayerDirectory(data, !first.checkpoint || !last.checkpoint)
-  if (after.status === 'error' || after.status === 'missing') return <Alert variant="warning" role="alert">{plainError(after.message)}</Alert>
-  if (before.status === 'error' || before.status === 'missing') return <Alert variant="warning" role="alert">{plainError(before.message)}</Alert>
+  const loading = [before, after, directory].some(state => state.status === 'loading')
+  useHeldFocus(heldRef, () => loading ? null : document.querySelector<HTMLElement>('[data-checkpoint-retry], #checkpoint-changes'))
+  if (after.status === 'error' || after.status === 'missing') return <Failed retry={retry}>{plainError(after.message)}</Failed>
+  if (before.status === 'error' || before.status === 'missing') return <Failed retry={retry}>{plainError(before.message)}</Failed>
   if (after.status !== 'ready' || before.status !== 'ready') return <LoadingState presentation="inline" label="Loading rankings…" />
   const previous = eligibleTeams(before)
   const current = eligibleTeams(after)
@@ -103,15 +125,17 @@ function CheckpointChanges({ data, from, to }: { data: PublicRankingManifest; fr
   const end = after.snapshot.rollingWindow?.endDate ?? to.end
   const seasons = directory.status === 'ready' ? directory.data : undefined
   return <>
+    {directory.status === 'error' || directory.status === 'missing' ? <Failed retry={retry}>Role leaders could not be loaded. {plainError(directory.message)}</Failed> : null}
     <RoleLeaders from={from} to={to}
       before={before.snapshot.checkpointPlayers ?? playersForScope(seasons, first)}
       after={after.snapshot.checkpointPlayers ?? playersForScope(seasons, last)} />
-    <h3 className="subsection-title">Team Power</h3>
+    <h3 id="checkpoint-changes" className="subsection-title">Team Power</h3>
     <p className="text-sm text-muted" role="status">
       {start && end ? <>{formatDate(start)} to {formatDate(end)}. </> : null}
       {current.length ? <>World #1 by Power · <strong className="text-text">{current[0].team}</strong>
         {previous.length > 0 && teamKey(previous[0]) !== teamKey(current[0]) ? <> (was {previous[0].team})</> : null}</> : 'No eligible teams in this period.'}
     </p>
+    {current.length ? <p className="text-xs text-muted">Change compares each team's Power at the end of those two days. A team's own chart uses its Power right after each match, so its change can differ.</p> : null}
     {current.length ? <Table className="text-right text-sm tabular-nums" aria-label="Checkpoint ranking changes">
       <TableHeader className="text-xs text-muted"><TableRow>
         <TableHead className="pl-2 text-left">Team</TableHead><TableHead className="text-right">Rank</TableHead><TableHead className="pl-2 text-right">Power</TableHead><TableHead className="pr-2 text-right" aria-label="Power change">Change</TableHead>
@@ -139,9 +163,9 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
   if (!previous.size || !current.size) return null
   return <section>
     <h3 className="subsection-title">Role leaders</h3>
-    <Table className="mt-2 table-fixed text-left text-sm" aria-label="Role leaders">
+    <Table className="mt-2 table-fixed text-left text-sm @max-3xs:table-auto @max-3xs:[&_:is(th,td)]:px-1" aria-label="Role leaders">
       <TableHeader className="text-xs text-muted"><TableRow>
-        <TableHead className="w-20">Role</TableHead><TableHead>{from.label}</TableHead><TableHead>{to.label}</TableHead>
+        <TableHead className="w-20">Role</TableHead><TableHead className="py-1 whitespace-normal">{from.label}</TableHead><TableHead className="py-1 whitespace-normal">{to.label}</TableHead>
       </TableRow></TableHeader>
       <TableBody>{ROLES.map(role => <TableRow key={role}>
         <TableRowHead className="font-semibold">{role}</TableRowHead>
@@ -170,7 +194,7 @@ function ChangeRow({ team, previousRank, change, maxChange }: {
     <TableRowHead className="py-2 whitespace-normal">
       <span className="flex items-center gap-2">
         <TeamMark team={team.team} code={team.code} className="size-8 max-sm:hidden" />
-        <span className="wrap-anywhere">{team.team}</span>
+        <span className="wrap-anywhere @max-3xs:min-w-[5.5rem]">{team.team}</span>
       </span>
     </TableRowHead>
     <TableCell className="pl-2 whitespace-nowrap">

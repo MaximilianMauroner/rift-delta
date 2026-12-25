@@ -26,6 +26,7 @@ import { DamageSplitBar, TierMark } from './ChampionVisuals'
 import { formatCount, formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
 import { clearExtremes, type ChampionTier } from './ranking'
 import { focusIfLost } from './useChampionFocus'
+import { jumpToSection } from './sectionLanding'
 import { pairVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
@@ -511,7 +512,7 @@ export function ChampionDetailView({
       >
         {roleTabs}
       </MatchdayHeader>
-      <nav className="ch-jumps" aria-label="Champion sections">
+      <nav className="ch-jumps" aria-label="Champion sections" onClick={jumpToSection}>
         <a href="#build">Build</a><a href="#skills">Skills</a><a href="#popular">Items and runes</a><a href="#matchups">Matchups</a>
       </nav>
       <div className="ch-stack">

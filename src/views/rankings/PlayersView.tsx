@@ -17,6 +17,7 @@ import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Snapshot
 import { formatDate, formatNumber } from '../../shared/display'
 import { focusIfLost } from '../../browser/focus'
 import { plainError } from '../../shared/errors'
+import { RetryButton } from '../../components/ui/load-failure'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
 import { RoleIcon, RoleLeaders } from './RoleLeaders'
@@ -193,8 +194,9 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
     if (index >= visibleCount) {
       setBatch({ filterKey, count: Math.ceil((index + 1) / PLAYER_BATCH_SIZE) * PLAYER_BATCH_SIZE })
     }
-    if (!backToOpener({ preserveBoardFilters: true })) {
-      writeAddress(addressWithParam('profile', null), 'replace')
+    const closed = addressWithParam('profile', null)
+    if (!backToOpener({ preserveBoardFilters: true, closed })) {
+      writeAddress(closed, 'replace')
       setFilters({ ...filters, profile: '' })
     }
   }
@@ -222,7 +224,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         <LoadingState label="Loading player statistics" presentation="rows" rowCount={6} />
       ) : !checkpointPlayers && (state.status === 'error' || state.status === 'missing') ? (
         <Card role="alert">
-          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Player statistics unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>
+          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Player statistics unavailable" action={state.retry && <RetryButton onRetry={state.retry} />}>
             {plainError(state.message)}
           </DataState>
         </Card>

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
 import type { PublicMatchHistoryEntry, PublicTeamStanding } from '../../domains/rankings/types'
 import { formatDate, formatEventName } from '../../shared/display'
-import { plainError } from '../../shared/errors'
 import { isUnresolvedSeries } from '../matches/seriesOutcome'
 
 type Props = {
@@ -29,10 +29,10 @@ export function International({ regions, standings, state, request }: Props) {
   }, [catalog, regions, standings])
   const pages = useMemo(() => [...new Set(refs.map(ref => ref.series.page))], [refs])
   useEffect(() => { if (pages.length) request(pages) }, [pages, request])
-  if (state.status === 'missing' || state.status === 'error') return <p role="status">{plainError(state.message)}</p>
+  if (state.status === 'missing' || state.status === 'error') return <LoadFailure failure={state} />
   const loaded = state.status === 'ready' ? pages.map(page => state.data.pages[page]) : []
   const failure = loaded.find(page => page?.status === 'error' || page?.status === 'missing')
-  if (failure) return <p role="alert">International results unavailable.</p>
+  if (failure?.status === 'error' || failure?.status === 'missing') return <LoadFailure failure={{ message: failure.message, retry: () => request(pages) }} />
   if (!catalog || loaded.some(page => page?.status !== 'ready')) return <LoadingState presentation="rows" label="Loading international series" />
   const games = new Map<string, PublicMatchHistoryEntry[]>()
   for (const page of loaded) {

@@ -15,12 +15,15 @@ import { sides, type DraftBoardState, type DraftPick, type Side } from '../../do
 import type { Role as Lane } from '../../domains/rankings/types'
 import { RoleIcon } from '../rankings/RoleLeaders'
 import { ChampionIcon } from './DraftIcons'
+import type { ChampionPool } from '../pool/storage'
 import { accepts, spotKey, useBoardDrag, type DragItem } from './useBoardDrag'
 
 type Edit = { kind: 'pool' } | Spot
 type Props = {
   board: DraftBoardState
   update: (patch: Partial<DraftBoardState>) => void
+  /** The account's whole pool. `board.pool` is only what the adviser gets for the role. */
+  pool: ChampionPool
   togglePool: (id: number) => void
   account?: string
   patch?: string
@@ -141,7 +144,7 @@ export function DraftBoard(props: Props) {
       </div>
       <div className="draft-board-foot">
         <p>Drag champions, roles or turn numbers to swap them. On touch, hold first. A dashed role is a guess that the model does not rely on until you set it.</p>
-        <Button variant="outline" onClick={() => open({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
+        <Button variant="outline" onClick={() => open({ kind: 'pool' })}><Plus />Edit pool ({props.pool.length})</Button>
       </div>
       <p className="sr-only" role="status">{moved}</p>
     </div>
@@ -159,7 +162,7 @@ function Ghost({ item, championId, role, turn, patch }: { item: DragItem, champi
   return <><RoleGlyph role={role} />{turn ? `Turn ${turn} · ` : ''}{roleNames[role]}{turn && championId ? ` · ${championName(championId)}` : ''}</>
 }
 
-function BoardEditor({ edit, board, closing, update, close, togglePool, account, patch, spotName }: Props & { edit: Edit, closing: boolean, close: () => void, spotName: (spot: Spot) => string }) {
+function BoardEditor({ edit, board, closing, update, close, pool, togglePool, account, patch, spotName }: Props & { edit: Edit, closing: boolean, close: () => void, spotName: (spot: Spot) => string }) {
   const [search, setSearch] = useState('')
   const pick = edit.kind === 'pick' ? board[edit.side][edit.index] : undefined
   const [hover, setHover] = useState(pick?.hover ?? false)
@@ -196,7 +199,7 @@ function BoardEditor({ edit, board, closing, update, close, togglePool, account,
     update(patches)
     close()
   }
-  const inPool = (id: number) => board.pool.some(p => p.championId === id)
+  const inPool = (id: number) => pool.some(row => row.championId === id)
   const options = champions.filter(c => c.name.toLowerCase().includes(search.trim().toLowerCase()))
   const likely = edit.kind === 'pick' ? teamRoles(board, edit.side)[edit.index].role : undefined
   const placeOf = (id: number) => {
@@ -208,8 +211,9 @@ function BoardEditor({ edit, board, closing, update, close, togglePool, account,
     <SheetHeader className="px-0 pb-0">
       <SheetTitle>{edit.kind === 'pool' ? 'Personal pool' : spotName(edit)}</SheetTitle>
     </SheetHeader>
-    {edit.kind === 'pool' && <p className="text-muted">{account ?? 'This browser'} · {board.pool.length} selected. Changes save locally.</p>}
-    {edit.kind === 'pick' && <>
+    <div className="draft-sheet-body">
+    {edit.kind === 'pool' && <p className="text-muted">{account ?? 'This browser'} · {pool.length} selected. The same list as in My pool, saved on this browser.</p>}
+    {edit.kind === 'pick' && <div className="draft-sheet-fields">
       {teammate && <div className="grid gap-1">
         <label className="coach-label">Teammate Riot ID (optional)
           <Input placeholder="Name#tag" value={riotId} onChange={e => setRiotId(e.target.value)}
@@ -225,10 +229,10 @@ function BoardEditor({ edit, board, closing, update, close, togglePool, account,
       <label className="flex items-center gap-2"><input type="checkbox" checked={hover} onChange={e => setHover(e.target.checked)} />
         Hover instead of lock</label>
       <Button disabled={!!invalid} onClick={() => apply(current ?? null)}>Save slot</Button>
-    </>}
+    </div>}
     {current && <Button variant="outline" onClick={() => apply(null)}>Clear {championName(current)}</Button>}
-    <Input className="shrink-0" aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} />
-    <div className="min-h-0 overflow-auto p-1">
+    <div className="draft-sheet-search"><Input aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} /></div>
+    <div className="draft-sheet-list">
       {!options.length && <p>No available champions match.</p>}
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"
         aria-pressed={edit.kind === 'pool' ? inPool(c.id) : current === c.id}
@@ -240,6 +244,7 @@ function BoardEditor({ edit, board, closing, update, close, togglePool, account,
         </span>
         <span className="ml-auto text-xs">{placeOf(c.id) ? `Swap with ${placeOf(c.id)}` : c.roles.map(r => roleNames[r]).join(' / ')}</span>
       </Button>)}
+    </div>
     </div>
   </SheetContent>
 }

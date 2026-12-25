@@ -91,7 +91,7 @@ export function CompareDock({
       </div>
 
       {odds ? (
-        <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
+        <div className="flex flex-auto items-center gap-3 max-sm:min-w-0 max-sm:basis-full">
           <p className="shrink-0 text-sm whitespace-nowrap text-muted">
             <b className="font-semibold text-text">{odds.homeCode} {odds.game}%</b> per game
             <span className="max-md:hidden"> · <b className="font-semibold text-text">{odds.bo5}%</b> in a Bo5</span>

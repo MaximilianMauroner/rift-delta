@@ -47,15 +47,28 @@ export function compareSeriesColors(leagues: readonly string[]) {
   })
 }
 
+/** A region's Power. Without a ranked team the published score is a placeholder, so there is none. */
+export function regionPower(region: Pick<RegionStrength, 'score' | 'topTeams'>) {
+  return region.topTeams.length ? displayRegionPowerScore(region) : undefined
+}
+
+/** "#2", or that the region has no ranked team to place it. */
+export function regionRankLabel(region: Pick<RegionStrength, 'rank' | 'topTeams'>, none = 'No rank') {
+  return region.topTeams.length ? `#${region.rank}` : none
+}
+
+const topTeamPower = (region: RegionStrength) => region.topTeams.length ? region.topTeamRating : undefined
+const flagshipAverage = (region: RegionStrength) => region.topTeams.length ? displayRegionTotalTeamRating(region) : undefined
+
 /** Rows without a score are context: more is neither better nor worse, so none is best. */
 export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
-  { key: 'score', label: 'Region power', cell: (r) => formatRating(displayRegionPowerScore(r)), score: displayRegionPowerScore, better: 'high' },
-  { key: 'rank', label: 'Global rank', cell: (r) => `#${r.rank}`, score: (r) => r.rank, better: 'low' },
+  { key: 'score', label: 'Region power', cell: (r) => formatRating(regionPower(r)), score: (r) => regionPower(r) ?? NaN, better: 'high' },
+  { key: 'rank', label: 'Global rank', cell: (r) => regionRankLabel(r, '—'), score: (r) => r.topTeams.length ? r.rank : NaN, better: 'low' },
   { key: 'flagship', label: 'Flagship league', cell: (r) => r.flagshipLeague ?? 'Multiple leagues' },
   { key: 'tier', label: 'League tier', cell: (r) => formatTier(r.tier) },
   { key: 'teams', label: 'Flagship teams', cell: (r) => formatNumber(r.teamCount) },
-  { key: 'topteam', label: 'Top team power', cell: (r) => formatRating(r.topTeamRating), score: (r) => r.topTeamRating, better: 'high' },
-  { key: 'totalregion', label: 'Flagship-team average', cell: (r) => formatRating(displayRegionTotalTeamRating(r)), score: displayRegionTotalTeamRating, better: 'high' },
+  { key: 'topteam', label: 'Top team power', cell: (r) => formatRating(topTeamPower(r)), score: (r) => topTeamPower(r) ?? NaN, better: 'high' },
+  { key: 'totalregion', label: 'Flagship-team average', cell: (r) => formatRating(flagshipAverage(r)), score: (r) => flagshipAverage(r) ?? NaN, better: 'high' },
   { key: 'record', label: 'International record', cell: (r) => formatRecord(r.internationalWins, r.internationalLosses) },
   {
     key: 'winrate',
@@ -106,6 +119,9 @@ export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
   { key: 'form', label: 'Recent form', cell: (t) => <FormDots form={t.form} /> },
 ]
 
+/** An event board has no 30-day change of its own: the published one ends on the scope's last day. */
+export const EVENT_COMPARE_ROWS = TEAM_COMPARE_ROWS.filter((row) => row.key !== 'movement')
+
 export type CompareProfileMetric<E> = {
   key: string
   label: string
@@ -116,9 +132,9 @@ export type CompareProfileMetric<E> = {
 }
 
 export const REGION_PROFILE_METRICS: CompareProfileMetric<RegionStrength>[] = [
-  { key: 'score', label: 'Region power', value: displayRegionPowerScore, format: formatRating },
-  { key: 'topteam', label: 'Top team power', value: (r) => r.topTeamRating, format: formatRating },
-  { key: 'totalregion', label: 'Flagship avg', value: displayRegionTotalTeamRating, format: formatRating },
+  { key: 'score', label: 'Region power', value: regionPower, format: formatRating },
+  { key: 'topteam', label: 'Top team power', value: topTeamPower, format: formatRating },
+  { key: 'totalregion', label: 'Flagship avg', value: flagshipAverage, format: formatRating },
   { key: 'adjusted', label: 'Vs opponent strength', value: (r) => r.opponentAdjustedWinRate, format: formatRatio },
   { key: 'expected', label: 'Vs expected', value: (r) => r.winsOverExpected, format: formatSignedDecimal },
   { key: 'opponent', label: 'Opponent power', value: (r) => r.averageOpponentRating, format: formatRating, better: null },
@@ -134,7 +150,7 @@ export function regionCompareColumns(regions: RegionStrength[]): CompareColumn[]
   return regions.map((region, index) => ({
     id: regionKey(region),
     name: region.region,
-    sub: `#${region.rank} · ${region.flagshipLeague ?? 'Multiple leagues'}`,
+    sub: `${regionRankLabel(region)} · ${region.flagshipLeague ?? 'Multiple leagues'}`,
     badge: <LeagueDot league={region.region} />,
     color: colors[index],
   }))

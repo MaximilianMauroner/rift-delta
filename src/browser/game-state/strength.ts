@@ -18,7 +18,9 @@ type Entry = StrengthData['entries'][number]
 
 export async function loadStrength(signal: AbortSignal, dataset: Pick<GameStateDatasetSummary, 'datasetId' | 'patch' | 'platform'>) {
   const response = await fetch('/data/game-state/' + encodeURIComponent(dataset.datasetId) + '/preview-strength.json', { signal })
-  if (!response.ok) return
+  // Only an unpublished file means there is no strength data. Other failures offer Retry.
+  if (response.status === 404 || response.status === 410) return
+  if (!response.ok) throw new Error(`Strength data failed with HTTP ${response.status}`)
   const data = strengthSchema.parse(await response.json())
   if (data.platform === dataset.platform && data.patch === dataset.patch) return data
 }

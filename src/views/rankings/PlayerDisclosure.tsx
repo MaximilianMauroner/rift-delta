@@ -1,4 +1,4 @@
-import { plainError } from '../../shared/errors'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { CountBadge } from '../../components/ui/badge'
 import { Badge } from '../../components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
@@ -63,7 +63,7 @@ export function PlayerRankingCard({
                 Player stats
                 <CountBadge>Unavailable</CountBadge>
               </h3>
-              <p>{plainError(loadState.message)}</p>
+              <LoadFailure failure={loadState} />
             </div>
           </div>
         </aside>

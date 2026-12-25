@@ -6,6 +6,7 @@
   --style-text-b: color-mix(in srgb, var(--style-b) 65%, var(--text));
   --style-fill-a: color-mix(in srgb, var(--style-a) 22%, transparent);
   --style-fill-b: color-mix(in srgb, var(--style-b) 14%, transparent);
+  container: style-page / inline-size;
   display: grid;
   gap: 16px;
   padding: 0 var(--page-x);
@@ -240,6 +241,16 @@
   .style-table .style-col-value { width: calc(var(--style-table-w) - 14.75rem); }
   .style-table .style-col-percentile { width: 4.625rem; }
   .style-table .style-col-games { width: 4.125rem; }
+}
+/* A large browser font on a phone: the chart keeps its icons, and the list under it names each one with its values. */
+@container style-page (max-width: 15rem) {
+  .style-controls, .style-controls:not([data-scope="all"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .style-controls > .style-field-view { grid-column: 1 / -1; }
+  .style-entity-head { grid-template-columns: minmax(0, 1fr); }
+  .style-axis-caption { display: none; }
+  .style-axis-symbol:has(.style-axis-short-side) { margin-top: 0; }
+  .style-radar .style-radar-canvas { margin-block: 0; }
+  .style-axis-controls { grid-template-columns: minmax(0, 1fr); }
 }
 
 .style-discovery-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

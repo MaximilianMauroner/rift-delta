@@ -1,6 +1,6 @@
 import { AlertTriangle, Info, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
-import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
+import { type FormEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAfterRemoval } from '../../browser/focus'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
@@ -17,7 +17,8 @@ import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { PoolEditor } from './ChampionPool'
 import { ProfileInsights } from './ProfileInsights'
-import { GAME_COUNTS, poolKey, readChampionPool, readDraft, readHistory, remember, type PoolDraft } from './storage'
+import { profilePool } from '../draft/pool'
+import { GAME_COUNTS, hasSavedPool, readDraft, readHistory, remember, type ChampionPool, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
 import { plainError } from '../../shared/errors'
@@ -35,9 +36,11 @@ export function PoolRoute() {
   const { state, lookup, cancel, forget } = usePoolLookup()
   const history = state.status === 'ready' ? state.history : undefined
   const [account, setAccount] = useState(readDraft)
-  const key = poolKey(history, account)
-  const [edited, setEdited] = useState<{ key: string; pool: ReturnType<typeof readChampionPool> }>()
-  const pool = edited?.key === key ? edited.pool : readChampionPool(key)
+  const profile = useMemo(() => profilePool(history, account), [history, account])
+  const { key } = profile
+  const [edited, setEdited] = useState<{ key: string; pool: ChampionPool }>()
+  const chosen = edited?.key === key ? edited.pool : undefined
+  const pool = chosen ?? profile.champions()
   const loaded = state.status === 'ready'
   const lookupBox = useRef<HTMLDetailsElement>(null)
   const wasLoaded = useRef(loaded)
@@ -75,11 +78,11 @@ export function PoolRoute() {
             <LookupStatus state={state} />
             {state.status === 'error' && readHistory() && <Button variant="outline" className="justify-self-start" onClick={backToSaved}>Back to saved games</Button>}
             <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
-              history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
+              history={history} pool={pool} fromGames={!chosen && pool.length > 0 && !hasSavedPool(key)} onChange={pool => setEdited({ key, pool })} />
             {state.status === 'idle' && !pool.length && <section aria-label="About your pool">
               <DataState titleAs="h2" icon={<Info size={26} aria-hidden="true" />} title="What your pool is for">
                 Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.
-                {' '}Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you play most are then suggested for the pool.
+                {' '}Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you played in Solo then fill the pool until you change it.
               </DataState>
             </section>}
             {state.status !== 'ready' ? null

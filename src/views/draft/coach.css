@@ -215,6 +215,22 @@
   .draft-board-foot { flex-direction: column; align-items: flex-start; gap: 12px; }
 }
 
+/* The sheet: the fields hold still and the champion list scrolls. */
+.draft-sheet-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+.draft-sheet-fields { display: grid; gap: 12px; }
+.draft-sheet-list { min-height: 0; padding: 4px; overflow: auto; }
+@media (max-height: 36em) {
+  /* Too short for a list below the fields (a phone on its side, or large text): all of it scrolls, under the search. */
+  .draft-sheet-body { margin: -4px -8px 0; padding: 4px 8px 0; overflow: auto; scroll-padding-top: 4rem; }
+  .draft-sheet-body > * { flex: none; }
+  .draft-sheet-search { position: sticky; top: -4px; z-index: 1; padding-block: 4px; background: var(--surface); }
+  .draft-sheet-list { overflow: visible; }
+}
+@media (max-height: 36em) and (min-width: 40em) {
+  .draft-sheet-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .draft-sheet-fields > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+}
+
 .draft-entity-row {
   display: inline-flex;
   align-items: center;
@@ -437,6 +453,13 @@
   color: var(--muted);
   text-align: center;
 }
+/* Very large text on a phone leaves no room for two columns or for five times under a chart. */
+@container (max-width: 14rem) {
+  .draft-account-form, .draft-teams { grid-template-columns: minmax(0, 1fr); }
+  .review-axis span:nth-child(even) { display: none; }
+  .coach .md-panel-title { font-size: var(--type-base); }
+  .coach .coach-block > [data-slot="panel-header"] > * { flex-shrink: 1; min-width: 0; }
+}
 @container (max-width: 30.625rem) {
   .rune-page { grid-template-columns: 1fr; }
 }
@@ -457,6 +480,8 @@
 
 .draft-next { display: none; }
 @media (max-width: 39.9375em) {
+  /* The bar's height with its text on four lines, so shell.css can scroll a focused control clear of it. */
+  :root:has(.draft-next) { --bottom-bar-h: 5rem; }
   /* Docked like the compare tray: full width on the tab bar, a rule above,
      no floating card, so it reads as part of the frame rather than a box
      laid over the board. */
@@ -476,8 +501,7 @@
   .draft-next-preview { color: var(--forecast); font-weight: 700; }
   .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
   /* The page ends above the best-pick bar and the tab bar, so nothing stays covered. */
-  /* Clears the fixed next-pick bar, which holds text and so is rem-tall. */
-  .site-rail ~ .app-main:has(.draft-next) { --draft-next-clear: 4.5rem; padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--draft-next-clear)); }
+  .site-rail ~ .app-main:has(.draft-next) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--bottom-bar-h)); }
 }
 
 /* Columns past the right edge: a fade on that edge and a line naming them. */

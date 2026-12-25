@@ -15,6 +15,7 @@ import { loadWorldsArtifact, type WorldsArtifact } from '../../browser/tournamen
 import { SwissOutlook } from './SwissOutlook'
 import { WORLDS_2026_SWISS_RULES, WORLD_FINISHES, WORLD_STAGES, worldsSamplingInterval, type WorldStage, type WorldsReport, type WorldsSimulationResult } from '../../domains/tournaments/simulation'
 import type { GroupReplayResult } from '../../domains/tournaments/simulation'
+import { plainError } from '../../shared/errors'
 import { startWorldsWorker } from '../../browser/tournaments/worldsWorkerClient'
 
 const STAGE_LABELS: Record<WorldStage, string> = { swiss: 'Swiss', knockout: 'Knockout', semifinal: 'Semifinal', final: 'Final', champion: 'Champion' }
@@ -82,8 +83,10 @@ export function WorldsTournamentPanel({ event, forecast, fixtureFeed }: { event:
       {display?.status === 'supported' && display.report.model && display.report.model.dataMode !== 'scheduled-public-data'
         ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Sample model inputs. Unofficial estimates.</div></Alert> : null}
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-muted" role="status">{mode === 'running' ? progress ? `Sampling · ${progress.toLocaleString()} / ${OPTIONS.trials.toLocaleString()} trials` : 'Computing remaining stages.' : mode === 'cancelled' ? 'Simulation cancelled. Observed state remains available.' : mode === 'loading' ? detail : mode === 'done' ? 'Computation complete.' : `Forecast unavailable: ${detail}`}</p>
-        {mode === 'running' ? <Button variant="outline" size="sm" onClick={() => { stop.current?.(); stop.current = null; setMode('cancelled') }}>Cancel simulation</Button> : artifact ? <Button variant="outline" size="sm" onClick={() => setRun((value) => value + 1)}>Run simulation</Button> : null}
+        <p className="text-sm text-muted" role="status">{mode === 'running' ? progress ? `Sampling · ${progress.toLocaleString()} / ${OPTIONS.trials.toLocaleString()} trials` : 'Computing remaining stages.' : mode === 'cancelled' ? 'Simulation cancelled. Observed state remains available.' : mode === 'loading' ? detail : mode === 'done' ? 'Computation complete.' : `Forecast unavailable: ${plainError(detail)}`}</p>
+        {mode === 'running' ? <Button variant="outline" size="sm" onClick={() => { stop.current?.(); stop.current = null; setMode('cancelled') }}>Cancel simulation</Button> : artifact || mode === 'error' || run
+          // One button through every state, so it keeps focus while the state loads again.
+          ? <Button variant="outline" size="sm" disabled={mode === 'loading'} focusableWhenDisabled onClick={() => setRun((value) => value + 1)}>{artifact ? 'Run simulation' : 'Retry'}</Button> : null}
       </div>
       {display?.status === 'unsupported' ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {display.detail}</div></Alert> : null}
       {display?.status === 'supported' ? <WorldsReportView report={display.report} name={name} forecast={forecast} done={mode === 'done'} /> : null}

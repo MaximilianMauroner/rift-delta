@@ -254,7 +254,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
           No game records in this report.
         </Alert>
       )}
-      <details className="min-w-0 break-words border-t border-line pt-3 text-xs text-muted">
+      <details className="min-w-0 wrap-anywhere border-t border-line pt-3 text-xs text-muted">
         <TextSummary>Method and source provenance</TextSummary>
         <div className="mt-3 grid gap-2">
           <p>Official event completion is unknown. Team, opponent and game context affect results.</p>

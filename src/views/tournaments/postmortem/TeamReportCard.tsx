@@ -30,7 +30,7 @@ export function TeamReportCard({
   )
   const extent = Math.max(1, ...allGold.map(Math.abs))
   return (
-    <Card className="gap-0 py-0">
+    <Card className="@container gap-0 py-0">
       <CardHeader className="gap-3 border-b border-line bg-raised py-4">
         <div className="flex min-w-0 items-center gap-3">
           <TeamMark team={team.name} code={team.code} className="size-11" />
@@ -38,11 +38,11 @@ export function TeamReportCard({
             <h4 className="subsection-title break-words">{team.name}</h4>
             <p className="text-xs text-muted">
               {team.league} · {team.wins}W {team.losses}L · {team.observedGames}{' '}
-              games
+              {team.observedGames === 1 ? 'game' : 'games'}
             </p>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 @max-3xs:grid-cols-1">
           <StatHighlight
             label="Best gold lead at 15"
             values={goldLeaders}

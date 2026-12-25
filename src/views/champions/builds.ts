@@ -45,6 +45,7 @@ export function evaluateBuilds(body: string, signal: AbortSignal) {
   return fetch('/api/coach/builds/evaluate', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body, signal,
   }).then(async response => {
+    if (response.status >= 500) throw new Error('The server could not send this data. Retry in a moment.')
     if (!response.ok) return
     return await response.json() as unknown
   })

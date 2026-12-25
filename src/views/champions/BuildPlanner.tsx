@@ -5,6 +5,7 @@ import { SectionHead } from '../../components/matchday'
 import { Select } from '../../components/ui/select'
 import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { formatCount, formatPct } from './format'
 import { focusAfterRemoval } from '../../browser/focus'
 import { focusIfLost, headingIn } from './useChampionFocus'
@@ -171,6 +172,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   const draftThreat = localThreat(pregame.context, index, selection.role)
   const gameThreat = localThreat(context, index, selection.role)
   const loading = draftState.status === 'loading' || gameState.status === 'loading' || result === undefined
+  const modelFailure = [draftState, gameState].find(state => state.status === 'error')
   const estimated = draftPicks.length > 0 || gamePicks.length > 0
   const available = !!setup || estimated || retained.length > 0 || defaults.length > 0
   useEffect(() => onAvailable(available), [available, onAvailable])
@@ -214,6 +216,11 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   }
   const path = rows.find(row => row.slot === 'builds' && row.chosen)
   const swapped = gameSlots.some(slot => pins[slot])
+  const message = result?.failure ?? modelFailure?.message
+  const failure = !loading && message && <LoadFailure className="mt-3" failure={{ message, retry: () => {
+    if (result?.failure) result.retry()
+    for (const { state, retry } of [baseline, draft, game]) if (state.status === 'error') retry()
+  } }} note={result?.failure ? 'Item, rune and spell choices are missing until then.' : 'Model estimates are missing until then.'} />
   return <>
     <SectionHead level={2} title="Builds and runes" action={<>
       {available && <TextSwitch pressed={alternatives} onClick={() => setAlternatives(!alternatives)}>Alternatives</TextSwitch>}
@@ -222,7 +229,8 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
     </>} />
     {!available ? <>
       <DraftContext context={context} change={setContext} index={index} championId={selection.championId} />
-      <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p>
+      {!failure && <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p>}
+      {failure}
     </> : <>
       <section className="build-phase" aria-label="Before the game">
         <SectionHead level={3} title="Before the game" note="Locked once the game starts" />
@@ -251,6 +259,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
       <p className="setup-context" role="status">{loading ? 'Checking for model estimates…' : estimated
         ? 'Tagged picks show the adjusted difference from the most played choice. Other picks are the most played.'
         : 'Picks are the most played, not proven best. A fed enemy brings in popular items that counter it.'} Percentages are shares of games.</p>
+      {failure}
     </>}
   </>
 }

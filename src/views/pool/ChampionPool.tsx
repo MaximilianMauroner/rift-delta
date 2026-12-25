@@ -9,8 +9,8 @@ import { championName, champions } from '../../domains/coach/catalog'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { saveChampionPool, type ChampionPool } from './storage'
 
-export function PoolEditor({ storageKey, index, history, pool, onChange }: {
-  storageKey: string; index?: PublishedChampionsIndex; history?: PersonalHistory; pool: ChampionPool; onChange: (pool: ChampionPool) => void
+export function PoolEditor({ storageKey, index, history, pool, fromGames, onChange }: {
+  storageKey: string; index?: PublishedChampionsIndex; history?: PersonalHistory; pool: ChampionPool; fromGames: boolean; onChange: (pool: ChampionPool) => void
 }) {
   const [failed, setFailed] = useState(false)
   // The coach catalog names every champion, so the pool works without published evidence.
@@ -36,7 +36,8 @@ export function PoolEditor({ storageKey, index, history, pool, onChange }: {
         {available.map(id => <option key={id} value={id}>{champ(id).name}</option>)}
       </Select>
     </div>
-    <p>Saved on this browser for draft. Pinned champions appear first.</p>
+    <p>{fromGames ? 'The champions from your Solo games. Draft uses the same pool. Your first change saves it on this browser.'
+      : 'Saved on this browser. Draft uses the same pool.'} Pinned champions appear first.</p>
     {failed && <p role="alert">Could not save your changes on this browser.</p>}
     <ul>{pool.map((entry, position) => {
       const row = champ(entry.championId)

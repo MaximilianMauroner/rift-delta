@@ -35,6 +35,7 @@ import { useTeamDetailAddress } from '../../hooks/useTeamDetailAddress'
 import type { ChartPoint } from '../../shared/chartPoints'
 import { formatDate, formatNumber, formatRating, formatSigned, teamKey } from '../../shared/display'
 import { plainError } from '../../shared/errors'
+import { LoadFailure, RetryButton } from '../../components/ui/load-failure'
 import { cn } from '../../shared/utils'
 import { RegionalStrengthTeaser } from './BoardCells'
 import { ModeHeader } from '../AppShell'
@@ -88,6 +89,11 @@ function readBoardAddress(query: URLSearchParams) {
     pageSize: [...TEAM_PAGE_SIZES, ...LEGACY_PAGE_SIZES].includes(pageSize) ? pageSize : DEFAULT_TEAM_PAGE_SIZE,
     page: queryInt('page', 1, query),
   }
+}
+
+/** The teams the chart draws when none is picked. "Top" is true only for the best-first orders. */
+function focusTeamsLabel(teams: readonly RankingSummaryStanding[], bestFirst: boolean) {
+  return teams.length === 1 ? teams[0].team : `${bestFirst ? 'Top' : 'First'} ${teams.length} teams`
 }
 
 /** Rank reads best first; Power and wins read highest first. */
@@ -154,7 +160,7 @@ export function TeamsView({
   onRequestTeamHistory?: (teams?: readonly string[]) => void
   onTournamentFilterChange: (value: TournamentFilterValue) => void
   onPrefetchTournament?: (id: TournamentInstanceId) => void
-  onRetryTournamentMovements?: () => void
+  onRetryTournamentMovements: () => void
 }) {
   // Seeded from the address so a shared or reloaded board comes back as it was.
   const [address] = useState(() => readBoardAddress(currentQuery()))
@@ -410,7 +416,8 @@ export function TeamsView({
       const target = openedFromField.current ? mark ?? row : row ?? mark
       openedFromField.current = false
       if (isTeamPageWidth()) window.scrollTo({ top: boardScroll.current, left: 0, behavior: 'auto' })
-      target?.focus()
+      // A changed filter or a search can take the row away. The field in use keeps focus.
+      if (!(document.activeElement instanceof HTMLInputElement)) (target ?? document.getElementById('main-content'))?.focus()
     }
   }, [detailKey])
 
@@ -599,7 +606,7 @@ export function TeamsView({
                 icon={<Users size={26} aria-hidden="true" />}
                 titleAs="h2"
                 title="Exact tournament history unavailable"
-                action={<Button type="button" variant="outline" onClick={onRetryTournamentMovements}>Retry tournament history</Button>}
+                action={<RetryButton onRetry={onRetryTournamentMovements}>Retry tournament history</RetryButton>}
               >
                 {plainError(tournamentMovementIndexState.message)}
               </DataState>
@@ -616,7 +623,7 @@ export function TeamsView({
                 icon={<Users size={26} aria-hidden="true" />}
                 titleAs="h2"
                 title="Tournament movement unavailable"
-                action={<Button type="button" variant="outline" onClick={onRetryTournamentMovements}>Retry tournament movement</Button>}
+                action={<RetryButton onRetry={onRetryTournamentMovements}>Retry tournament movement</RetryButton>}
               >
                 {plainError(tournamentMovementState.message)}
               </DataState>
@@ -678,7 +685,7 @@ export function TeamsView({
           ) : null}
           <div className="board-extras grid min-w-0 gap-4">
             <WhatChanged period={activeTournament ? activeTournament.label : '30 days'} riser={changes.riser} faller={changes.faller} upset={changes.upset} />
-            <RegionalStrengthTeaser regions={regions} href={regionsHref} />
+            <RegionalStrengthTeaser regions={regions} href={regionsHref} asOf={activeTournament ? dataSummary?.rollingWindow?.endDate ?? dataSummary?.latestMatchDate : undefined} />
 
             <Panel
               onFocusCapture={() => setHistoryRequested(true)}
@@ -689,7 +696,7 @@ export function TeamsView({
                 description={
                   activeTournament
                     ? `${tournamentBoundaryLabel(activeTournament.status)} boundary ${formatDate(activeTournament.boundaryDate)}, rated through ${formatDate(activeTournament.ratedThroughDate)}.`
-                    : pickedFocusTeams.length > 0 ? 'Compared teams' : `Top ${DEFAULT_FOCUS_TEAMS} teams`
+                    : pickedFocusTeams.length > 0 ? 'Compared teams' : focusTeamsLabel(focusTeams, sortKey !== 'wins' && sortDirection === defaultSortDirection(sortKey))
                 }
                 actions={
                   <Segmented
@@ -709,13 +716,13 @@ export function TeamsView({
               ) : exactTournamentId && tournamentMovementState.status === 'idle' ? (
                 <p className="text-muted p-5">Tournament movement has not been requested.</p>
               ) : exactTournamentId && (tournamentMovementState.status === 'missing' || tournamentMovementState.status === 'error') ? (
-                <p className="text-muted p-5">{plainError(tournamentMovementState.message)}</p>
+                <LoadFailure className="p-5" failure={{ message: tournamentMovementState.message, retry: onRetryTournamentMovements }} />
               ) : !exactTournamentId && historyState.status === 'idle' ? (
                 <p className="text-muted p-5">Rating history loads when this panel is viewed.</p>
               ) : !exactTournamentId && historyState.status === 'loading' ? (
                 <LoadingState presentation="chart" className="m-5" label="Loading rating history" />
               ) : !exactTournamentId && (historyState.status === 'missing' || historyState.status === 'error') ? (
-                <p className="text-muted p-5">{plainError(historyState.message)}</p>
+                <LoadFailure className="p-5" failure={historyState} />
               ) : (
                 <Suspense fallback={<LoadingState presentation="chart" className="m-5" label="Loading trajectory chart" />}>
                   <LazyTeamHistoryLineChart

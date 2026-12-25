@@ -742,7 +742,9 @@ export function coachClient(
         ...(unavailableCode ? { unavailableCode } : {}),
       }
     }
-    if (!response.ok) throw new Error(`Coach request failed (HTTP ${response.status}). Please retry.`)
+    if (!response.ok) throw new Error(response.status === 401 ? 'Your Coach session has ended. Sign in again.'
+      : response.status === 429 ? 'The coach is busy. Wait a moment, then retry.'
+      : 'The coach could not answer. Retry in a moment.')
     const raw = await response.json()
     signal?.throwIfAborted()
     const result = schema.safeParse(mapResponse(raw))

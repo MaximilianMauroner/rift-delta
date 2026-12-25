@@ -1,5 +1,5 @@
 import { CalendarDays, Globe2 } from 'lucide-react'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, type ReactNode } from 'react'
 import { loadInventory, loadWindow, selectWindow, windowKey, periodName, type ChampionSet } from '../../browser/champions/windows'
 import { loadChampionsIndex } from '../../browser/champions/championData'
 import { useTimeFilter } from '../../browser/useTimeFilter'
@@ -43,8 +43,9 @@ export function useChampionPeriod(onFilter: (label: string) => void) {
     {singleIndex && !meta ? <span className="ch-filter-trigger" data-static><CalendarDays size={16} aria-hidden /><span>{active ? periodName(active) : pending}</span></span> :
       <PeriodFilter patches={patches} reasons={reasons} value={active} onChange={next => { onFilter('Time period'); setPeriod(next, region) }} />}
   </>
-  const coverage = !unavailable && meta && <div className="period-coverage">
+  const coverage = (note?: ReactNode) => !unavailable && meta && <div className="period-coverage">
     <span>{formatCount(meta.weighting?.rawPeriodGames ?? meta.coverage.distinctGames, 'game')}</span>
+    {note && <span>{note}</span>}
   </div>
   return { state, retry, controls, coverage, hasInventory: !singleIndex, rolling: selected && selected.kind !== 'patch', unavailable: unavailable &&
     <div className="ch-body period-unavailable" role="status">

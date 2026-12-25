@@ -121,6 +121,12 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .setup-roles small { font-size: var(--type-2xs); }
   .setup-recipe, .setup-inspect { overflow-wrap: anywhere; }
 }
+/* Two columns of four rune figures: an even split keeps the percentages apart. */
+@container setup (min-width: 43.75rem) and (max-width: 53rem) {
+  .setup-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup .setup-tree { padding-inline: 8px; }
+  .setup-later .setup-choice { flex-basis: 2rem; }
+}
 /* Four rune figures side by side need the full width here. */
 @container setup (max-width: 20rem) {
   .setup-runes { grid-template-columns: minmax(0, 1fr); }
@@ -181,6 +187,10 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .setup-keystones li > span:nth-child(3) { font-size: var(--type-2xs); }
   .setup-keystones li > span:last-child { min-width: 5.875rem; }
   .setup-keystones li + li { border-top: 1px solid var(--line); border-radius: 0; }
+}
+@container setup (max-width: 20rem) {
+  .setup-keystones li { column-gap: 6px; }
+  .setup-keystones li > span:last-child { min-width: 0; }
 }
 .setup-table th + th, .setup-table td + td { padding-left: 12px; }
 .setup-matchups h3 { margin-block: 12px 4px; font-size: var(--type-sm); font-weight: 600; }
@@ -284,8 +294,10 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .build-timeline .build-chip { flex-direction: row; }
   .build-loadout > [data-slot-kind=runes] { grid-column: auto; }
 }
-/* Large text on a phone: the verdict and the numbers go under the keystone's name. */
+/* Large text on a phone: the verdict and the numbers go under the keystone's name, and the core build stacks. */
 @container setup (max-width: 14rem) {
+  .setup-core { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-core > :first-child { grid-column: 1 / -1; }
   .setup-keystones li { grid-template-columns: auto minmax(0, 1fr); }
   .setup-keystones li > span:nth-child(n+3) { grid-column: 2; min-width: 0; text-align: left; }
 }

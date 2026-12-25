@@ -169,3 +169,10 @@
   .sl-event-head > * { grid-row: auto; }
   .sl-event-name { max-width: none; }
 }
+
+/* Under that, a name beside the numbers shrinks to one letter, so it takes its own line. */
+@container series-list (max-width: 13rem) {
+  .sl-team-name { grid-column: 2 / -1; white-space: normal; overflow-wrap: anywhere; }
+  .sl-team-chance[data-upset] { grid-column: 3; }
+  .sl-teams { gap: 8px; }
+}

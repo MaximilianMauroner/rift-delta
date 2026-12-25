@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button'
 import { Select } from '../../components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet'
 import type { RegionStrength } from '../../domains/rankings/read'
+import { regionRankLabel } from './compareAnalysisData'
 import { CompareTable, type CompareColumn, type CompareRow } from './CompareTable'
 
 export type CompareDrawerProps<E> = {
@@ -104,7 +105,7 @@ export function RegionCompareDrawer(latest: RegionCompareDrawerProps) {
             {!entities[index] && <option value="" disabled>Choose region</option>}
             {regions.map((region) => (
               <option key={region.region} value={region.region} disabled={!entities[index] && entities.includes(region)}>
-                {region.region} · #{region.rank}
+                {region.region} · {regionRankLabel(region)}
               </option>
             ))}
           </Select>

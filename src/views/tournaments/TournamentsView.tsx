@@ -120,7 +120,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       forecastArtifacts.basis?.model.configHash, forecastArtifacts.basis?.ratingDataAsOf, forecastArtifacts.basis?.ratingPublishedAt, forecastArtifacts.basis?.identityMap.revision])}
     event={selected} forecast={{ seriesSource: state.feed.source, basis: forecastArtifacts.basis }} fixtureFeed={state.feed.dataMode === 'synthetic-fixture'} /> : null
   return (
-    <div ref={page} className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-5">
+    <div ref={page} className="grid min-w-0 grid-cols-1 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         <label htmlFor="tournament-event" className="text-sm font-semibold text-muted">Competition</label>
         <Select id="tournament-event" className="max-w-full" value={selected?.id ?? ''} onChange={(event) => {
@@ -139,7 +139,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <div className="grid min-w-0 flex-1 gap-0.5">
           {fixture ? <p>Test fixture data. Not official LoL Esports results.</p> : null}
           {stale ? <p className={fixture ? 'text-muted' : undefined}>Schedule may be stale. Feed changed {formatFeedAge(state.feed.fetchedAt, now)}, last checked {state.health ? formatFeedAge(state.health.checkedAt, now) : 'unknown'}.
-            {[state.error, ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}</p> : null}
+            {[state.error && plainError(state.error), ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}</p> : null}
         </div>
         {refreshButton}
       </div></Alert> : null}
@@ -172,7 +172,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       ) : (
         <>
           <h2 className="sr-only">{selected.label}</h2>
-          {forecastArtifacts.ledgerWarning ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{forecastArtifacts.ledgerWarning}</div></Alert> : null}
+          {forecastArtifacts.ledgerWarning ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{forecastArtifacts.ledgerWarning} <Button variant="outline" size="sm" className="ml-2" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Retry</Button></div></Alert> : null}
           <div className="flex flex-wrap items-center gap-1">
             <Segmented ariaLabel="Series shown" value={savedOnly ? 'saved' : 'all'} onChange={value => setSavedOnly(value === 'saved')}
               options={[{ value: 'all', label: 'All' }, { value: 'saved', label: 'Saved' }]} />
@@ -197,7 +197,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       <footer className="mt-2 grid gap-1.5 border-t border-line pt-3 text-xs leading-[1.6] text-muted">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Times in {timezone}.</span>
-          <span className="min-w-[30ch]">Checked {state.health ? formatTournamentTime(state.health.checkedAt, timezone) : state.healthPending ? 'checking…' : 'unknown'}.</span>
+          <span className="min-w-[min(30ch,100%)]">Checked {state.health ? formatTournamentTime(state.health.checkedAt, timezone) : state.healthPending ? 'checking…' : 'unknown'}.</span>
           {fixture || stale ? null : refreshButton}
         </div>
         <p><SourceNote feed={state.feed} event={selected} /></p>
@@ -313,7 +313,7 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
   const [first, second] = series.teams
   const receipt = 'receiptKey' in forecast ? forecast : null
   const conditional = receipt && (series.status === 'live' || series.status === 'completed') ? scoreConditionedSeriesOdds(receipt, series, seriesSource) : null
-  return <div className="grid min-w-0 gap-1.5 border-l-2 border-dashed border-[var(--forecast)] py-2 pr-2 pl-3 text-sm text-muted">
+  return <div className="grid min-w-0 gap-1.5 border-l-2 border-dashed border-[var(--forecast)] py-2 pr-2 pl-3 text-sm wrap-anywhere text-muted">
     <strong className="text-xs font-semibold text-[var(--forecast)]">{receipt ? 'Published pre-match forecast' : 'Forecast · Current model estimate · not archived'}</strong>
     <span className="text-text">Series win (Bo{forecast.bestOf}): {first?.name ?? 'Home'} {percent(forecast.homeSeriesWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awaySeriesWinProbability)}</span>
     <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awayGameWinProbability)}</span>

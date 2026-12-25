@@ -38,7 +38,8 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
             <span>{labels[stat]}</span>
             <b><TeamMark team={player.team} code={player.teamCode} className="size-6 border-0 bg-ground" imageClassName="p-0.5" />{player.name}{ties > 0 && ' +' + ties}</b>
             <strong>{formatMetric(stat, value)}</strong>
-            <small>{player.teamCode ?? player.team} · {games} games</small>
+            {/* The metric counts every team this season, and the list below only the current one. */}
+            <small>{player.teamCode ?? player.team} · {games} games{(player.teamGames ?? player.games) < player.games ? ', all teams' : ''}</small>
             <span className="leader-field">
               <PeerDensity positions={field.map(row => x(row.value))} center={x(median)} subject={x(value)} />
               <small>Median {formatMetric(stat, median)}</small>

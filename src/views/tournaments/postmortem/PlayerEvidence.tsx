@@ -158,7 +158,7 @@ export function PlayerEvidence({
                       : 'bg-raised'
                 }`}
               >
-                <details className="min-w-0 break-words">
+                <details className="min-w-0 wrap-anywhere">
                   <summary className="cursor-pointer leading-6">
                     {index + 1}. <time dateTime={game.date} className="whitespace-nowrap">{formatDate(game.date)}</time> · <strong>{game.result}</strong> vs {game.opponent}{' '}
                     · {game.champion ?? 'Champion unavailable'}

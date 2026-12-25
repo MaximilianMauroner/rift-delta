@@ -1,5 +1,5 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { type FormEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw, Search, TriangleAlert, UserCheck, X } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
@@ -24,7 +24,7 @@ import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
 import { counted } from '../pool/count'
-import { activeHistory, readDraft, readHistory, remember, type PoolDraft } from '../pool/storage'
+import { activeHistory, GAME_COUNTS, readDraft, readHistory, remember, type ChampionPool, type PoolDraft } from '../pool/storage'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
@@ -36,20 +36,17 @@ import { client, percent, signed, useCoach } from './useCoach'
 export function DraftRoute() {
   const { state: lookupState, lookup, cancel, forget } = usePoolLookup()
   const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
-  const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
+  const savedDraft = readDraft()
+  const profile = useMemo(() => profilePool(linkedHistory, savedDraft), [linkedHistory, savedDraft])
+  // Edits stay here too, so they last on the page when the browser cannot save them.
+  const [edited, setEdited] = useState<{ key: string, pool: ChampionPool }>()
+  const chosen = edited?.key === profile.key ? edited.pool : undefined
+  const champions = chosen ?? profile.champions()
   const [saved, setSaved] = useState(true)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  function freshBoard(pool: DraftBoardState['pool'], role = profile.primaryRole ?? 'MIDDLE') {
-    return {
-      ...emptyBoard(pool),
-      role,
-      personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined,
-    }
-  }
   const [board, setBoard] = useState<DraftBoardState>(() => {
-    const initialRole = profile.primaryRole ?? 'MIDDLE'
-    const initialPool = linkedHistory ? profile.rolePool(initialRole) : profile.pool
-    return freshBoard(initialPool, initialRole)
+    const role = profile.primaryRole ?? 'MIDDLE'
+    return { ...emptyBoard(), role, ...profile.forRole(role) }
   })
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
@@ -81,18 +78,18 @@ export function DraftRoute() {
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
     if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
-      const rolePool = profile.rolePool(patch.role)
-      setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.personalMatches })
+      setBoard({ ...board, ...patch, ...profile.forRole(patch.role, chosen) })
       return
     }
     setBoard({ ...board, ...patch })
   }
   function togglePool(championId: number) {
-    const pool = board.pool.some(p => p.championId === championId)
-      ? board.pool.filter(p => p.championId !== championId)
-      : [...board.pool, profile.roleEntry(board.role, championId)]
-    setSaved(linkedHistory ? profile.saveForRole(board.role, pool) : profile.save(pool))
-    update({ pool, personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined })
+    const pool = champions.some(row => row.championId === championId)
+      ? champions.filter(row => row.championId !== championId)
+      : [...champions, { championId, pinned: false }]
+    setSaved(profile.save(pool))
+    setEdited({ key: profile.key, pool })
+    update(profile.forRole(board.role, pool))
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
@@ -101,29 +98,29 @@ export function DraftRoute() {
     // The Lock button leaves with the advice it belonged to.
     focusAdvice()
   }
+  /** The button leaves with its message, so focus it held moves to the panel. */
+  function retry(event: MouseEvent) {
+    if (document.activeElement === event.currentTarget) focusAdvice()
+    setBoard({ ...board })
+  }
   async function handleLookup(input: PoolDraft) {
     const loaded = await lookup(input)
     if (!loaded) return undefined
     const nextProfile = profilePool(loaded)
     const nextRole = nextProfile.primaryRole ?? board.role
-    const nextPool = nextProfile.rolePool(nextRole)
     setUndo(undefined)
     setBoard(current => ({
       ...current,
       ...chooseRole(current, current.side, current.pickSlot - 1, nextRole),
-      pool: nextPool,
-      personalMatches: nextProfile.personalMatches,
+      ...nextProfile.forRole(nextRole),
     }))
     return loaded
   }
-  function handleForget() {
-    forget()
+  /** Unlinking drops the games. A saved pool stays, as it does on the next visit. */
+  function reloadPool() {
+    const next = profilePool()
     setUndo(undefined)
-    setBoard(current => ({
-      ...current,
-      pool: [],
-      personalMatches: undefined,
-    }))
+    setBoard(current => ({ ...current, ...next.forRole(current.role) }))
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
@@ -131,17 +128,17 @@ export function DraftRoute() {
       state={lookupState}
       history={linkedHistory}
       profile={profile}
-      board={board}
+      poolSize={champions.length}
       onLookup={handleLookup}
-      onCancel={cancel}
-      onForget={handleForget}
+      onCancel={() => { cancel(); reloadPool() }}
+      onForget={() => { forget(); reloadPool() }}
     />
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
           ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
-        <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
+          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(board); setBoard({ ...emptyBoard(board.pool), role: board.role, personalMatches: board.personalMatches }) }}>Reset board</Button>} />
+        <DraftBoard board={board} update={update} account={profile.account} pool={champions} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
       <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations">
@@ -153,11 +150,12 @@ export function DraftRoute() {
         {/* It needs the locked champion only, so it stays while the advice below updates. */}
         {own.championId && !own.hover ? <SkillOrder className="draft-skills" championId={own.championId} role={board.role} /> : null}
         {!response && <p role="status">Updating advice…</p>}
-        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => { focusAdvice(); setBoard({ ...board }) }}>Retry</Button></p>}
+        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={retry}>Retry</Button></p>}
         {result?.source === 'Local preview' && <Alert variant="warning" className="mb-4" role="status">
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>The live model is not reachable</AlertTitle>
-          <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
+          <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model.
+            <Button size="sm" variant="outline" className="mt-2 flex" onClick={retry}>Retry</Button></AlertDescription>
         </Alert>}
         {result && <div className="contents" inert={stale}>
           <Advice data={result.data} board={advised} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
@@ -201,7 +199,7 @@ function AccountBar({
   state,
   history,
   profile,
-  board,
+  poolSize,
   onLookup,
   onCancel,
   onForget,
@@ -209,7 +207,7 @@ function AccountBar({
   state: LookupState
   history?: PersonalHistory
   profile: ReturnType<typeof profilePool>
-  board: DraftBoardState
+  poolSize: number
   onLookup: (input: PoolDraft) => Promise<PersonalHistory | undefined>
   onCancel: () => void
   onForget: () => void
@@ -256,6 +254,15 @@ function AccountBar({
     if (state.status === 'error') onCancel()
   }
 
+  /** The pool belongs to an account and its queue, so loading the same account again keeps its queue and game count. */
+  function sameLoad(riotId: string) {
+    const known = saved && formatRiotId(saved.account).toLowerCase() === riotId.toLowerCase() ? saved : undefined
+    return {
+      queue: known?.queue ?? 'Solo' as const,
+      games: known && GAME_COUNTS.includes(known.requestedGames) ? known.requestedGames : 100,
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (running) return
@@ -267,17 +274,13 @@ function AccountBar({
     setError(null)
     const formatted = formatRiotId(parsed.riotId)
     const chosenPlatform = platform || (needsRegion ? 'EUW1' : undefined)
-    void runLookup({ riotId: formatted, platform: chosenPlatform, queue: 'Solo', games: 100 })
+    void runLookup({ riotId: formatted, platform: chosenPlatform, ...sameLoad(formatted) })
   }
 
   function refresh() {
     if (!history || running) return
-    void runLookup({
-      riotId: formatRiotId(history.account),
-      platform: history.account.platform,
-      queue: 'Solo',
-      games: 100,
-    })
+    const riotId = formatRiotId(history.account)
+    void runLookup({ riotId, platform: history.account.platform, ...sameLoad(riotId) })
   }
 
   const progress = state.status === 'running' ? state.progress : null
@@ -286,7 +289,7 @@ function AccountBar({
     : progress.stage === 'account'
       ? 'Resolving Riot ID…'
       : progress.stage === 'match-ids'
-        ? 'Listing recent ranked Solo games…'
+        ? 'Listing recent ranked games…'
         : `Loading games ${progress.done} of ${progress.total}`
   const rateWait = progress && progress.waitingMs > 1500
     ? ` · waiting ${Math.ceil(progress.waitingMs / 1000)} s for Riot rate limit`
@@ -302,7 +305,7 @@ function AccountBar({
           <span className="text-xs text-muted">
             {counted(profile.soloGames, 'solo game')}
             {profile.primaryRole ? ` · Main ${roleNames[profile.primaryRole]}` : ''}
-            {` · ${board.pool.length} in ${roleNames[board.role]} pool`}
+            {` · ${poolSize} in pool`}
           </span>
         </div>
         <div className="draft-account-actions">
@@ -464,8 +467,8 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
   </div>
 }
 
-// Driver columns that are zero for every champion say nothing yet (an empty
-// board has no synergy or counter), so they are left out until they differ.
+// Driver columns that round to zero for every champion say nothing (an empty
+// board has no synergy or counter), so they are left out and named instead.
 const DRIVERS = [
   { name: 'Synergy', value: (row: RankingRow) => row.synergy, unit: '' },
   { name: 'Counter', value: (row: RankingRow) => row.counter, unit: '' },
@@ -495,7 +498,7 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
     <SectionSummary>Full pick ranking ({data.ranking.length})</SectionSummary>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
-      {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
+      {hidden.length ? ` ${new Intl.ListFormat('en-GB').format(hidden).replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion on this board, so ${hidden.length === 1 ? 'it has no column' : 'they have no columns'}.` : ''}
       {sharedConfidence ? ` ${sharedConfidence} confidence for every champion.` : ''}
     </p>
     {offscreen.length ? <p className="draft-ranking-more text-xs text-muted" aria-hidden="true">Scroll sideways for {offscreen.join(', ')} →</p> : null}

@@ -20,21 +20,22 @@ import {
 import { eventTierConfig } from '../../domains/rankings/policy'
 import type { RankingTierLabel } from '../../domains/rankings/read'
 import { estimatePublicMatchup, NEAR_TIE_WIN_PROBABILITY, nearTieGroups, type PublicMatchupModel } from '../../domains/rankings/read'
-import type { CompactPlayer, EventTier, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
+import type { CompactPlayer, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
 import { formatDate, formatEventName, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
-import { plainError } from '../../shared/errors'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
-import { eventTierText } from './eventTierText'
 import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
-import { ProfileDetails } from './ProfileDetails'
-import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
 import { teamPowerPoints } from './teamHistoryChart'
 import { powerTimeline } from './trajectory'
 import { type PlayerLoadState } from './types'
 
+// The bodies of closed sections load with the first dossier, not with the board.
+const ComponentBreakdown = lazy(() => import('./PlayerDisclosure').then(module => ({ default: module.ComponentBreakdown })))
+const PlayerRankingCard = lazy(() => import('./PlayerDisclosure').then(module => ({ default: module.PlayerRankingCard })))
+const ProfileDetails = lazy(() => import('./ProfileDetails').then(module => ({ default: module.ProfileDetails })))
 const TeamLeagueProfile = lazy(() => import('./TeamLeagueProfile').then(module => ({ default: module.TeamLeagueProfile })))
 
 type RankEvidenceSummary = {
@@ -72,31 +73,23 @@ function summarizeRankEvidence(team: RankingSummaryStanding, standings: readonly
 type MatchWeightSummary = {
   label: string
   detail: string
-  title: string
 }
 
+/** Every event whose series reached the highest weight, as shown to one decimal. */
 function summarizeTeamMatchWeights(series?: TeamHistorySeries): MatchWeightSummary | null {
-  const summaries = new Map<EventTier, { count: number; maximumWeight: number }>()
-  for (const point of series?.points ?? []) {
+  const weighted = (series?.points ?? []).flatMap((point) => {
     const tier = point[3]?.tier
-    if (!isEventTier(tier)) continue
-    const configuredWeight = eventTierConfig[tier].weight
-    const appliedWeight = point[3]?.model?.w
-    const current = summaries.get(tier) ?? { count: 0, maximumWeight: 0 }
-    summaries.set(tier, {
-      count: current.count + 1,
-      maximumWeight: Math.max(current.maximumWeight, typeof appliedWeight === 'number' ? appliedWeight : configuredWeight),
-    })
-  }
-  const entries = [...summaries.entries()]
-  if (entries.length === 0) return null
-  const [tier, summary] = entries.sort(([, left], [, right]) => right.maximumWeight - left.maximumWeight)[0]
-  const config = eventTierText(tier)
-  const events = [...new Set((series?.points ?? []).filter((point) => point[3]?.tier === tier).map((point) => point[3]?.event).filter(Boolean))]
+    if (!isEventTier(tier)) return []
+    const applied = point[3]?.model?.w
+    return [{ event: point[3]?.event, weight: typeof applied === 'number' ? applied : eventTierConfig[tier].weight }]
+  })
+  if (weighted.length === 0) return null
+  const label = formatEventWeight(Math.max(...weighted.map((entry) => entry.weight)))
+  const top = weighted.filter((entry) => formatEventWeight(entry.weight) === label)
+  const events = [...new Set(top.flatMap((entry) => entry.event ? [formatEventName(entry.event)] : []))]
   return {
-    label: `Up to ${formatEventWeight(summary.maximumWeight)}`,
-    detail: `${events.map((event) => formatEventName(event!)).join(', ')} · ${formatNumber(summary.count)} series`,
-    title: `${config.label} weighting tier (shared across events). ${config.description}`,
+    label: `Up to ${label}`,
+    detail: [events.join(', '), `${formatNumber(top.length)} series`].filter(Boolean).join(' · '),
   }
 }
 
@@ -187,7 +180,7 @@ export function TeamDossier({
   const rank = teamRankFor(team)
   // An event board publishes no uncertainty for its end date, so the dossier shows none either.
   const uncertainty = tournament ? undefined : team.ratingComponents?.uncertainty ?? team.uncertainty
-  const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
+  const rankEvidence = useMemo(() => tournament ? null : summarizeRankEvidence(team, standings), [team, standings, tournament])
   // P1 Power applies no event multiplier, so stored legacy event weights stay off this page.
   const stateSpace = isStateSpacePower(model?.version)
   const weightSummary = useMemo(() => stateSpace ? null : summarizeTeamMatchWeights(series), [series, stateSpace])
@@ -283,7 +276,7 @@ export function TeamDossier({
           ) : historyState.status === 'loading' ? (
             <TrendChartSkeleton />
           ) : historyState.status === 'missing' || historyState.status === 'error' ? (
-            <p className="text-sm text-muted">{plainError(historyState.message)}</p>
+            <LoadFailure failure={historyState} />
           ) : (
             <p className="text-sm text-muted">{historyState.status === 'idle' ? 'Rating history loads when this panel opens.' : 'Not enough history to chart this team yet.'}</p>
           )}
@@ -349,7 +342,7 @@ export function TeamDossier({
             {stateSpace ? null : <span>
               <small>Most important events</small>
               <b>{weightSummary?.label ?? 'Pending'}</b>
-              <em>{weightSummary ? `${weightSummary.detail}. ${weightSummary.title}` : 'match rows show each event weight'}</em>
+              <em>{weightSummary ? `${weightSummary.detail} at this weight. Other matches count for less.` : 'match rows show each event weight'}</em>
             </span>}
             {!tournament ? (
               <span>
@@ -373,14 +366,16 @@ export function TeamDossier({
               </span>
             ) : null}
           </div>
-          {tournament ? null : <div className="mt-3"><ComponentBreakdown team={team} /></div>}
+          {tournament ? null : <div className="mt-3"><Suspense fallback={<LoadingState presentation="inline" label="Loading score breakdown" announce={false} />}><ComponentBreakdown team={team} /></Suspense></div>}
         </details>
         <details className={disclosureClassName} onToggle={(event) => {
           if (event.currentTarget.open) onRequestPlayers?.()
         }}>
           <SectionSummary>Players</SectionSummary>
-          {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
-          <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
+          <Suspense fallback={<LoadingState presentation="inline" label="Loading players" announce={false} />}>
+            {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
+            <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
+          </Suspense>
         </details>
       </article>
     </section>

@@ -1,10 +1,11 @@
 import { AlertTriangle, ArrowLeft, Users } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import { backToOpener, currentQuery, readMode, readScope, routeHref, scopedHref, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { canonicalScoutingQuery, changeScoutingQuery, scoutingHref, scoutingSelection } from '../../browser/scouting/navigation'
 import { scopeLabel, usePublicArtifacts } from '../../browser/rankings/usePublicArtifacts'
 import { PlayersView } from '../rankings/PlayersView'
 import { usePlayerGames, useScoutingIndex } from '../../browser/scouting/useScouting'
+import { Alert } from '../../components/ui/alert'
 import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -16,14 +17,14 @@ import type { Role } from '../../domains/rankings/types'
 import { FilterSummary, LeagueFilter, ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { playerLeague } from '../rankings/playerData'
 import { Freshness } from '../rankings/ScopeBar'
-import { useFocusHandoff } from '../matches/useFocusHandoff'
+import { useFocusHandoff, useHeldFocus, useRemountRetry } from '../matches/useFocusHandoff'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
 import { LanePanel } from './LanePanel'
 import { PoolTable } from './PoolTable'
 import { RankStrips } from './RankStrips'
-import { PoolStrip, ScoutingHero } from './ScoutingHero'
+import { PoolStrip, ScoutingHero, type ListedPlayer } from './ScoutingHero'
 import { gameCount, roleWord } from './presentation'
 import { formatDate } from '../../shared/display'
 import './scouting.css'
@@ -41,11 +42,22 @@ export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   </div></div>
 }
 
+/** The team and games the players list and the player's profile show in the page's scope. */
+function useListedPlayer({ id, role }: ScoutingPlayer): ListedPlayer | undefined {
+  const { effectiveScope, filter, playersState, snapshot } = usePublicArtifacts(readScope() ?? currentSeasonScope(), { loadPlayers: true, playerBoard: true })
+  return useMemo(() => {
+    const rows = snapshot?.checkpointPlayers ?? playersForScope(playersState.status === 'ready' ? playersState.data : undefined, filter)
+    const row = rows.find(player => player.id === id && player.role === role)
+    return row && { scope: scopeLabel(effectiveScope), team: row.team, games: row.games }
+  }, [effectiveScope, filter, id, playersState, role, snapshot])
+}
+
 /** `page` gives a failed report the page title its hero would have. */
 function PlayerReportView({ index, player, role, page = false }: { index: ScoutingIndex; player: ScoutingPlayer; role: Role; page?: boolean }) {
   const { state, retry } = usePlayerGames(index, player)
   const report = useMemo(() => state.status === 'ready' && index.through ? scoutingReport(player, state.data, index.through) : undefined, [state, player, index])
   const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-report-retry], .sc-hero h1, .sc-hero h2'))
+  const listed = useListedPlayer(player)
   const field = useMemo(() => scoutingField(index.players, role), [index, role])
   const measures = useMemo(() => scoutingMeasures(player, field), [player, field])
   const baseline = index.roles[role]
@@ -53,7 +65,7 @@ function PlayerReportView({ index, player, role, page = false }: { index: Scouti
   if (state.status !== 'ready' || !report || !index.through) return <>{page ? <h1 className="page-title">{player.name}</h1> : null}<Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs={page ? 'h2' : 'h3'} title={`The report for ${player.name} could not be loaded`}
     action={<Button variant="outline" data-report-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'The published data has no games for this player.'}</DataState></Panel></>
   return <>
-    <ScoutingHero player={report} roles={index.roles} through={index.through} since={index.since} measures={measures} />
+    <ScoutingHero player={report} roles={index.roles} through={index.through} first={state.data.games[0]?.date} measures={measures} listed={listed} />
     <RankStrips role={role} measures={measures} />
     <div className="sc-cols">
       <div className="sc-col">
@@ -112,19 +124,36 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
   </div>
 }
 
-function ScoutingDirectory({ index, scope, query, searchRef, search, onSearchChange }: {
+type DirectoryProps = {
   index?: ScoutingIndex
+  /** Set when the reports could not be loaded, so no player can open one. */
+  indexError?: string
+  onRetryIndex: (event: SyntheticEvent<HTMLElement>) => void
+  reloadIndex: () => void
   scope: string
   query: URLSearchParams
   searchRef: RefObject<HTMLInputElement | null>
   search: string
   onSearchChange: (value: string) => void
+}
+
+function ScoutingDirectory(props: DirectoryProps) {
+  const { attempt, heldRef, retry } = useRemountRetry()
+  return <DirectoryBoard key={attempt} {...props} heldRef={heldRef}
+    onRetry={event => { retry(event); if (props.indexError) props.reloadIndex() }} />
+}
+
+function DirectoryBoard({ index, indexError, onRetryIndex, scope, query, searchRef, search, onSearchChange, heldRef, onRetry }: DirectoryProps & {
+  heldRef: RefObject<boolean>
+  onRetry: (event: SyntheticEvent<HTMLElement>) => void
 }) {
   const { data, effectiveScope, filter, playersState, snapshot, manifestState, snapshotState } = usePublicArtifacts(scope, { loadPlayers: true, playerBoard: true })
   const league = useAddressParam('region')
   const reports = useMemo(() => new Set(index?.players.filter(player => player.games >= SCOUTING_RULES.minGames).map(reportKey)), [index])
-  if (manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing') {
-    return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
+  const failed = manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing'
+  useHeldFocus(heldRef, () => failed || snapshot ? document.querySelector<HTMLElement>(failed ? '[data-board-retry]' : 'main h1') : null)
+  if (failed) {
+    return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" data-board-retry onClick={onRetry}>Retry</Button>}>The player and team data could not be loaded.</DataState>
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="players" label="Loading scouting board" />
   // The same players the directory lists: a checkpoint's own, else the season's player file.
@@ -138,6 +167,10 @@ function ScoutingDirectory({ index, scope, query, searchRef, search, onSearchCha
   </FilterSummary>
   return <>
     <ModeHeader mode="scouting"><PlayerViews mode="scouting" scope={scope} /></ModeHeader>
+    {indexError ? <Alert variant="warning" role="alert" className="mx-[var(--page-x)] mt-3 w-auto"><AlertTriangle aria-hidden="true" /><div className="min-w-0">
+      Scouting reports could not be loaded, so players do not open one here. {plainError(indexError)}{' '}
+      <Button variant="outline" size="sm" data-scouting-retry onClick={onRetryIndex}>Retry</Button>
+    </div></Alert> : null}
     <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} search={search} onSearchChange={onSearchChange} scopeControls={scopeControls}
       state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
       standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
@@ -157,7 +190,8 @@ export function ScoutingRoute() {
     }
     return subscribeToVisits(restore)
   }, [])
-  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-scouting-retry], .sc-controls select'))
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-scouting-retry]') ?? document.querySelector<HTMLElement>('.sc-controls select, main h1'))
+  const retryIndex = (event: SyntheticEvent<HTMLElement>) => { handOffFocus(event); retry() }
   const scope = readScope() ?? currentSeasonScope()
   const directory = !query.has('player')
   return <RouteFrame mode="scouting" scope={scope} nav={directory ? { search, onSearch: setSearch, searchLabel: 'Find a player or team', searchRef } : undefined}
@@ -167,11 +201,12 @@ export function ScoutingRoute() {
       }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
       <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>
     </nav>}>
-        {directory ? <ScoutingDirectory searchRef={searchRef} search={search} onSearchChange={setSearch} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
+        {directory ? <ScoutingDirectory searchRef={searchRef} search={search} onSearchChange={setSearch} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined}
+          indexError={state.status === 'error' ? state.message : undefined} onRetryIndex={retryIndex} reloadIndex={retry} />
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports could not be loaded"
-            action={<Button variant="outline" data-scouting-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
+            action={<Button variant="outline" data-scouting-retry onClick={retryIndex}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
   </RouteFrame>
 }

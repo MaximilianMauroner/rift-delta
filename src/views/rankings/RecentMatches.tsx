@@ -7,7 +7,7 @@ import { Pager } from '../../components/ui/pager'
 import { eventTierConfig } from '../../domains/rankings/policy'
 import type { EventTier, PublicRecentMatch, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
 import { formatDate, formatEventName, formatNumber, formatRating, formatRatio, formatRecord } from '../../shared/display'
-import { plainError } from '../../shared/errors'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { cn } from '../../shared/utils'
 import { eventTierText } from './eventTierText'
 import { formatEventWeight, formatRankValue, formatRatingMovement, isEventTier, movementTone, teamRankFor, teamScoreFor } from './boardFormat'
@@ -162,14 +162,12 @@ export function RecentMatches({
       {historyPending ? (
         <MatchHistorySkeleton rowCount={Math.max(0, RECENT_MATCH_PAGE_SIZE - recentMatches.length)} compact={recentMatches.length > 0} />
       ) : recentMatches.length === 0 ? (
-        <p className="px-4 py-4 text-xs text-muted">
-          {historyState.status === 'missing' || historyState.status === 'error'
-            ? plainError(historyState.message)
-            : 'No matches in this scope.'}
-        </p>
+        historyState.status === 'missing' || historyState.status === 'error'
+          ? <LoadFailure className="px-4 py-4" failure={historyState} />
+          : <p className="px-4 py-4 text-xs text-muted">No matches in this scope.</p>
       ) : null}
       {(historyState.status === 'missing' || historyState.status === 'error') && recentMatches.length > 0 ? (
-        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{plainError(historyState.message)}</p>
+        <LoadFailure className="border-t border-line px-4 py-3" failure={historyState} />
       ) : null}
       {totalMatches > RECENT_MATCH_PAGE_SIZE ? (
         <Pager

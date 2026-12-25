@@ -96,20 +96,20 @@ test('profile settings and history remain intact across manual pool edits and ac
     }
     remember('pool.history', history)
     const pool = profilePool(history)
-    assert.deepEqual(pool.personalMatches, [{
+    assert.deepEqual(pool.forRole(ROLES[2]).personalMatches, [{
       matchId: 'EUW1_123', teamId: 100, championId: champions[2].id, win: true, role: ROLES[2], patch: '16.24',
       laneOpponent: String(champions[7].id), gameCreation: Date.parse('2026-12-09T00:00:00Z'),
       gameEndTimestamp: Date.parse('2026-12-09T00:30:00Z'),
     }])
     assert.equal(coachMatches({ ...history, matches: [{ ...history.matches[0], queueId: 440 }] }), undefined)
-    assert.deepEqual(pool.pool, [{ championId: champions[2].id, games: 1, wins: 1 }])
-    assert.equal(pool.save([pool.entry(103)]), true)
-    assert.deepEqual(profilePool().pool, [{ championId: 103, games: 0, wins: 0 }])
+    assert.deepEqual(pool.champions(), [{ championId: champions[2].id, pinned: false }])
+    assert.equal(pool.save([{ championId: 103, pinned: false }]), true)
+    assert.deepEqual(profilePool().champions(), [{ championId: 103, pinned: false }])
     assert.deepEqual(readDraft(), profile)
     assert.equal(saved.get('pool.history'), JSON.stringify(history))
     remember('pool.draft', { ...profile, riotId: 'Someone#EUW' })
     assert.equal(activeHistory(history), undefined)
-    assert.deepEqual(profilePool().pool, [])
+    assert.deepEqual(profilePool().champions(), [])
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')
@@ -130,7 +130,7 @@ test('client posts exact request bodies to coach endpoints and validates live re
     ['/api/coach/review/match', 'POST', toServerReviewRequest(sample)],
   ])
   await assert.rejects(coachClient(async () => Response.json({})).review(sample), /incomplete/)
-  await assert.rejects(coachClient(async () => new Response(null, { status: 403 })).review(sample), /403/)
+  await assert.rejects(coachClient(async () => new Response(null, { status: 403 })).review(sample), /could not answer/)
 })
 
 test('offline results are deterministic and never substitute a sample for a personal lookup', async () => {
@@ -241,7 +241,7 @@ test('there is no history estimate when every history is missing', () => {
   assert.equal(matchReviewSchema.safeParse(review).success, true)
 })
 
-test('primaryRoleOf and rolePool isolate Solo games by role with recency stats', () => {
+test('primaryRoleOf and forRole isolate Solo games by role with recency stats', () => {
   const saved = new Map<string, string>()
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -276,18 +276,25 @@ test('primaryRoleOf and rolePool isolate Solo games by role with recency stats',
     const pool = profilePool(history)
     assert.equal(pool.primaryRole, 'BOTTOM')
     assert.equal(pool.soloGames, 4)
-    const botPool = pool.rolePool('BOTTOM')
+    const botPool = pool.forRole('BOTTOM').pool
     assert.deepEqual(botPool, [
       { championId: 202, games: 2, wins: 1, recentGames: 2, recentWins: 1, daysSincePlayed: 1 },
       { championId: 222, games: 1, wins: 1, daysSincePlayed: 76 },
     ])
-    assert.deepEqual(pool.rolePool('JUNGLE'), [
+    assert.deepEqual(pool.forRole('JUNGLE').pool, [
       { championId: 64, games: 1, wins: 1, recentGames: 1, recentWins: 1, daysSincePlayed: 2 },
     ])
-    assert.deepEqual(pool.rolePool('TOP'), [])
-    assert.equal(pool.saveForRole('BOTTOM', [pool.roleEntry('BOTTOM', 222)]), true)
-    assert.deepEqual(pool.rolePool('BOTTOM').map(r => r.championId), [222])
-    assert.deepEqual(pool.rolePool('JUNGLE').map(r => r.championId), [64])
+    assert.deepEqual(pool.forRole('TOP').pool, [])
+    // Until the reader changes it, the pool is every Solo champion. Flex games add none.
+    assert.deepEqual(pool.champions().map(row => row.championId).toSorted((a, b) => a - b), [64, 202, 222])
+    // Taking one out keeps the champions of the other roles, and the role's own record.
+    assert.equal(pool.save(pool.champions().filter(row => row.championId !== 202)), true)
+    assert.deepEqual(pool.forRole('BOTTOM').pool.find(row => row.championId === 222), { championId: 222, games: 1, wins: 1, daysSincePlayed: 76 })
+    for (const role of ROLES) assert.deepEqual(pool.forRole(role).pool.map(r => r.championId).toSorted((a, b) => a - b), [64, 222])
+    // An emptied pool stays empty, and the games do not fill it again.
+    assert.equal(pool.save([]), true)
+    assert.deepEqual(profilePool(history).champions(), [])
+    assert.deepEqual(profilePool(history).forRole('BOTTOM'), { pool: [], personalMatches: undefined })
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')

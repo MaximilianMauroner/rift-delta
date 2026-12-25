@@ -78,6 +78,8 @@ export function counted(value: number, one: string, many = one + 's'): string {
 
 /** Pixels for `rem` at the reader's own text size: chart axes take numbers, and their labels grow with the text. */
 export function remPx(rem: number): number {
+  // Tests render these charts without a browser.
+  if (typeof document === 'undefined') return rem * 16
   return rem * parseFloat(getComputedStyle(document.documentElement).fontSize)
 }
 

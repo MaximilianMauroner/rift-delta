@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useResource } from '../../browser/useResource'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
@@ -7,7 +9,7 @@ import { SkillOrder } from './SkillOrder'
 import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { SortHeader, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { formatCount, formatInt, formatPct } from './format'
-import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
+import { adjustment, loadSetupFile, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { BuildPlanner } from './BuildPlanner'
 import { focusIfLost, headingIn } from './useChampionFocus'
@@ -312,19 +314,15 @@ type SetupProps = Selection & {
 }
 type Scope = { platform: string; patch: string; members: string[] }
 
+const loadScopes = (signal: AbortSignal) => loadSetupFile<Scope[]>('regions.json', signal, rows => Array.isArray(rows) ? rows : undefined)
+
 /** Lays out the build and skill order beside `side`, then the full item and rune board. */
 export function SetupView({ index, side, ...props }: SetupProps) {
-  const [choices, setChoices] = useState<Scope[]>([])
   const [allRegions, setAllRegions] = useState(false)
   const [alternatives, setAlternatives] = useState(true)
   const [planned, setPlanned] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/champion-setup/regions.json', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : [])
-      .then(rows => { if (Array.isArray(rows)) setChoices(rows) }).catch(() => {})
-    return () => controller.abort()
-  }, [])
+  const scopes = useResource(loadScopes, 'Setup regions unavailable')
+  const choices = scopes.state.status === 'ready' ? scopes.state.data : []
   const { patch, championId, role } = props
   const available = choices.filter(scope => scope.patch === patch &&
     (scope.platform === props.platform || scope.platform === 'ALL'))
@@ -348,6 +346,7 @@ export function SetupView({ index, side, ...props }: SetupProps) {
             <option value={props.platform}>{regionName(props.platform)}</option>
             <option value="ALL">All regions</option>
           </Select>} />
+        {scopes.state.status === 'error' && <LoadFailure className="mt-3" failure={{ message: scopes.state.message, retry: scopes.retry }} note="Until then, builds cover one region only." />}
         {allRegions && pooled && <p className="setup-context">Builds from {pooled.members.map(regionName).join(' · ')}</p>}
         {unavailable && pooled && <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
           <TextButton onClick={() => chooseRegions(true)}>View all regions for {patch}</TextButton>

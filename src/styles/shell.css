@@ -367,6 +367,9 @@
   }
 }
 
+/* Focus scrolls a control clear of the bars fixed at the bottom. */
+html { scroll-padding-bottom: var(--bottom-bar-h); }
+
 @media (max-width: 39.9375em) {
   :root {
     --page-x: 14px;
@@ -375,7 +378,7 @@
     padding: 0 2px;
   }
   html {
-    scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--bottom-bar-h));
   }
   .app-tabbar {
     position: fixed;
@@ -553,7 +556,7 @@ div:has(> .site-rail) {
   .rail-links, .rail-toggle { display: none; }
   .app-tabbar .app-view-link { font-stretch: var(--num-stretch); text-transform: none; font-weight: 600; }
   .app-tabbar .app-view-link[aria-current] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
-  .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + 28px); }
+  .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + var(--bottom-bar-h) + 28px); }
 }
 
 .rail-leagues { display: none; }

@@ -2,6 +2,7 @@ import { SectionSummary, TextSummary, TextToggle } from '../../components/ui/tex
 import { shortDate } from '../../components/periodFormat'
 import { regionLabel } from '../../domains/champions/personal'
 import { formatDate } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { AlertTriangle, Info } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
@@ -32,11 +33,14 @@ import type { Role } from '../../domains/champions/types'
 import { BlindPickCell, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
 import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp, formatSignedPpInterval } from '../champions/format'
 import { counted } from './count'
+import type { ChampionPool } from './storage'
 import { usePoolReport } from './usePoolLookup'
 
-export function PoolReportView({ history, index }: { history: PersonalHistory; index: PublishedChampionsIndex }) {
+/** `history` holds the games of the chosen period and queue; its counts of listed and excluded games, and `loaded`, are for the whole load. */
+export function PoolReportView({ history, index, pool, loaded, now }: { history: PersonalHistory; index: PublishedChampionsIndex; pool: ChampionPool; loaded: number; now: number }) {
   const [statedGaps, setStatedGaps] = useState<Array<{ role: Role; championId: number }>>([])
-  const { report, loadingEvidence, failure } = usePoolReport(history, index, statedGaps)
+  const { report, loadingEvidence, failure, retry } = usePoolReport(history, index, statedGaps)
+  const evidence = useRef<HTMLDivElement>(null)
   const toggleStated = (role: Role, championId: number) => setStatedGaps((current) =>
     current.some((gap) => gap.role === role && gap.championId === championId)
       ? current.filter((gap) => !(gap.role === role && gap.championId === championId))
@@ -56,13 +60,13 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
           {queue !== 'Solo' && <>{flex} Flex · </>}
           {report.personal.distinctGames > 0 && <>{formatPct(report.personal.winRate)} win rate · </>}Details
         </TextSummary>
-        <p className="pool-footnote">Requested up to {history.requestedGames} ranked games · Loaded {formatDateTime(report.fetchedAt)}</p>
+        <p className="pool-footnote">Whole load · Requested up to {history.requestedGames} ranked games · {formatInt(history.listedGames)} listed, {formatInt(excluded)} excluded{excluded > 0 && <> ({exclusionText(history.excluded)})</>} · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
             <p className="text-sm text-muted">No eligible ranked games on {regionLabel(report.account.platform)} for this account in the requested range.</p>
           ) : (
             <dl className="pool-stats ch-num">
-              <Stat label="Games" value={formatInt(report.personal.distinctGames)} note={`${formatInt(history.listedGames)} listed, ${formatInt(excluded)} excluded`} />
+              <Stat label="Games" value={formatInt(report.personal.distinctGames)} note={`of ${formatInt(loaded)} loaded`} />
               <Stat label="Win rate" value={formatPct(report.personal.winRate)} note={`95% CI ${formatInterval(report.personal.wilson95)}`} />
               <Stat label="Played" value={report.personal.firstPlayedAt ? formatDate(report.personal.firstPlayedAt) : '—'} note={report.personal.lastPlayedAt ? `to ${formatDate(report.personal.lastPlayedAt)}` : undefined} />
               <Stat label="Patches" value={report.personal.patches.join(', ') || '—'} note={report.personal.unknownRoleGames ? `${counted(report.personal.unknownRoleGames, 'game')} without a role` : undefined} />
@@ -73,9 +77,6 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
               {ROLE_LABELS[role]} · {counted(personal.distinctGames, 'game')} · {formatPct(personal.winRate)} · 95% CI {formatInterval(personal.wilson95)}
             </p>
           ))}
-          {excluded > 0 ? (
-            <p className="pool-footnote">Excluded: {exclusionText(history.excluded)}.</p>
-          ) : null}
         </PanelBody>
       </details>
 
@@ -102,7 +103,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
                 </TableHeader>
                 <TableBody>
                   {role.personal.champions.map((result) => (
-                    <PersonalRow key={result.championId} result={result} inPool={role.pool.some(pick => pick.championId === result.championId)} champion={champion} patch={patch} fetchedAt={history.fetchedAt} />
+                    <PersonalRow key={result.championId} result={result} inPool={pool.some(pick => pick.championId === result.championId)} champion={champion} patch={patch} now={now} />
                   ))}
                 </TableBody>
               </Table>
@@ -113,11 +114,18 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
         <RecentMatches history={history} champion={champion} patch={patch} />
       </div>
       {queue !== 'Solo' && <p className="pool-footnote">Population reference · Solo only</p>}
-      {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
-      {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
+      {/* It stays while its content changes, so Retry can hand focus to it. */}
+      <div ref={evidence} tabIndex={-1} role="group" aria-label="Matchup evidence" className="empty:absolute">
+        {failure ? <div className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />Matchup evidence did not load. {plainError(failure)}
+          <Button variant="outline" size="sm" onClick={event => {
+            if (document.activeElement === event.currentTarget) evidence.current?.focus({ preventScroll: true })
+            retry()
+          }}>Retry</Button></div> : null}
+        {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
+      </div>
 
       {report.roles.map((role) => (
-        <RoleSection key={role.role} role={role} report={report} laneSpread={index.roles.find((summary) => summary.role === role.role)?.laneSpread ?? null} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
+        <RoleSection key={role.role} role={role} report={report} laneSpread={index.roles.find((summary) => summary.role === role.role)?.laneSpread ?? null} champion={champion} patch={patch} loadingEvidence={loadingEvidence} failed={failure !== null} onToggleStated={(championId) => toggleStated(role.role, championId)} />
       ))}
       <section className="pool-population" aria-label="Population">
         <div className="pool-population-head">
@@ -166,13 +174,14 @@ function RecentMatches({ history, champion, patch }: { history: PersonalHistory;
   </section>
 }
 
-function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidence, onToggleStated }: {
+function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidence, failed, onToggleStated }: {
   role: RolePoolReport
   report: PoolReport
   laneSpread: PublishedRoleSummary['laneSpread']
   champion: ChampionLookup
   patch: string
   loadingEvidence: boolean
+  failed: boolean
   onToggleStated: (championId: number) => void
 }) {
   const stated = new Set(role.gaps.filter((gap) => gap.stated).map((gap) => gap.opponentChampionId))
@@ -215,7 +224,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
               ) : (
                 <>
                   <div className="pool-gaps">
-                    {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} champion={champion} patch={patch} separable={laneSpread?.separatesChampions ?? false} />)}
+                    {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} failed={failed} champion={champion} patch={patch} separable={laneSpread?.separatesChampions ?? false} />)}
                   </div>
                 </>
               )}
@@ -245,12 +254,12 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
   )
 }
 
-function PersonalRow({ result, inPool, champion, patch, fetchedAt }: {
+function PersonalRow({ result, inPool, champion, patch, now }: {
   result: PersonalChampionResult
   inPool: boolean
   champion: ChampionLookup
   patch: string
-  fetchedAt: string
+  now: number
 }) {
   const entry = champion(result.championId)
   return (
@@ -274,7 +283,7 @@ function PersonalRow({ result, inPool, champion, patch, fetchedAt }: {
       <TableCell className="ch-num-cell font-semibold text-text">
         {formatInt(result.distinctGames)}<span className="pool-mobile-label" aria-hidden="true"> {result.distinctGames === 1 ? 'game' : 'games'}</span>
       </TableCell>
-      <TableCell className="ch-num-cell text-muted" title={formatDateTime(result.lastPlayedAt)}>{formatAgo(result.lastPlayedAt, fetchedAt)}</TableCell>
+      <TableCell className="ch-num-cell text-muted" title={formatDateTime(result.lastPlayedAt)}>{formatAgo(result.lastPlayedAt, now)}</TableCell>
     </TableRow>
   )
 }
@@ -368,7 +377,7 @@ function OpponentRow({ opponent, picks, champion, patch, minCellGames, stated, o
   )
 }
 
-function GapCard({ gap, champion, patch, separable }: { gap: PoolGap; champion: ChampionLookup; patch: string; separable: boolean }) {
+function GapCard({ gap, failed, champion, patch, separable }: { gap: PoolGap; failed: boolean; champion: ChampionLookup; patch: string; separable: boolean }) {
   const entry = champion(gap.opponentChampionId)
   return (
     <div className="pool-gap">
@@ -376,7 +385,7 @@ function GapCard({ gap, champion, patch, separable }: { gap: PoolGap; champion: 
         <span className="pool-champ"><ChampionAvatar champion={entry} patch={patch} size="sm" /><span className="ch-champ-name">vs {entry.name}</span></span>
         <span className="pool-status" data-status={gap.stated ? 'stated' : gap.status}>{gap.stated ? 'Your choice' : STATUS_LABEL[gap.status]}</span>
       </div>
-      {!gap.candidatesLoaded ? <p className="pool-footnote">Loading…</p>
+      {!gap.candidatesLoaded ? <p className="pool-footnote">{failed ? 'Not loaded. Use Retry above.' : 'Loading…'}</p>
         : gap.candidates.length === 0 ? <p className="pool-footnote"><Info size={13} aria-hidden="true" /> No champion outside your pool has a positive shrunken result against {entry.name} with enough population games.</p>
         : (
           <ol className="pool-candidates">
@@ -460,8 +469,10 @@ function formatDateTime(iso: string): string {
   return DATE_TIME.format(Date.parse(iso))
 }
 
-function formatAgo(iso: string, now: string): string {
-  const days = Math.floor((Date.parse(now) - Date.parse(iso)) / 86_400_000)
+/** Calendar days in the reader's time zone, so a game late last evening was yesterday. */
+function formatAgo(iso: string, now: number): string {
+  const day = (time: number) => new Date(time).setHours(0, 0, 0, 0)
+  const days = Math.round((day(now) - day(Date.parse(iso))) / 86_400_000)
   if (days <= 0) return 'today'
   if (days === 1) return 'yesterday'
   if (days < 60) return `${days} days ago`

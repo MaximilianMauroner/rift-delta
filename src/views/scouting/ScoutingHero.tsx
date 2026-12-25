@@ -31,7 +31,10 @@ export function PoolStrip({ player }: { player: PlayerReport }) {
   </div>
 }
 
-export function ScoutingHero({ player, roles, through, since, measures }: { player: PlayerReport; roles: Record<Role, RoleBaseline>; through: string | null; since: string | null; measures: Measure[] }) {
+/** The same player in the players list, which covers one season or checkpoint and one team per player. */
+export type ListedPlayer = { scope: string; team: string; games: number }
+
+export function ScoutingHero({ player, roles, through, first, measures, listed }: { player: PlayerReport; roles: Record<Role, RoleBaseline>; through: string | null; first: string | undefined; measures: Measure[]; listed?: ListedPlayer }) {
   const lead = measures.find(measure => measure.metric.key === 'gd15')
   const stale = through ? staleDays(player, through) : 0
   const form = player.form
@@ -41,14 +44,15 @@ export function ScoutingHero({ player, roles, through, since, measures }: { play
       <TeamMark team={player.team} className="sc-hero-mark" />
       <div className="sc-hero-id">
         <h1 id="sc-player-name" className="page-title">{player.name}</h1>
-        <p className="sc-chips"><Badge>{player.role}</Badge><TeamLink team={player.team}>{player.team}</TeamLink></p>
+        <p className="sc-chips"><Badge>{player.role}</Badge><span>Latest team <TeamLink team={player.team}>{player.team}</TeamLink></span></p>
+        <p className="sc-coverage">{gameCount(player.games)} as {player.role} across all teams{first ? `, ${formatDate(first)} to ${formatDate(player.last)}` : ''}.
+          {listed && (listed.team !== player.team || listed.games !== player.games) ? ` The players list shows ${listed.team !== player.team ? `${listed.team}, ` : ''}${gameCount(listed.games)} (${listed.scope}).` : ''}</p>
       </div>
       <details className="sc-reading"><TextSummary>Recent form</TextSummary>{readingSentence(player, roles)}</details>
     </div>
     {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {formatDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
     <dl className="sc-ribbon">
-      {/* The report counts every season in the scouting data, so its game count can exceed the one-season count on the list. */}
-      <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}{since ? ` since ${since.slice(0, 4)}` : ''}</small></div>
+      <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}</small></div>
       <div><dt>Gold lead at 15</dt>
         <dd className="sc-fig">{lead?.value == null ? '–' : signed(lead.value)}</dd>
         <small>{lead?.rank ? `${ordinal(lead.rank)} of ${lead.of}` : lead?.value == null ? 'No lane data' : 'Not ranked'}</small></div>

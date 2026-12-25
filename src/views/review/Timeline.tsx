@@ -75,7 +75,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
         aria-label={clock(point.second) + ' ' + point.event} onClick={() => setIndex(i)} onFocus={() => setIndex(i)}
         onPointerEnter={() => setIndex(i)}><span className="size-3 rotate-45 border-2 bg-text" /></button>)}
     </div>
-    <div className="ml-11 mr-4 flex justify-between text-xs text-muted">
+    <div className="review-axis ml-11 mr-4 flex justify-between text-xs text-muted">
       {[0, 0.25, 0.5, 0.75, 1].map(f => <span key={f}>{clock(Math.round(end * f))}</span>)}
     </div>
     <div className="ml-11 mr-4"><input className="review-slider" type="range" min={0} max={end} value={current.second}

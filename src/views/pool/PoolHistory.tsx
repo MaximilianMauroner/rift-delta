@@ -43,7 +43,7 @@ export function PoolHistory({ history, index, pool }: { pool: ChampionPool; hist
           : <p>Use Switch to load games.</p>}
     </div> : <>
       <ProfileInsights pool={pool} history={{ ...history, queue, matches }} index={index} />
-      <PoolReportView key={queue + value} history={{ ...history, queue, matches }} index={index} />
+      <PoolReportView key={queue + value} pool={pool} loaded={history.matches.length} now={now} history={{ ...history, queue, matches }} index={index} />
     </>}
   </>
 }

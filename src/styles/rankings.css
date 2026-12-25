@@ -15,10 +15,11 @@
 .rankings-view .board-heading {
   justify-content: space-between;
   align-items: center;
-  flex-wrap: nowrap;
   gap: 6px;
   padding: 0 0 4px;
 }
+/* The tools drop below the title only where a very large browser font leaves no room beside it. */
+.board-heading .app-mode-title { flex: 1 1 9rem; min-width: 0; }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
 /* Ghost buttons: the same look as Button variant ghost. */
@@ -595,6 +596,7 @@
   box-shadow: inset 0 0 0 2px var(--curve);
 }
 .team-dossier {
+  container: dossier / inline-size;
   display: grid;
   align-content: start;
   gap: 8px;
@@ -652,7 +654,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .compare-tray ~ .rankings-view { --dossier-tray: var(--tray-h); }
+  .compare-tray ~ .rankings-view { --dossier-tray: var(--bottom-bar-h); }
   /* Opaque over the panel's gap too, with an edge, so rows scrolling under
      the pager never show through it. */
   .team-dossier__nav {
@@ -681,6 +683,11 @@
     display: none;
   }
   .team-dossier__close { display: none; }
+}
+
+/* A phone at a very large browser font: rows wrap, so nothing runs off the side. */
+@container dossier (max-width: 14rem) {
+  .team-dossier__nav, .team-dossier__card > header { flex-wrap: wrap; }
 }
 
 /* Power field for the full selection across all pages. */

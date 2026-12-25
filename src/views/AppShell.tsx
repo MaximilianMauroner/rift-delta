@@ -8,6 +8,7 @@ import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
 import { DataState } from '../components/ui/data-state'
+import { RetryButton } from '../components/ui/load-failure'
 import { Segmented } from '../components/ui/segmented'
 import { RouteErrorBoundary } from '../components/RouteErrorBoundary'
 import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL } from '../data/legal'
@@ -440,7 +441,7 @@ export function LeagueFilter({
           const count = counts.get(league) ?? 0
           return (
             <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}
-              aria-label={league === 'All' ? 'World, all leagues' : league} title={pending ? label : `${label} · ${count} teams`}>
+              aria-label={league === 'All' ? 'World, all leagues' : league} title={pending ? label : `${label} · ${count} ${count === 1 ? 'team' : 'teams'}`}>
               {LEAGUES.includes(league)
                 ? <img src={`/league-icons/${league.toLowerCase()}.png`} width="19" height="19" alt="" />
                 : <Globe size={19} aria-hidden="true" />}
@@ -479,7 +480,8 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
   return (
     <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)]">
       <Card>
-        <DataState role="alert" titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
+        <DataState role="alert" titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Rankings unavailable for ${scope}`}
+          action={state.status === 'error' && state.retry ? <RetryButton onRetry={state.retry} /> : undefined}>
           {plainError(state.message)}
         </DataState>
       </Card>

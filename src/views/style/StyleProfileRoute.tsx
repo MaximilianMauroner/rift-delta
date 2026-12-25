@@ -40,7 +40,7 @@ export function EntityStyle({ id, role, scope }: { id: string; role?: string; sc
   const [query, setQuery] = useState(() => new URLSearchParams(role
     ? { scope, view: 'player', role, pa: `${id}|${role}` }
     : { scope, view: 'team', ta: id }))
-  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('.style-controls select, [data-style-retry]'))
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('.style-controls select, [data-style-retry], [data-style-empty]'))
   if (state.status === 'loading') return <LoadingState presentation="inline" className="px-5" label="Loading style…" />
   if (state.status !== 'ready') return <DataState className="mx-4" title="Style data unavailable" action={<Button variant="outline" data-style-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Style profiles are not published yet.'}</DataState>
   return <Profiles artifact={state.data} query={query} onChange={params => {
@@ -76,7 +76,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
   }, [artifact, query])
 
   if (onChange && (!entity || entityKey(entity) !== query.get(view === 'player' ? 'pa' : 'ta'))) {
-    return <p className="px-5">No style data for this profile in the selected period.</p>
+    return <p className="px-5" data-style-empty>No style data for this profile in the selected period.</p>
   }
   return <div className="style-profiles">
     {!onChange && <a className="style-back" href={routeHref('profiles', { scope, view })} onClick={event => {

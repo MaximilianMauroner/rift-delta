@@ -210,7 +210,7 @@ const TeamScatter = memo(function TeamScatter({ points, teams, onSelectTeam, onH
                 <p className="font-semibold">{teams.get(point.id)?.name}</p>
                 <p>
                   {point.winRate.toFixed(0)}% wins · {signedGold(point.gold)} gold at 15 ·{' '}
-                  {point.games} games
+                  {point.games} {point.games === 1 ? 'game' : 'games'}
                 </p>
               </div>
             ) : null

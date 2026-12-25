@@ -112,7 +112,8 @@ export function usePoolLookup() {
  */
 export function usePoolReport(history: PersonalHistory | null, index: PublishedChampionsIndex | null, statedGaps: PoolReportOptions['statedGaps'] = NO_STATED_GAPS) {
   const [loaded, setLoaded] = useState<{ index: PublishedChampionsIndex; details: ReadonlyMap<number, PublishedChampionDetail> }>()
-  const [failed, setFailed] = useState<{ index: PublishedChampionsIndex; key: string; message: string }>()
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState<{ index: PublishedChampionsIndex; key: string; attempt: number; message: string }>()
   const details = loaded && loaded.index === index ? loaded.details : EMPTY_DETAILS
 
   const report: PoolReport | null = useMemo(
@@ -140,12 +141,12 @@ export function usePoolReport(history: PersonalHistory | null, index: PublishedC
         setLoaded({ index, details: next })
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setFailed({ index, key: missingKey, message: error instanceof Error ? error.message : 'Champion evidence failed to load.' })
+        if (!controller.signal.aborted) setFailed({ index, key: missingKey, attempt, message: error instanceof Error ? error.message : 'Champion evidence failed to load.' })
       },
     )
     return () => controller.abort()
-  }, [index, missingKey, details])
+  }, [index, missingKey, details, attempt])
 
-  const failure = failed && failed.index === index && failed.key === missingKey ? failed.message : null
-  return { report, loadingEvidence: missingKey !== '' && failure === null, failure }
+  const failure = failed && failed.index === index && failed.key === missingKey && failed.attempt === attempt ? failed.message : null
+  return { report, loadingEvidence: missingKey !== '' && failure === null, failure, retry: () => setAttempt(value => value + 1) }
 }
