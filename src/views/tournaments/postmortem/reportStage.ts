@@ -13,3 +13,9 @@ export function reportStage(report: TournamentReport, phase: string | null) {
   const event = report.id.split(':')[0]
   return report.teams.some((team) => slug(team.league) === event) ? phase : null
 }
+
+/** Start times by match ID. Only the player rows carry one, and a game without one keeps its calendar date. */
+export function reportGameTimes(report: TournamentReport) {
+  return new Map(report.teams.flatMap((team) => team.participants.flatMap((player) =>
+    player.games.flatMap((game) => game.datetimeUtc ? [[game.matchId, game.datetimeUtc] as const] : []))))
+}

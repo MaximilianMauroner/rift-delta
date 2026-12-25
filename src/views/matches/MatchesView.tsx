@@ -266,7 +266,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
         )}
 
         </div>
-        {filtered.length > 0 ? <PanelFooter>
+        {filtered.length > 0 ? <PanelFooter className="pr-1 pb-1">
           <Pager
             label="Match history pagination"
             page={page}

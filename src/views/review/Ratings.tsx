@@ -4,7 +4,7 @@ import { Panel, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { championName, roleNames } from '../../domains/coach/catalog'
 import { pillars, sides, type MatchReviewResponse, type ReviewPlayer } from '../../domains/coach/types'
-import { percent, signed } from '../draft/useCoach'
+import { percent, share, signed } from '../draft/useCoach'
 import { counted } from '../pool/count'
 
 function Player({ player }: { player: ReviewPlayer }) {
@@ -21,7 +21,7 @@ function Player({ player }: { player: ReviewPlayer }) {
       <TableCell className="coach-num text-base font-semibold">{performance.score}</TableCell><TableCell className="coach-num text-base font-semibold">{impact.score}</TableCell>
     </TableRow>
     {open && <TableRow><TableCell colSpan={3} className="bg-raised whitespace-normal">
-      <p className="font-semibold">Performance · {counted(performance.peerGames, 'peer game')} · {percent(performance.fallbackRate)} fallback</p>
+      <p className="font-semibold">Performance · {counted(performance.peerGames, 'peer game')} · {share(performance.fallbackRate)} fallback</p>
       <dl className="my-2 grid gap-2">{pillars.map(name => <div key={name}>
         <dt>{name} · {performance.pillars[name].score}</dt>
         <dd className="text-muted">{performance.pillars[name].evidence}</dd>

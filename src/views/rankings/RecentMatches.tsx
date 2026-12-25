@@ -124,10 +124,10 @@ export function RecentMatches({
                 <div className="min-w-0">
                   <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <b className="min-w-0 break-words text-sm font-bold text-text">vs {match.opponent}</b>
-                    {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
+                    {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title={typeof opponent.rank === 'number' ? 'Current opponent rank and power score in this scope' : 'Current opponent power score in this scope. The opponent is not ranked.'}>{formatOpponentContext(opponent)}</span> : null}
                   </span>
                   <small className="mt-0.5 block break-words text-xs text-muted">{formatTeamMatchMeta(match)}</small>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[1.125rem] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-raised/72 [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[var(--down-edge)] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[1.125rem] [&>span]:max-w-full [&>span]:items-center [&>span]:rounded-[0.5625rem] [&>span]:border [&>span]:border-line [&>span]:bg-raised/72 [&>span]:px-1.5 [&>span]:py-px [&>span]:text-xs [&>span]:font-bold [&>span]:leading-[1.2] [&>span]:text-muted [&>span.miss]:border-[var(--down-edge)] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
                     {tierChip ? <span title={tierChip.title}>{tierChip.label}</span> : null}
                     {typeof match.expectedWinProbability === 'number' ? (
                       <span title="Pregame expected series win probability for this team">

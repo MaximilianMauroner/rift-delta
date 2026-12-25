@@ -9,7 +9,7 @@ import { skillValuesSchema, skillVerdicts, type SkillValues, type SkillVerdict }
 import { SectionHead } from '../../components/matchday'
 import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { LoadFailure } from '../../components/ui/load-failure'
-import { formatCount, formatPct } from './format'
+import { formatCount, formatPct, formatShare } from './format'
 import { loadSetupFile } from './setup'
 import './skillOrder.css'
 
@@ -23,7 +23,7 @@ const loadSkillValues = load<SkillValues>('skill-values.json', skillValuesSchema
 /** Below this, a raw win rate is noise. The champion pages use the same floor. */
 const MIN_WIN_GAMES = 20
 const letters = (order: readonly number[]) => order.map(slot => SKILLS[slot - 1])
-const share = (count: number, total: number) => count / total < .005 ? '<1%' : Math.round(100 * count / total) + '%'
+const share = (count: number, total: number) => formatShare(count / total, 0)
 const games = (count: number) => formatCount(count, 'game')
 
 export function SkillOrder({ championId, role, className = '', level = 3, shared }: {
@@ -155,7 +155,7 @@ function Verdicts({ rows, values }: { rows: SkillVerdict[]; values: SkillValues 
 }
 
 const column = (index: number) => Math.min(index + 1, 3) as 1 | 2 | 3
-const percent = (part: number) => Math.round(100 * part) + '%'
+const percent = (part: number) => formatShare(part, 0)
 
 function SkillIcon({ ability, patch }: { ability?: Ability; patch: string }) {
   const [failed, setFailed] = useState(false)

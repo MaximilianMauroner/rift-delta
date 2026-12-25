@@ -1,6 +1,6 @@
 import { AlertTriangle, Info, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
-import { type FormEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { focusAfterRemoval } from '../../browser/focus'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
@@ -14,11 +14,12 @@ import { PLATFORMS, POOL_QUEUES, regionName, formatRiotId, isPlatform, parseRiot
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { ModeHeader, RouteFrame } from '../AppShell'
 import { PoolHistory } from './PoolHistory'
+import { usePoolEdits } from './usePoolEdits'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { PoolEditor } from './ChampionPool'
 import { ProfileInsights } from './ProfileInsights'
 import { profilePool } from '../draft/pool'
-import { GAME_COUNTS, hasSavedPool, readDraft, readHistory, remember, type ChampionPool, type PoolDraft } from './storage'
+import { GAME_COUNTS, readDraft, readHistory, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
 import { plainError } from '../../shared/errors'
@@ -37,12 +38,10 @@ export function PoolRoute() {
   const history = state.status === 'ready' ? state.history : undefined
   const [account, setAccount] = useState(readDraft)
   const profile = useMemo(() => profilePool(history, account), [history, account])
-  const { key } = profile
-  const [edited, setEdited] = useState<{ key: string; pool: ChampionPool }>()
-  const chosen = edited?.key === key ? edited.pool : undefined
-  const pool = chosen ?? profile.champions()
+  const { pool, edit, saved, chosen } = usePoolEdits(profile)
   const loaded = state.status === 'ready'
   const lookupBox = useRef<HTMLDetailsElement>(null)
+  const results = useRef<HTMLDivElement>(null)
   const wasLoaded = useRef(loaded)
   // Loading folds the form away and clearing opens it again, so focus moves to what replaces the pressed button.
   useLayoutEffect(() => {
@@ -77,33 +76,36 @@ export function PoolRoute() {
             </details>
             <LookupStatus state={state} />
             {state.status === 'error' && readHistory() && <Button variant="outline" className="justify-self-start" onClick={backToSaved}>Back to saved games</Button>}
-            <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
-              history={history} pool={pool} fromGames={!chosen && pool.length > 0 && !hasSavedPool(key)} onChange={pool => setEdited({ key, pool })} />
+            <PoolEditor index={indexState.status === 'ready' ? indexState.data : undefined}
+              history={history} pool={pool} saved={saved} fromGames={!chosen && pool.length > 0} onEdit={edit} />
             {state.status === 'idle' && !pool.length && <section aria-label="About your pool">
               <DataState titleAs="h2" icon={<Info size={26} aria-hidden="true" />} title="What your pool is for">
                 Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.
                 {' '}Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you played in Solo then fill the pool until you change it.
               </DataState>
             </section>}
-            {state.status !== 'ready' ? null
-              : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
+            {state.status === 'ready' && <div ref={results} className="pool-results" role="region" tabIndex={-1} aria-label="Your games">
+              {indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
               : indexState.status === 'ready' ? <PoolHistory pool={pool} key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
               : (
                 <>
-                <ProfileInsights history={state.history} pool={pool} />
                 <Panel>
                   <DataState
+                    titleAs="h2"
+                    role={indexState.status === 'error' ? 'alert' : undefined}
                     icon={indexState.status === 'missing' ? <Swords size={26} aria-hidden="true" /> : <AlertTriangle size={26} aria-hidden="true" />}
                     title={indexState.status === 'missing' ? 'No population evidence is published' : 'Population evidence could not be loaded'}
-                    action={indexState.status === 'error' ? <Button variant="outline" onClick={() => { lookupBox.current?.querySelector('summary')?.focus({ preventScroll: true }); retry() }}><RefreshCw aria-hidden="true" />Try again</Button> : undefined}
+                    action={indexState.status === 'error' ? <Button variant="outline" onClick={() => { results.current?.focus({ preventScroll: true }); retry() }}><RefreshCw aria-hidden="true" />Try again</Button> : undefined}
                   >
                     {indexState.status === 'missing'
                       ? 'Your games loaded. Comparison data is unavailable.'
-                      : plainError(indexState.message)}
+                      : `Your games loaded, but not the solo queue data to compare them with. ${plainError(indexState.message)}`}
                   </DataState>
                 </Panel>
+                <ProfileInsights history={state.history} pool={pool} noIndex={indexState.status} />
                 </>
               )}
+            </div>}
           </div>
     </RouteFrame>
   )
@@ -111,6 +113,8 @@ export function PoolRoute() {
 
 const POOL_KEY = 'pool.summoners'
 type Summoner = Pick<PoolDraft, 'riotId' | 'platform'>
+
+const sameSummoner = (a: Summoner, b: Summoner) => a.platform === b.platform && a.riotId.toLowerCase() === b.riotId.toLowerCase()
 
 function savedSummoners(): Summoner[] {
   try {
@@ -129,7 +133,7 @@ function linkedSummoners() {
     const parsed = parseRiotId(input)
     if (!parsed.ok) continue
     const riotId = formatRiotId(parsed.riotId)
-    if (!rows.some(row => row.platform === platform && row.riotId.toLowerCase() === riotId.toLowerCase())) {
+    if (!rows.some(row => sameSummoner(row, { platform, riotId }))) {
       rows.push({ platform, riotId })
     }
     if (rows.length === 10) break
@@ -142,8 +146,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
   const needsRegion = state.status === 'error' && state.needsRegion
   const [summoners, setSummoners] = useState(savedSummoners)
   const [linked, setLinked] = useState(() => linkedSummoners())
-  const additions = linked.filter(item => !summoners.some(row =>
-    row.platform === item.platform && row.riotId.toLowerCase() === item.riotId.toLowerCase()))
+  const additions = linked.filter(item => !summoners.some(row => sameSummoner(row, item)))
   const [draft, setDraft] = useState<PoolDraft>(() => readDraft() ?? {
     riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100, queue: 'Solo',
   })
@@ -157,7 +160,17 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
     setError(remember('pool.draft', next) ? null : { text: 'Could not save this entry on this browser.' })
   }
 
-  function save(next: Summoner[]) {
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === null || event.key === POOL_KEY) setSummoners(savedSummoners())
+    }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [])
+
+  /** Changes the list as it is saved now, so an entry another tab added stays. */
+  function save(change: (rows: Summoner[]) => Summoner[]) {
+    const next = change(savedSummoners())
     try {
       localStorage.setItem(POOL_KEY, JSON.stringify(next))
       setSummoners(next)
@@ -186,8 +199,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
       onSubmit(input)
       return
     }
-    const others = summoners.filter(row => row.riotId.toLowerCase() !== name.toLowerCase())
-    if (save([{ riotId: name, platform }, ...others])) update({ riotId: name })
+    if (save(rows => [{ riotId: name, platform }, ...rows.filter(row => row.riotId.toLowerCase() !== name.toLowerCase())])) update({ riotId: name })
   }
 
   return (
@@ -237,7 +249,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>{additions.map(row => row.riotId + (row.platform ? ' · ' + regionName(row.platform) : '')).join('  /  ')}</span>
             <Button type="button" onClick={() => {
-              if (!save([...additions, ...summoners])) return
+              if (!save(rows => [...additions, ...rows.filter(row => !additions.some(item => sameSummoner(item, row)))])) return
               // This button leaves with the links, so focus moves to the next step.
               document.querySelector<HTMLElement>('.pool-form [value=lookup]')?.focus()
               update(additions[0])
@@ -254,7 +266,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
             <Button type="button" size="icon" variant="ghost" data-remove aria-label={`Remove ${row.riotId}`}
               onClick={event => {
                 focusAfterRemoval(event.currentTarget.closest('ul'), position, document.querySelector<HTMLElement>('.pool-form input'))
-                if (save(summoners.filter(item => item !== row)) && riotId === row.riotId) update({ riotId: '', platform: undefined })
+                if (save(rows => rows.filter(item => !sameSummoner(item, row))) && riotId === row.riotId) update({ riotId: '', platform: undefined })
               }}><X aria-hidden="true" /></Button>
           </li>)}
         </ul>

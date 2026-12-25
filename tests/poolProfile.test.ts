@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test'
 import type { PersonalHistory, PersonalMatch } from '../src/domains/champions/personal'
 import { analyzeProfile, sessionResults, suggestPool } from '../src/domains/champions/pool'
 import { counted } from '../src/views/pool/count'
-import { hasSavedPool, poolKey, readChampionPool, saveChampionPool } from '../src/views/pool/storage'
+import { addChampion, carryFlexPool, hasSavedPool, pinChampion, poolKey, readChampionPool, removeChampion, saveChampionPool } from '../src/views/pool/storage'
 
 function match(minutes: number, won: boolean, deaths: number): PersonalMatch {
   return {
@@ -97,6 +97,33 @@ test('pool edits round-trip in Draft format, keep pins separate and isolate acco
   assert.equal(saveChampionPool(key, [...rows, rows[0]]), false)
   assert.ok(saveChampionPool(key, []))
   assert.deepEqual(readChampionPool(key), [])
+})
+
+test('a pool edit names its champion, so it keeps what another tab changed meanwhile', () => {
+  const shown = [{ championId: 98, pinned: false }, { championId: 1, pinned: false }]
+  const changedElsewhere = addChampion(64)(shown)
+  assert.deepEqual(pinChampion(1, true)(changedElsewhere), [
+    { championId: 1, pinned: true }, { championId: 98, pinned: false }, { championId: 64, pinned: false }])
+  assert.deepEqual(removeChampion(98)(changedElsewhere).map(row => row.championId), [1, 64])
+  // Done in both tabs, or on a champion the other tab removed.
+  assert.deepEqual(addChampion(64)(changedElsewhere), changedElsewhere)
+  assert.deepEqual(pinChampion(5, true)(shown), shown)
+})
+
+test('a pool saved for Flex games comes along to both queues, but never replaces one saved there', t => {
+  fakeStorage(t)
+  const history = { matches, queue: 'Both', account: { gameName: 'Test', tagLine: 'KR1', platform: 'KR' } } as PersonalHistory
+  const flex = poolKey({ ...history, queue: 'Flex' }), both = poolKey(history)
+  carryFlexPool(history)
+  assert.equal(hasSavedPool(both), false)
+  const rows = [{ championId: 98, pinned: true }, { championId: 1, pinned: false }]
+  saveChampionPool(flex, rows)
+  carryFlexPool(history)
+  assert.deepEqual(readChampionPool(both), rows)
+  assert.deepEqual(readChampionPool(flex), rows)
+  saveChampionPool(both, [])
+  carryFlexPool(history)
+  assert.deepEqual(readChampionPool(both), [])
 })
 
 test('counts use the singular for one only', () => {

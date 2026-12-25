@@ -1,6 +1,6 @@
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { readDraft, readHistory, remember, type PoolDraft } from './storage'
+import { GAME_COUNTS, readDraft, readHistory, remember, type PoolDraft } from './storage'
 import { formatRiotId, type PersonalHistory, type PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
@@ -93,7 +93,7 @@ export function usePoolLookup() {
     const history = readHistory()
     if (history) remember('pool.draft', {
       queue: history.queue ?? 'Solo', riotId: formatRiotId(history.account), platform: history.account.platform,
-      games: readDraft()?.games ?? 100,
+      games: GAME_COUNTS.includes(history.requestedGames) ? history.requestedGames : 100,
     })
     setState(history ? { status: 'ready', history, saved: true } : { status: 'idle' })
   }

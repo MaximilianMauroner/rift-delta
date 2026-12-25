@@ -6,7 +6,7 @@ import { Select } from '../../components/ui/select'
 import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { LoadFailure } from '../../components/ui/load-failure'
-import { formatCount, formatPct } from './format'
+import { formatCount, formatShare } from './format'
 import { focusAfterRemoval } from '../../browser/focus'
 import { focusIfLost, headingIn } from './useChampionFocus'
 import type { Selection, useSetup } from './setup'
@@ -181,7 +181,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   const rows = available ? planBuild({ published, fallback, pins,
     remote: slot => isPregame(slot) ? draftPicks : gamePicks, threat: slot => isPregame(slot) ? draftThreat : gameThreat }) : []
   const plain = available ? planBuild({ published, fallback, pins: {}, remote: () => defaults, threat: () => '' }) : []
-  const shareOf = (option?: { games: number }) => option && setup && formatPct(option.games / setup.data.eligibleGames)
+  const shareOf = (option?: { games: number }) => option && setup && formatShare(option.games / setup.data.eligibleGames)
 
   function choice({ slot, options, popular, pick, chosen }: typeof rows[number]) {
     const played = options.find(option => option.name === chosen)

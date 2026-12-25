@@ -68,6 +68,8 @@ export {
   createRankingBoard,
 } from './internal/queries/rankingBoard.ts'
 export {
+  deriveMovementPicks,
+  deriveTournamentMovementPicks,
   type RankingMovementPick,
   type RankingTierLabel,
 } from './internal/queries/rankingFlair.ts'

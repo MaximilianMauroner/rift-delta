@@ -22,7 +22,7 @@ import {
 import type { Rate } from '../../../domains/rankings/field-statistics'
 import { percent, signedGold } from '../../../components/fieldFormat'
 import { ReportHighlights } from './ReportHighlights'
-import { reportStage } from './reportStage'
+import { reportGameTimes, reportStage } from './reportStage'
 import { chartRem } from './chartRem'
 import { ScatterLabels } from './ScatterLabels'
 import { formatDate } from '../../../shared/display'
@@ -43,6 +43,7 @@ export function EventOverview({
   const summary = useMemo(() => reportEventSummary(report), [report])
   const [hiddenLabels, setHiddenLabels] = useState(0)
   const teams = useMemo(() => new Map(report.teams.map((team) => [team.id, team])), [report])
+  const times = useMemo(() => reportGameTimes(report), [report])
   const code = (id: string) => teams.get(id)?.code ?? id
   const points = useMemo(() => summary.teams.flatMap(({ team, games, winRate, goldDiffAt15 }) =>
     winRate === null || goldDiffAt15 === null
@@ -70,7 +71,7 @@ export function EventOverview({
         <Tile
           label="Wins from behind at 15"
           value={`${summary.comebacks.length}`}
-          detail={`of ${summary.games} games`}
+          detail={`of ${summary.leaderAt15.trials} ${summary.leaderAt15.trials === 1 ? 'game' : 'games'} with a leader at 15`}
         />
       </ul>
       <ReportHighlights report={report} />
@@ -80,11 +81,7 @@ export function EventOverview({
             <h4 className="text-sm font-bold">Win rate and gold at 15</h4>
             {points.length ? <>
               <p className="text-xs text-muted">The dashed line is the average win rate. Select a team to open it.{hiddenLabels ? ` ${hiddenLabels} crowded ${hiddenLabels === 1 ? 'dot has' : 'dots have'} no label. Team chart values lists every team.` : ''}</p>
-              <div
-                className="h-72 min-w-0"
-                role="img"
-                aria-label={`Average gold lead at 15 and win rate for ${points.length} teams`}
-              >
+              <div className="h-72 min-w-0">
                 <TeamScatter points={points} teams={teams} onSelectTeam={onSelectTeam} onHidden={setHiddenLabels} />
               </div>
               <details className="min-w-0 text-sm">
@@ -105,6 +102,7 @@ export function EventOverview({
             title="Biggest comebacks"
             rows={summary.comebacks.slice(0, LIST_LENGTH)}
             code={code}
+            dateOf={(game) => times.get(game.matchId) ?? game.date}
             stage={(phase) => reportStage(report, phase)}
             onSelectTeam={onSelectTeam}
           />
@@ -112,6 +110,7 @@ export function EventOverview({
             title="Biggest gold swings after 15"
             rows={summary.swings.slice(0, LIST_LENGTH)}
             code={code}
+            dateOf={(game) => times.get(game.matchId) ?? game.date}
             stage={(phase) => reportStage(report, phase)}
             onSelectTeam={onSelectTeam}
           />
@@ -165,7 +164,10 @@ const TeamScatter = memo(function TeamScatter({ points, teams, onSelectTeam, onH
   const meanWinRate = points.reduce((sum, point) => sum + point.winRate, 0) / points.length
   return (
     <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-      <ScatterChart margin={{ top: chartRem(1.5), right: chartRem(1.25), bottom: chartRem(1.25), left: 4 }}>
+      <ScatterChart
+        aria-label={`Average gold lead at 15 and win rate for ${points.length} ${points.length === 1 ? 'team' : 'teams'}. Team chart values lists them.`}
+        margin={{ top: chartRem(1.5), right: chartRem(1.25), bottom: chartRem(1.25), left: 4 }}
+      >
         <CartesianGrid stroke="var(--line)" strokeDasharray="2 4" />
         <XAxis
           type="number"
@@ -286,12 +288,14 @@ function GameList({
   title,
   rows,
   code,
+  dateOf,
   stage,
   onSelectTeam,
 }: {
   title: string
   rows: ReportTeamGame[]
   code: (id: string) => string
+  dateOf: (game: ReportTeamGame) => string
   stage: (phase: string | null) => string | null
   onSelectTeam: (teamId: string) => void
 }) {
@@ -316,7 +320,7 @@ function GameList({
                       {code(row.teamId)} {row.result === 'W' ? 'beat' : 'lost to'} {code(row.opponentId)}
                     </span>
                     <span className="block text-xs font-normal text-muted">
-                      <time dateTime={row.date} className="whitespace-nowrap">{formatDate(row.date)}</time>
+                      <time dateTime={dateOf(row)} className="whitespace-nowrap">{formatDate(dateOf(row))}</time>
                       {row.gameNumber ? ` · Game ${row.gameNumber}` : ''}
                       {stage(row.phase) ? ` · ${stage(row.phase)}` : ''}
                     </span>

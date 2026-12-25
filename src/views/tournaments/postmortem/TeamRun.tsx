@@ -2,16 +2,21 @@ import { TextSummary } from '../../../components/ui/text-toggle'
 import { TeamMark } from '../../../components/TeamMark'
 import type { TournamentReport, TournamentReportTeam } from '../../../domains/rankings/tournament-reports'
 import { formatDate } from '../../../shared/display'
+import { reportGameTimes } from './reportStage'
 
 export function TeamRun({ team, report }: { team: TournamentReportTeam; report: TournamentReport }) {
   // Published games have no series ID. Aggregate only by date and opponent.
+  const times = reportGameTimes(report)
   const days = new Map<string, { date: string; opponent: string; wins: number; losses: number; unknown: number }>()
   for (const game of report.games ?? []) {
     if (!game.sides.some(side => side.teamId === team.id)) continue
     const opponent = game.sides.find(side => side.teamId !== team.id)?.teamId
     if (!opponent) continue
     const key = game.date + opponent
-    const day = days.get(key) ?? { date: game.date, opponent, wins: 0, losses: 0, unknown: 0 }
+    const played = times.get(game.matchId) ?? game.date
+    const day = days.get(key) ?? { date: played, opponent, wins: 0, losses: 0, unknown: 0 }
+    // Dated by the last game, as in Matches.
+    if (played > day.date) day.date = played
     if (game.winnerId === team.id) day.wins++
     else if (game.winnerId === opponent) day.losses++
     else day.unknown++

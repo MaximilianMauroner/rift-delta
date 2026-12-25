@@ -5,6 +5,12 @@ export function formatPct(value: number | null, digits = 1): string {
   return `${(value * 100).toFixed(digits)}%`
 }
 
+/** A share of games. One that happened but rounds to nothing reads "<0.1%", not zero. */
+export function formatShare(value: number | null, digits = 1): string {
+  const least = 10 ** -(digits + 2)
+  return value !== null && value > 0 && value < least ? `<${formatPct(least, digits)}` : formatPct(value, digits)
+}
+
 /** A value that rounds to zero carries no sign. */
 function signedPoints(value: number, digits: number): string {
   const text = Math.abs(value * 100).toFixed(digits)

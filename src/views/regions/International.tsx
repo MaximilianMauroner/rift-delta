@@ -45,7 +45,7 @@ export function International({ regions, standings, state, request }: Props) {
     const last = seriesGames.toSorted((x, y) => y.gameNumber - x.gameNumber)[0]
     if (!last || last.seriesState !== 'completed' || isUnresolvedSeries(last)) return []
     const reversed = last.teamA.id !== series.teamA.id
-    return [{ a, b, home: series.teamA.name, away: series.teamB.name, date: series.date, event: series.event,
+    return [{ a, b, home: series.teamA.name, away: series.teamB.name, date: series.datetimeUtc ?? series.date, event: series.event,
       wins: reversed ? last.seriesWinsB : last.seriesWinsA, losses: reversed ? last.seriesWinsA : last.seriesWinsB }]
   })
   if (!rows.length) return <p role="status">No completed cross-league series in this scope.</p>

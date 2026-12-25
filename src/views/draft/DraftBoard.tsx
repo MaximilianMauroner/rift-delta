@@ -173,6 +173,8 @@ function BoardEditor({ edit, board, closing, update, close, pool, togglePool, ac
   const role = roleEdit ? roleEdit.role : shownRole
   const [riotId, setRiotId] = useState(pick?.riotId ?? '')
   const riotIdError = useId()
+  const sheet = useRef<HTMLDivElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
   const teammate = edit.kind === 'pick' && edit.side === board.side && !mine
   const parsed = teammate && riotId.trim() ? parseRiotId(riotId) : null
   const invalid = parsed && !parsed.ok ? parsed.error : null
@@ -207,7 +209,8 @@ function BoardEditor({ edit, board, closing, update, close, pool, togglePool, ac
     return spot && spotName(spot)
   }
   if (edit.kind === 'pool') options.sort((a, b) => +inPool(b.id) - +inPool(a.id))
-  return <SheetContent className="gap-3 px-4 pb-4 data-[side=right]:w-full">
+  // Typing finds a champion at once. On touch the sheet itself takes focus, so no keyboard covers the list.
+  return <SheetContent ref={sheet} className="gap-3 px-4 pb-4 data-[side=right]:w-full" initialFocus={() => matchMedia('(pointer: coarse)').matches ? sheet.current : searchField.current}>
     <SheetHeader className="px-0 pb-0">
       <SheetTitle>{edit.kind === 'pool' ? 'Personal pool' : spotName(edit)}</SheetTitle>
     </SheetHeader>
@@ -231,7 +234,7 @@ function BoardEditor({ edit, board, closing, update, close, pool, togglePool, ac
       <Button disabled={!!invalid} onClick={() => apply(current ?? null)}>Save slot</Button>
     </div>}
     {current && <Button variant="outline" onClick={() => apply(null)}>Clear {championName(current)}</Button>}
-    <div className="draft-sheet-search"><Input aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} /></div>
+    <div className="draft-sheet-search"><Input ref={searchField} aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} /></div>
     <div className="draft-sheet-list">
       {!options.length && <p>No available champions match.</p>}
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"

@@ -32,8 +32,10 @@ function useProfileAnalysis(body: string) {
   return useResource(load, 'No profile analysis').state
 }
 
-export function ProfileInsights({ history, index, pool }: {
+export function ProfileInsights({ history, index, pool, noIndex }: {
   history: PersonalHistory; index?: PublishedChampionsIndex; pool: ChampionPool
+  /** Why there is no `index`: it failed to load, or none is published. */
+  noIndex?: 'error' | 'missing'
 }) {
   const { matches, account: { platform } } = history
   const championIds = pool.map(row => row.championId)
@@ -52,13 +54,14 @@ export function ProfileInsights({ history, index, pool }: {
   const result = (row: z.infer<typeof record>) => formatPct(row.wins / row.games) + ' · ' + counted(row.games, 'game')
   // Only opponents who held the player below the expected rate are hard; one that rounds to 0.0 pp is not.
   const hardest = report.matchups.filter(row => row.aboveExpected != null && row.aboveExpected < -.0005)
-  const poolHint = pool.length ? 'Too few comparable games.' : 'Add champions to your pool to compare results.'
+  const baselineGap = !noIndex ? 'No matching baseline' : noIndex === 'missing' ? 'No baseline published' : 'Baseline not loaded'
+  const poolHint = (none: string) => pool.length ? none : 'Add champions to your pool to compare results.'
   function results(rows: typeof report.strength, opponent = false) {
     const estimate = (id: number) => opponent
       ? remote.hardestMatchups?.find(row => Number(row.laneOpponent) === id)?.adjustedStrength
       : remote.championStrength?.find(row => row.champion === id)?.adjustedStrength
     return rows.slice(0, 5).map(row => <li key={row.championId}>
-      <b>{name(row.championId)}</b><span>{result(row)}<small>{row.aboveExpected == null ? 'No matching baseline' :
+      <b>{name(row.championId)}</b><span>{result(row)}<small>{row.aboveExpected == null ? baselineGap :
         formatSignedPp(row.aboveExpected) + ' vs expected · ' + counted(row.comparable, 'game')}</small>
         {row.comparable === row.games && estimate(row.championId) != null && <small>Model strength {formatPct(estimate(row.championId)!)}</small>}
       </span>
@@ -72,6 +75,7 @@ export function ProfileInsights({ history, index, pool }: {
       <h3>Hardest matchups</h3>
       <ul>{results(hardest, true)}</ul>
       {!hardest.length && <p>{!report.matchups.length ? 'No matched lane opponents.'
+        : noIndex ? baselineGap + ', so no matchup can be compared.'
         : report.matchups.every(row => row.aboveExpected == null) ? 'No lane opponent has a matching baseline.'
         : 'No lane opponent held you below the expected win rate.'}</p>}
     </section>
@@ -80,7 +84,7 @@ export function ProfileInsights({ history, index, pool }: {
       <p>Enemies faced at least twice with more losses than wins, ordered by excess losses across your pool.</p>
       <ul>{report.bans.slice(0, 5).map(row => <li key={row.championId}><b>{name(row.championId)}</b>{result(row)}</li>)}</ul>
       {!!remoteBans?.length && <p>Model lane bans · {remoteBans.map(name).join(', ')}</p>}
-      {!report.bans.length && !remoteBans?.length && <p>{poolHint}</p>}
+      {!report.bans.length && !remoteBans?.length && <p>{poolHint('No enemy fits this in the games with your pool.')}</p>}
     </section>
     <section>
       <h2>Recurring mistakes and follow-up</h2>
@@ -113,7 +117,7 @@ export function ProfileInsights({ history, index, pool }: {
         return <li key={row.key}><b>{name(Number(id))} · {patch}</b>{result(row)}</li>
       })}</ul>
       {allInPool && remote.patchImpact?.map(row => row.deltaPp != null && <p key={row.patch}>{row.patch} · Model strength {formatSignedPp(row.deltaPp / 100)} vs previous patch</p>)}
-      {!report.patches.length && <p>{poolHint}</p>}
+      {!report.patches.length && <p>{poolHint('No games with a champion in your pool.')}</p>}
     </section>
   </div>
 }

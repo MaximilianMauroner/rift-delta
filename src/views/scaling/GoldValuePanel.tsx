@@ -9,7 +9,7 @@ import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type GameRole, type GoldValue } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { interval, niceTicks, percent, points, remPx, VIZ } from './format'
+import { interval, niceTicks, points, remPx, share, VIZ } from './format'
 
 const TABLE_MINUTES = [5, 10, 15, 20, 25, 30, 35]
 
@@ -112,9 +112,9 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
             return (
               <figure key={role} className="scaling-multiple">
                 <figcaption className="scaling-figure-title">{ROLE_LABELS[role]}</figcaption>
-                <div className="scaling-chart scaling-chart-multiple" role="img" aria-label={`${ROLE_LABELS[role]}: win probability change with a 1,000 gold lead by minute`}>
+                <div className="scaling-chart scaling-chart-multiple">
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <ComposedChart data={data} margin={{ top: 6, right: 8, bottom: 2, left: 0 }}>
+                    <ComposedChart data={data} aria-label={`${ROLE_LABELS[role]}: win probability change with a 1,000 gold lead by minute`} margin={{ top: 6, right: 8, bottom: 2, left: 0 }}>
                       <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
                       <XAxis dataKey="minute" type="number" domain={[2, 40]} ticks={[10, 20, 30, 40]} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
                       <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => points(value, 0).replace(' pp', '')} tickLine={false} width={remPx(2.125)} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
@@ -123,7 +123,7 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
                         const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                         return point ? <ChartTooltip title={`${ROLE_LABELS[role]} · minute ${point.minute}`} rows={[
                           { label: 'with a 1,000 gold lead', value: points(point.gold), color: VIZ.primary },
-                          { label: 'frames with a lead this large', value: percent(point.leadShare, 0) },
+                          { label: 'frames with a lead this large', value: share(point.leadShare, 0) },
                         ]} /> : null
                       }} />
                       <Area dataKey="goldBand" stroke="none" fill={VIZ.primary} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />
@@ -152,7 +152,7 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
                     return (
                       <TableCell key={minute} className="text-right tabular-nums" title={point ? `95% interval ${interval(point.low, point.high)}` : undefined}>
                         {point ? <>{points(point.deltaWinProbability)}<small className="block text-muted">{interval(point.low, point.high)}</small>
-                          <small className="block text-muted">{percent(point.leadShare)} of frames</small></> : '—'}
+                          <small className="block text-muted">{share(point.leadShare)} of frames</small></> : '—'}
                       </TableCell>
                     )
                   })}

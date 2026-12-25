@@ -6,8 +6,13 @@ export function activeMovement(team: RankingSummaryStanding) {
   return team.rollingMovement?.status === 'active' ? team.rollingMovement : undefined
 }
 
+export function isUnranked(team: Pick<RankingSummaryStanding, 'eligibility'>) {
+  return team.eligibility?.eligible === false
+}
+
+/** The published rank orders every team by score, so a team that is not ranked has a number there too. It is not shown. */
 export function teamRankFor(team: RankingSummaryStanding) {
-  return team.rank
+  return isUnranked(team) ? undefined : team.rank
 }
 
 export function teamBoardRankLabel(team: RankingSummaryStanding, rank?: number) {

@@ -787,7 +787,7 @@
   transform: none;
 }
 .power-field.is-compact { padding: 8px 12px; }
-.power-field__selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption); }
+.power-field__selector { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption); }
 .power-field__selector > span { flex: 1; }
 .power-field__selector select { width: 100%; max-width: none; }
 .power-field__leagues { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: var(--type-caption); }

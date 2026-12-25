@@ -42,6 +42,12 @@ export function percent(value: number, digits = 1): string {
   return `${(value * 100).toFixed(digits)}%`
 }
 
+/** A share. One above zero that rounds to nothing reads "<0.1%" or "<1%", not zero. */
+export function share(value: number, digits = 1): string {
+  const least = 10 ** -(digits + 2)
+  return value > 0 && value < least ? `<${percent(least, digits)}` : percent(value, digits)
+}
+
 /** Signed percentage points, e.g. +2.4 pp. */
 export function points(value: number, digits = 1): string {
   const rounded = (value * 100).toFixed(digits)

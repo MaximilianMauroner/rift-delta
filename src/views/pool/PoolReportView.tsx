@@ -31,7 +31,7 @@ import {
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { BlindPickCell, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
-import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp, formatSignedPpInterval } from '../champions/format'
+import { formatInt, formatInterval, formatPct, formatShare, formatPp, formatSignedPp, formatSignedPpInterval } from '../champions/format'
 import { counted } from './count'
 import type { ChampionPool } from './storage'
 import { usePoolReport } from './usePoolLookup'
@@ -308,7 +308,7 @@ function PopulationRow({ championId, population, laneSpread, champion, patch }: 
           <TableCell><WinRateWhisker fullScale winRate={population.row.winRate} wilson95={population.row.wilson95} insufficient={population.status === 'insufficient'} plain={!population.row.versusHalf?.verdict} /></TableCell>
           <TableCell className="ch-num-cell">
             <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}<span className="pool-mobile-label" aria-hidden="true"> {population.row.distinctGames === 1 ? 'game' : 'games'}</span></span>
-            <span className="ch-subline">{formatPct(population.row.pickShare)} pick</span>
+            <span className="ch-subline">{formatShare(population.row.pickShare)} pick</span>
           </TableCell>
           <TableCell className="ch-num-cell pool-risk">
             <span className="pool-mobile-label" aria-hidden="true">Blind-pick risk</span>
@@ -342,7 +342,7 @@ function OpponentRow({ opponent, picks, champion, patch, minCellGames, stated, o
       <div className="pool-columns">
         <span className="pool-against">
           <ChampionAvatar champion={entry} patch={patch} size="sm" />
-          <span>{entry.name}<small>{formatPct(opponent.pickShare)} pick</small></span>
+          <span>{entry.name}<small>{formatShare(opponent.pickShare)} pick</small></span>
         </span>
         {picks.map(({ championId }) => {
           const cell = cells.get(championId)

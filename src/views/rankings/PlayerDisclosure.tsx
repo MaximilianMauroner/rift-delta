@@ -4,7 +4,7 @@ import { Badge } from '../../components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicCurrentLineup, RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatNumber, formatRating } from '../../shared/display'
+import { formatDate, formatEventName, formatNumber, formatRating } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { clampNumber, formatRatingMovement, formatUncertaintyBand, movementTone } from './boardFormat'
 import { componentLedgerRowClassName, detailCardClassName, emptyPlayerRankCardClassName, playerRankCardHeadClassName } from './detailStyles'
@@ -93,7 +93,7 @@ export function PlayerRankingCard({
           <p>Recorded appearances in {playerScopeLabel}.</p>
           {currentLineup ? (
             <small>
-              Roster evidence from {formatDate(currentLineup.observedAt)}{currentLineup.observedEvent ? ` at ${currentLineup.observedEvent}` : ''}.
+              Roster evidence from {formatDate(currentLineup.observedAt)}{currentLineup.observedEvent ? ` at ${formatEventName(currentLineup.observedEvent)}` : ''}.
             </small>
           ) : null}
           {currentLineup?.missingRoles.length ? <small>Missing roles: {currentLineup.missingRoles.join(', ')}</small> : null}

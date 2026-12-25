@@ -9,6 +9,9 @@ import {
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { formatRating } from '../../shared/display'
 
+/** The domain counts Recent form from this many results. */
+const RECENT_FORM_MIN_RESULTS = 3
+
 function formatTeamValue(metric: TeamFieldMetric, value: number) {
   const unit = TEAM_FIELD_METRICS[metric].unit
   if (unit === '%') return percent(value)
@@ -47,14 +50,14 @@ export function TeamLeagueProfile({
               format={(value) => formatTeamValue(position.metric, value)}
               nameFor={(id) => codes.get(id) ?? id}
               within={`in ${team.league}`}
-              minSamples={position.metric === 'recentForm' ? 3 : TEAM_FIELD_MIN_MATCHES}
+              minSamples={position.metric === 'recentForm' ? RECENT_FORM_MIN_RESULTS : TEAM_FIELD_MIN_MATCHES}
               sampleUnit={position.metric === 'recentForm' ? 'recent results' : 'series'}
             />
           )
         })}
       </ol>
       <FieldStripKey subject={subject} others={`Other ${team.league} teams`} ticks={profile.positions.every((position) => position.field.length < 10)}>
-        <span>Teams need {TEAM_FIELD_MIN_MATCHES} series to count.</span>
+        <span>Teams need {TEAM_FIELD_MIN_MATCHES} series to count, and {RECENT_FORM_MIN_RESULTS} results for Recent form.</span>
       </FieldStripKey>
     </section>
   )

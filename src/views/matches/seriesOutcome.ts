@@ -22,19 +22,21 @@ export type SeriesRatingChange =
     upset: boolean
   }
 
-/** The side with more series wins. A level score has no winner. */
-export function seriesWinner(match: Pick<PublicMatchHistoryEntry, 'seriesWinsA' | 'seriesWinsB'>): SeriesSide | undefined {
-  if (match.seriesWinsA === match.seriesWinsB) return undefined
+type SeriesScore = Pick<PublicMatchHistoryEntry, 'bestOf' | 'seriesWinsA' | 'seriesWinsB'>
+
+/** The side that won most of the best-of. A level score has no winner, nor has a lead with games still missing. */
+export function seriesWinner(match: SeriesScore): SeriesSide | undefined {
+  if (match.seriesWinsA === match.seriesWinsB || Math.max(match.seriesWinsA, match.seriesWinsB) <= match.bestOf / 2) return undefined
   return match.seriesWinsA > match.seriesWinsB ? 'A' : 'B'
 }
 
 /**
- * A level score in an odd best-of cannot be a final result. The series state
- * comes from the score, so it cannot tell a live series from one with a
- * missing game. An even best-of can end level.
+ * A score that nobody won cannot be a final result, such as 2–2 or 1–0 in a
+ * best of five. The series state comes from the score, so it cannot tell a live
+ * series from one with a missing game. An even best-of can end level.
  */
-export function isUnresolvedSeries(match: Pick<PublicMatchHistoryEntry, 'bestOf' | 'seriesWinsA' | 'seriesWinsB'>) {
-  return !seriesWinner(match) && match.bestOf % 2 === 1
+export function isUnresolvedSeries(match: SeriesScore) {
+  return !seriesWinner(match) && match.seriesWinsA + match.seriesWinsB !== match.bestOf
 }
 
 /**

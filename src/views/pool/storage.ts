@@ -129,6 +129,25 @@ export function saveChampionPool(key: string, pool: ChampionPool) {
   }
 }
 
+/** One change to a pool. It names the champion rather than the resulting list, so it also applies to a list another tab has changed. */
+export type PoolEdit = (pool: ChampionPool) => ChampionPool
+export const addChampion = (championId: number): PoolEdit => pool =>
+  pool.some(row => row.championId === championId) ? pool : [...pool, { championId, pinned: false }]
+export const removeChampion = (championId: number): PoolEdit => pool => pool.filter(row => row.championId !== championId)
+/** Pinned champions come first. */
+export const pinChampion = (championId: number, pinned: boolean): PoolEdit => pool => pool
+  .map(row => row.championId === championId ? { championId, pinned } : row)
+  .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+
+/**
+ * Draft needs Solo games, so it loads both queues for an account known by its Flex games.
+ * The pool saved for Flex comes along, unless one is saved for both queues already.
+ */
+export function carryFlexPool(history: PersonalHistory) {
+  const flex = poolKey({ ...history, queue: 'Flex' }), key = poolKey(history)
+  if (hasSavedPool(flex) && !hasSavedPool(key)) saveChampionPool(key, readChampionPool(flex))
+}
+
 export function activeHistory(history = readHistory()) {
   const draft = readDraft()
   if (history && draft && (draft.riotId !== formatRiotId(history.account)

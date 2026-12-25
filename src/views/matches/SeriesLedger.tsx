@@ -208,7 +208,7 @@ function RatingDelta({ delta }: { delta: number }) {
 function ChanceLine({ change, match, eventWeights }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; eventWeights: boolean }) {
   const team = change.chanceSide === 'A' ? match.teamA : match.teamB
   const parts = [
-    change.chance !== undefined ? `${team.name} won from a ${change.upset ? upsetChanceLabel(change.chance) : formatRatio(change.chance)} pre-match chance` : '',
+    change.chance !== undefined ? `${team.name} ${seriesWinner(match) ? 'won from' : 'had'} a ${change.upset ? upsetChanceLabel(change.chance) : formatRatio(change.chance)} pre-match chance` : '',
     eventWeights && change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
   ].filter(Boolean)
   if (parts.length === 0) return null

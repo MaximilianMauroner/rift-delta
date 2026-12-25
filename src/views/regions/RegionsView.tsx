@@ -43,7 +43,7 @@ import { International } from './International'
 import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
 import { formatSignedDecimal, regionPower, regionRankLabel } from '../rankings/compareAnalysisData'
-import { seriesWinner } from '../matches/seriesOutcome'
+import { isUnresolvedSeries, seriesWinner } from '../matches/seriesOutcome'
 import './regions.css'
 import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
@@ -775,14 +775,15 @@ function RegionMatchRow({
   const teamBIsRegional = teamNames.has(summary.teamB.name)
   const regionalClash = teamAIsRegional && teamBIsRegional
   const winner = seriesWinner(summary)
-  const outcome: 'clash' | 'draw' | 'win' | 'loss' = regionalClash ? 'clash' : winner === undefined ? 'draw' : winner === (teamAIsRegional ? 'A' : 'B') ? 'win' : 'loss'
+  const outcome: 'clash' | 'incomplete' | 'draw' | 'win' | 'loss' = isUnresolvedSeries(summary) ? 'incomplete' : regionalClash ? 'clash' : winner === undefined ? 'draw' : winner === (teamAIsRegional ? 'A' : 'B') ? 'win' : 'loss'
   const outcomeClass = {
     clash: 'bg-line text-muted',
+    incomplete: 'bg-line text-muted',
     draw: 'bg-line text-muted',
     win: 'bg-[var(--up-wash)] text-up',
     loss: 'bg-[var(--down-wash)] text-down',
   }[outcome]
-  const outcomeLabel = { clash: 'Regional matchup', draw: 'Region draw', win: 'Region win', loss: 'Region loss' }[outcome]
+  const outcomeLabel = { clash: 'Regional matchup', incomplete: 'Result incomplete', draw: 'Region draw', win: 'Region win', loss: 'Region loss' }[outcome]
   const impactParts = [
     teamAIsRegional && typeof summary.impact.teamA === 'number' ? `${summary.teamA.code} ${formatSigned(summary.impact.teamA)}` : undefined,
     teamBIsRegional && typeof summary.impact.teamB === 'number' ? `${summary.teamB.code} ${formatSigned(summary.impact.teamB)}` : undefined,

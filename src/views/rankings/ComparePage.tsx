@@ -1,6 +1,7 @@
 import { ChevronLeft, Plus } from 'lucide-react'
 import { Suspense, useEffect, useRef } from 'react'
 import type { TeamHistoryArtifactState } from '../../browser/rankings/usePublicArtifacts'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -22,6 +23,7 @@ export function ComparePage({
   scopeLabel,
   ratedOn,
   tournament,
+  failure,
   pair,
   onChoosePair,
   onClose,
@@ -35,6 +37,8 @@ export function ComparePage({
   ratedOn?: string
   /** Set when the comparison comes from an event board: every number is then from the event's last rated day. */
   tournament?: PublicTournamentMovementShard
+  /** The event's ratings did not load. The season's must not stand in for them, so nothing is compared. */
+  failure?: { message: string; retry: () => void }
   pair?: readonly [string, string]
   onChoosePair: (home: string, away: string) => void
   onClose: () => void
@@ -62,9 +66,9 @@ export function ComparePage({
           Rankings
         </Button>
         <h1 ref={headingRef} tabIndex={-1} className="page-title outline-none">Comparison</h1>
-        <span className="ml-auto text-xs text-muted">{tournament?.label ?? scopeLabel}{date ? ` · ratings on ${date}` : ''}</span>
+        {failure ? null : <span className="ml-auto text-xs text-muted">{tournament?.label ?? scopeLabel}{date ? ` · ratings on ${date}` : ''}</span>}
       </div>
-      {teams.length === 0 ? (
+      {failure ? <LoadFailure failure={failure} note="The comparison needs the event's own ratings." /> : teams.length === 0 ? (
         <DataState icon={<Plus size={26} aria-hidden="true" />} title="Nothing selected yet" action={<Button type="button" variant="outline" onClick={onClose}>Pick teams on the board</Button>}>
           Tick Compare on two teams to see who would win.
         </DataState>

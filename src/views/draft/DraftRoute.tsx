@@ -24,30 +24,33 @@ import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
 import { counted } from '../pool/count'
-import { activeHistory, GAME_COUNTS, readDraft, readHistory, remember, type ChampionPool, type PoolDraft } from '../pool/storage'
+import { activeHistory, addChampion, carryFlexPool, GAME_COUNTS, readDraft, readHistory, remember, removeChampion, type PoolDraft } from '../pool/storage'
+import { usePoolEdits } from '../pool/usePoolEdits'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
 import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
+import { readBoard, saveBoard } from './savedBoard'
 import { SkillOrder } from '../champions/SkillOrder'
-import { client, percent, signed, useCoach } from './useCoach'
+import { client, share, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
   const { state: lookupState, lookup, cancel, forget } = usePoolLookup()
   const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
   const savedDraft = readDraft()
   const profile = useMemo(() => profilePool(linkedHistory, savedDraft), [linkedHistory, savedDraft])
-  // Edits stay here too, so they last on the page when the browser cannot save them.
-  const [edited, setEdited] = useState<{ key: string, pool: ChampionPool }>()
-  const chosen = edited?.key === profile.key ? edited.pool : undefined
-  const champions = chosen ?? profile.champions()
-  const [saved, setSaved] = useState(true)
+  const { pool: champions, edit, saved, chosen } = usePoolEdits(profile)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  const [board, setBoard] = useState<DraftBoardState>(() => {
-    const role = profile.primaryRole ?? 'MIDDLE'
-    return { ...emptyBoard(), role, ...profile.forRole(role) }
-  })
+  const [opened] = useState<DraftBoardState>(() => readBoard() ?? { ...emptyBoard(), role: profile.primaryRole ?? 'MIDDLE' })
+  const [placed, setPlaced] = useState(opened)
+  // Saved once it changes, so a page that was only opened still follows the account's main role next time.
+  useEffect(() => { if (placed !== opened) saveBoard(placed) }, [placed, opened])
+  // The pool belongs to the account, not to the board, so it is added here and no board change can bring back an old one.
+  const board = useMemo<DraftBoardState>(
+    () => ({ ...placed, ...profile.forRole(placed.role, chosen ? champions : undefined) }),
+    [placed, profile, chosen, champions],
+  )
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
@@ -77,19 +80,10 @@ export function DraftRoute() {
   }, [stale])
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
-    if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
-      setBoard({ ...board, ...patch, ...profile.forRole(patch.role, chosen) })
-      return
-    }
-    setBoard({ ...board, ...patch })
+    setPlaced({ ...placed, ...patch })
   }
   function togglePool(championId: number) {
-    const pool = champions.some(row => row.championId === championId)
-      ? champions.filter(row => row.championId !== championId)
-      : [...champions, { championId, pinned: false }]
-    setSaved(profile.save(pool))
-    setEdited({ key: profile.key, pool })
-    update(profile.forRole(board.role, pool))
+    edit((champions.some(row => row.championId === championId) ? removeChampion : addChampion)(championId))
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
@@ -101,26 +95,18 @@ export function DraftRoute() {
   /** The button leaves with its message, so focus it held moves to the panel. */
   function retry(event: MouseEvent) {
     if (document.activeElement === event.currentTarget) focusAdvice()
-    setBoard({ ...board })
+    setPlaced({ ...placed })
   }
   async function handleLookup(input: PoolDraft) {
-    const loaded = await lookup(input)
+    // Flex games say nothing here, so an account known by them loads both queues.
+    const flex = input.queue === 'Flex'
+    const loaded = await lookup(flex ? { ...input, queue: 'Both' } : input)
     if (!loaded) return undefined
-    const nextProfile = profilePool(loaded)
-    const nextRole = nextProfile.primaryRole ?? board.role
+    if (flex) carryFlexPool(loaded)
+    const main = profilePool(loaded).primaryRole
     setUndo(undefined)
-    setBoard(current => ({
-      ...current,
-      ...chooseRole(current, current.side, current.pickSlot - 1, nextRole),
-      ...nextProfile.forRole(nextRole),
-    }))
+    setPlaced(current => ({ ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main ?? current.role) }))
     return loaded
-  }
-  /** Unlinking drops the games. A saved pool stays, as it does on the next visit. */
-  function reloadPool() {
-    const next = profilePool()
-    setUndo(undefined)
-    setBoard(current => ({ ...current, ...next.forRole(current.role) }))
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
@@ -130,14 +116,14 @@ export function DraftRoute() {
       profile={profile}
       poolSize={champions.length}
       onLookup={handleLookup}
-      onCancel={() => { cancel(); reloadPool() }}
-      onForget={() => { forget(); reloadPool() }}
+      onCancel={cancel}
+      onForget={forget}
     />
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
-          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(board); setBoard({ ...emptyBoard(board.pool), role: board.role, personalMatches: board.personalMatches }) }}>Reset board</Button>} />
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setPlaced(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(placed); setPlaced({ ...emptyBoard(), role: placed.role }) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} pool={champions} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
@@ -254,13 +240,14 @@ function AccountBar({
     if (state.status === 'error') onCancel()
   }
 
-  /** The pool belongs to an account and its queue, so loading the same account again keeps its queue and game count. */
+  /**
+   * The pool belongs to an account and its queue, so loading the same account again keeps its queue and
+   * game count. Unlinking drops the games, and then the last entry still names both.
+   */
   function sameLoad(riotId: string) {
-    const known = saved && formatRiotId(saved.account).toLowerCase() === riotId.toLowerCase() ? saved : undefined
-    return {
-      queue: known?.queue ?? 'Solo' as const,
-      games: known && GAME_COUNTS.includes(known.requestedGames) ? known.requestedGames : 100,
-    }
+    const known = [saved && { riotId: formatRiotId(saved.account), queue: saved.queue, games: saved.requestedGames }, readDraft()]
+      .find(entry => entry?.riotId.toLowerCase() === riotId.toLowerCase())
+    return { queue: known?.queue ?? 'Solo' as const, games: known && GAME_COUNTS.includes(known.games) ? known.games : 100 }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -303,7 +290,7 @@ function AccountBar({
           <strong>{formatRiotId(history.account)}</strong>
           <Badge>{regionName(history.account.platform)}</Badge>
           <span className="text-xs text-muted">
-            {counted(profile.soloGames, 'solo game')}
+            {history.queue === 'Flex' ? 'Only Flex games loaded, Refresh adds Solo' : counted(profile.soloGames, 'solo game')}
             {profile.primaryRole ? ` · Main ${roleNames[profile.primaryRole]}` : ''}
             {` · ${poolSize} in pool`}
           </span>
@@ -372,14 +359,16 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
   const { postLock, swap, ranking } = data
   const best = ranking[0]
   const pool = ranking.find(row => row.championId === data.bestPoolPick)
+  // With every ban used there is nothing left to advise.
+  const bansLeft = board.bans.some(id => !id)
   // A level every card shares says nothing per card, so it is stated once.
-  const shown = [...(postLock ? [] : [pool, best]), data.bestOverallBan, data.bestLaneBan]
+  const shown = [...(postLock ? [] : [pool, best]), ...(bansLeft ? [data.bestOverallBan, data.bestLaneBan] : [])]
     .flatMap(row => row ? [row.confidence] : [])
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
   const confidence = (level: string, games: number) => sharedConfidence ? counted(games, 'game') : `${level} confidence · ${counted(games, 'game')}`
   const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
   return <div className="draft-advice">
-    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
+    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every ${[!postLock && 'pick', bansLeft && 'ban'].filter(Boolean).join(' and ')} below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
     {postLock ? <section className="grid gap-3">
       <div className="draft-entity-row">
         <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
@@ -430,7 +419,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         <p className="draft-card"><span className="text-xs text-muted">Blind-pick risk</span><strong className="text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
       </div>
     </>}
-    <div className="draft-card-pair">
+    {!bansLeft ? <p className="text-xs text-muted">All ten bans are used.</p> : <div className="draft-card-pair">
       {[data.bestOverallBan, data.bestLaneBan].map((ban, index) => <section key={index} className="draft-card">
         <h3 className="text-xs text-muted">{index ? 'Best lane ban' : 'Best overall ban'}</h3>
         {ban ? <>
@@ -438,12 +427,12 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
             <ChampionIcon championId={ban.championId} patch={patch} size="md" />
             <strong className="text-lg">{championName(ban.championId)}</strong>
           </span>
-          <p>{percent(ban.pickRate)} {local ? 'even pick odds' : 'simulated pick rate'}</p>
+          <p>{share(ban.pickRate)} {local ? 'even pick odds' : 'simulated pick rate'}</p>
           <p className="text-xs text-muted">{ban.threat}</p>
           <p className="text-xs">{confidence(ban.confidence, ban.games)}</p>
         </> : 'Unavailable'}
       </section>)}
-    </div>
+    </div>}
     <Explain summary="What these numbers mean">
       <ExplainTerms>
         {local
@@ -459,7 +448,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         {sharedConfidence
           ? <ExplainTerm term="Confidence">The adviser currently marks every recommendation {sharedConfidence.toLowerCase()} confidence, whatever its number of games, so the label does not tell picks apart.</ExplainTerm>
           : <ExplainTerm term="Confidence">The level the adviser gives each recommendation.</ExplainTerm>}
-        {local
+        {!bansLeft ? null : local
           ? <ExplainTerm term="Bans">Pick odds in this preview are an even split across the champions still available, not match data. The ban is the champion whose class counters the most of your candidate picks (for the overall ban, also your teammates' picks).</ExplainTerm>
           : <ExplainTerm term="Bans">Simulated pick rate is how often the enemy picks the champion in the adviser's simulated drafts, not a published pick rate. Replacement gain is the win chance the ban adds, weighted by those pick chances: when the enemy would have picked it, they pick something else instead.</ExplainTerm>}
       </ExplainTerms>

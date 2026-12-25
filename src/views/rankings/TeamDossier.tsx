@@ -25,7 +25,7 @@ import { formatDate, formatEventName, formatModelVersion, formatNumber, formatRa
 import { LoadFailure } from '../../components/ui/load-failure'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
-import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
+import { activeMovement, eligibilitySummary, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, isUnranked, movementTone, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
 import { RecentMatches } from './RecentMatches'
 import { teamPowerPoints } from './teamHistoryChart'
@@ -39,7 +39,8 @@ const ProfileDetails = lazy(() => import('./ProfileDetails').then(module => ({ d
 const TeamLeagueProfile = lazy(() => import('./TeamLeagueProfile').then(module => ({ default: module.TeamLeagueProfile })))
 
 type RankEvidenceSummary = {
-  label: string
+  /** Absent for a team that is not ranked. */
+  label?: string
   detail: string
   range: string
 }
@@ -60,7 +61,7 @@ function summarizeRankEvidence(team: RankingSummaryStanding, standings: readonly
   const low = score - Math.max(0, uncertainty)
   const bestRank = 1 + rankedRows.filter((standing) => teamKey(standing) !== teamKeyValue && (teamScoreFor(standing) ?? -Infinity) > high).length
   const worstRank = Math.max(bestRank, 1 + rankedRows.filter((standing) => teamKey(standing) !== teamKeyValue && (teamScoreFor(standing) ?? -Infinity) > low).length)
-  const label = bestRank === worstRank
+  const label = isUnranked(team) ? undefined : bestRank === worstRank
     ? formatRankValue(bestRank)
     : `${formatRankValue(bestRank)}–${formatRankValue(worstRank)}`
   return {
@@ -178,6 +179,7 @@ export function TeamDossier({
   const trendSummary = useMemo(() => summarizeTeamTrend(series), [series])
   const score = teamScoreFor(team)
   const rank = teamRankFor(team)
+  const unranked = isUnranked(team)
   // An event board publishes no uncertainty for its end date, so the dossier shows none either.
   const uncertainty = tournament ? undefined : team.ratingComponents?.uncertainty ?? team.uncertainty
   const rankEvidence = useMemo(() => tournament ? null : summarizeRankEvidence(team, standings), [team, standings, tournament])
@@ -237,7 +239,7 @@ export function TeamDossier({
             <span className="flex flex-wrap items-center gap-2 text-sm text-muted">
               <RegionBadge region={team.league} />
               {tier ? <TierChip tier={tier} /> : null}
-              <span className="tabular-nums">{team.eligibility?.eligible === false ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
+              <span className="tabular-nums">{unranked ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
               {seeded ? <Badge>Sample data</Badge> : null}
             </span>
           </div>
@@ -250,15 +252,17 @@ export function TeamDossier({
         <dl className="team-dossier__facts" aria-label={`${team.team} key facts`}>
           {tournament && tournamentMovement ? (
             <>
-              <div><dt>Opening</dt><dd><b>{formatRankValue(tournamentMovement.startRank)}, {formatRating(tournamentMovement.startRating)}</b><small>{formatDate(tournament.startDate)}</small></dd></div>
-              <div><dt>{tournamentBoundaryLabel(tournament.status)}</dt><dd><b>{formatRankValue(tournamentMovement.endRank)}, {formatRating(tournamentMovement.endRating)}</b><small>{formatDate(tournament.boundaryDate)}</small></dd></div>
+              <div><dt>Opening</dt><dd><b>{unranked ? '' : `${formatRankValue(tournamentMovement.startRank)}, `}{formatRating(tournamentMovement.startRating)}</b><small>{formatDate(tournament.startDate)}</small></dd></div>
+              <div><dt>{tournamentBoundaryLabel(tournament.status)}</dt><dd><b>{unranked ? '' : `${formatRankValue(tournamentMovement.endRank)}, `}{formatRating(tournamentMovement.endRating)}</b><small>{formatDate(tournament.boundaryDate)}</small></dd></div>
               <div><dt>Record in event</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of scored series</small></dd></div>
-              <div><dt>Net movement</dt><dd><b className={cn(rankMovementTone(tournamentMovement.rankMovement) === 'up' && 'text-up!', rankMovementTone(tournamentMovement.rankMovement) === 'down' && 'text-down!')}>{formatRankMovementLabel(tournamentMovement.rankMovement)}</b><small>{formatRatingMovement(tournamentMovement.ratingDelta)} Power</small></dd></div>
+              <MovementFact label="Net movement" places={unranked ? undefined : tournamentMovement.rankMovement} ratingDelta={tournamentMovement.ratingDelta} />
             </>
           ) : (
             <>
-              <div><dt>Likely rank</dt><dd><b>{rankEvidence?.label ?? 'Unavailable'}</b><small>{rankEvidence?.range ?? 'range its results support'}</small></dd></div>
-              <div><dt>Last 30 days</dt><dd><b className={cn(movement && (movement.rankMovement ?? 0) > 0 && 'text-up!', movement && (movement.rankMovement ?? 0) < 0 && 'text-down!')}>{movement ? formatRankMovementLabel(movement.rankMovement) : 'No series'}</b><small>{movement ? `${formatRatingMovement(movement.ratingDelta ?? 0)} Power, #${movement.baselineRank} to #${movement.currentRank} over ${formatNumber(movement.scoredSeries)} series` : 'no scored matches'}</small></dd></div>
+              <div><dt>Likely rank</dt><dd><b>{unranked ? 'Unranked' : rankEvidence?.label ?? 'Unavailable'}</b><small>{unranked ? eligibilitySummary(team) : rankEvidence?.range ?? 'range its results support'}</small></dd></div>
+              {movement
+                ? <MovementFact label="Last 30 days" places={unranked ? undefined : movement.rankMovement ?? undefined} ratingDelta={movement.ratingDelta ?? 0} detail={`${unranked ? '' : `, #${movement.baselineRank} to #${movement.currentRank}`} over ${formatNumber(movement.scoredSeries)} series`} unranked={unranked} />
+                : <div><dt>Last 30 days</dt><dd><b>No series</b><small>no scored matches</small></dd></div>}
               <div><dt>Record</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of series won</small></dd></div>
               {nearTie ? <div><dt>Nearest team</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
             </>
@@ -282,7 +286,7 @@ export function TeamDossier({
           )}
           {trendSummary ? (
             <p className="text-xs leading-[1.5] text-muted tabular-nums">
-              {formatRating(trendSummary.opening)} → {formatRating(trendSummary.current)} · <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b> · Peak {formatRating(trendSummary.peak.value)}{typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
+              {formatRating(trendSummary.opening)} → {formatRating(trendSummary.current)} · <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b> · Peak {formatRating(trendSummary.peak.value)}{!unranked && typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
             </p>
           ) : null}
           {tournament ? (
@@ -337,7 +341,7 @@ export function TeamDossier({
 
         <details className={disclosureClassName}>
           <SectionSummary>How the score is built</SectionSummary>
-          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
+          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence?.label ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
             {stateSpace ? null : <span>
               <small>Most important events</small>
@@ -379,6 +383,26 @@ export function TeamDossier({
         </details>
       </article>
     </section>
+  )
+}
+
+/** `places` is absent for a team that is not ranked: the fact then leads with its Power. */
+function MovementFact({ label, places, ratingDelta, detail = '', unranked = places === undefined }: {
+  label: string
+  places?: number
+  ratingDelta: number
+  detail?: string
+  unranked?: boolean
+}) {
+  const tone = unranked ? movementTone(ratingDelta) : rankMovementTone(places)
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        <b className={cn(tone === 'up' && 'text-up!', tone === 'down' && 'text-down!')}>{unranked ? `${formatRatingMovement(ratingDelta)} Power` : formatRankMovementLabel(places)}</b>
+        <small>{unranked ? detail.trim() || 'Unranked, so no places' : `${formatRatingMovement(ratingDelta)} Power${detail}`}</small>
+      </dd>
+    </div>
   )
 }
 

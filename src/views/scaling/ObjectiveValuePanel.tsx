@@ -8,7 +8,7 @@ import { Badge } from '../../components/ui/badge'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ObjectiveKind, ObjectiveMeanDelta, ObjectiveStats, ObjectiveValue } from '../../domains/game-state/artifacts'
-import { count, counted, interval, percent, points } from './format'
+import { count, counted, interval, percent, points, share } from './format'
 
 const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   voidgrub: 'Voidgrubs (camp)',
@@ -68,7 +68,7 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
 
 function ObjectiveEvidence({ objectives }: { objectives: ObjectiveValue }) {
   return (
-    <Panel aria-labelledby="scaling-objectives-title">
+    <Panel aria-labelledby="scaling-objectives-title" className="overflow-visible">
       <PanelHeader
         titleId="scaling-objectives-title"
         title="Win probability around objectives"
@@ -95,7 +95,7 @@ function ObjectiveEvidence({ objectives }: { objectives: ObjectiveValue }) {
                 <AllTakesCell stats={row.allTakes} evenShare={row.evenShare} />
                 <RealizedCell stats={row.even} />
                 <SoloCell stats={row.even} />
-                <TableCell className="text-right tabular-nums text-muted">{row.even ? percent(row.even.gameEndedShare, 0) : '—'}</TableCell>
+                <TableCell className="text-right tabular-nums text-muted">{row.even ? share(row.even.gameEndedShare, 0) : '—'}</TableCell>
                 {row.byMinute.map((cell) => <ObjectiveCell key={cell.bucket} stats={cell.even} />)}
               </TableRow>
             ))}
@@ -114,7 +114,7 @@ function clearOf(low: number, high: number): 'up' | 'down' | undefined {
 function ObjectiveCell({ stats, emphasis = false }: { stats: ObjectiveStats | null; emphasis?: boolean }) {
   if (!stats) return <TableCell className="text-right text-muted">—</TableCell>
   const clear = clearOf(stats.low, stats.high)
-  const title = `${counted(stats.n, 'take')} · ${counted(stats.matches, 'match', 'matches')} · ${percent(stats.contestedShare, 0)} contested`
+  const title = `${counted(stats.n, 'take')} · ${counted(stats.matches, 'match', 'matches')} · ${share(stats.contestedShare, 0)} contested`
   return (
     <TableCell className="scaling-objective-cell" data-clear={clear} title={title}>
       <span className={emphasis ? 'scaling-objective-value font-semibold' : 'scaling-objective-value'}>{points(stats.meanDelta)}</span>
@@ -130,7 +130,7 @@ function AllTakesCell({ stats, evenShare }: { stats: ObjectiveMeanDelta | null; 
     <TableCell className="scaling-objective-cell" title={`95% CI ${interval(stats.low, stats.high)} · ${counted(stats.n, 'take')} in ${counted(stats.matches, 'match', 'matches')}`}>
       <span className="scaling-objective-value">{points(stats.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(stats.low, stats.high)}</span>
-      <span className="scaling-objective-meta">{percent(evenShare, 0)} even · n {count(stats.n)}</span>
+      <span className="scaling-objective-meta">{share(evenShare, 0)} even · n {count(stats.n)}</span>
     </TableCell>
   )
 }

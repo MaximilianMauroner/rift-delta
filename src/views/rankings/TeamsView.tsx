@@ -39,7 +39,7 @@ import { LoadFailure, RetryButton } from '../../components/ui/load-failure'
 import { cn } from '../../shared/utils'
 import { RegionalStrengthTeaser } from './BoardCells'
 import { ModeHeader } from '../AppShell'
-import { rankAxisForSeries } from './boardFormat'
+import { isUnranked, rankAxisForSeries } from './boardFormat'
 import { boardHeadline, boardLead, headlineScope } from './boardHeadline'
 import { isStateSpacePower } from './powerModel'
 import { boardChanges, tournamentTrajectoryInsight } from './boardHistory'
@@ -251,7 +251,10 @@ export function TeamsView({
     () => dataSummary ? { ...dataSummary, ...board.disclosure } : undefined,
     [board.disclosure, dataSummary],
   )
-  const changes = useMemo(() => boardChanges(board.movement), [board.movement])
+  const changes = useMemo(
+    () => boardChanges(board.movement, board.rankedRows, activeTournament?.teams),
+    [activeTournament, board.movement, board.rankedRows],
+  )
   const tournamentLabel = activeTournamentFilter === 'All' ? undefined : universe.tournamentOptions.find((option) => option.value === activeTournamentFilter)?.label
   const headline = useMemo(
     () => activeTournament ? undefined : boardHeadline(board.rankedRows, model, headlineScope({ region, tier: tierFilter, search, tournament: tournamentLabel })),
@@ -341,6 +344,7 @@ export function TeamsView({
       .map((team): ChartSeries | null => {
         const series = activeHistory[teamKey(team)]
         const key = teamKey(team)
+        if (metric === 'rank' && isUnranked(team)) return null
         const base = { id: key, label: team.code ?? team.team, color: colorFor(team) }
         if (exactTournamentId) {
           if (!series || series.points.length < 2) return null
@@ -655,7 +659,7 @@ export function TeamsView({
             )}
 
             {rows.length > 0 ? (
-              <PanelFooter>
+              <PanelFooter className="pr-1 pb-1">
                 <Pager
                   label="Team table pagination"
                   page={page.current}

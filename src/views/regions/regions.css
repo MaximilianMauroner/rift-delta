@@ -338,7 +338,8 @@ td.regions-col-expected { font-weight: 600; }
 .intl-grid table { width: 100%; table-layout: fixed; border-spacing: 4px; border-collapse: separate; text-align: center; }
 .intl-grid th { font-size: var(--type-xs); padding-block: 4px; }
 .intl-grid td { color: var(--muted); }
-.intl-grid td button { display: block; width: 100%; border-radius: var(--r-md); min-height: 3rem; font-weight: 700; cursor: pointer; background: var(--raised); }
+/* A touch target may be wider than a column, and would then cover its neighbour. */
+.intl-grid td button { display: block; width: 100%; min-width: 0; border-radius: var(--r-md); min-height: 3rem; font-weight: 700; cursor: pointer; background: var(--raised); }
 .intl-grid button[data-outcome=win] { background: color-mix(in srgb,var(--up) 14%,var(--surface)); color: var(--up); }
 /* Losing records are outlined and lighter, so the grid reads without colour. */
 .intl-grid button[data-outcome=loss] { background: transparent; color: var(--down); font-weight: 600; box-shadow: inset 0 0 0 1px var(--down-edge); }
@@ -346,7 +347,7 @@ td.regions-col-expected { font-weight: 600; }
 .intl-grid small { display: block; font-size: var(--type-caption); color: var(--muted); }
 @media (max-width: 39.9375em) {
   .intl-grid table { border-spacing: 2px; font-size: var(--type-caption); }
-  .intl-grid th { font-size: var(--type-2xs); }
+  .intl-grid th { font-size: var(--type-2xs); font-stretch: var(--cap-stretch); }
   .intl-grid td button { min-height: 2.625rem; border-radius: var(--r-md); } /* height-ok: a cell in the head-to-head grid */
 }
 .intl-series { display: grid; }

@@ -6,7 +6,7 @@ import {
   type HighlightUnit,
 } from '../../../domains/rankings/report-highlights'
 import { formatDate } from '../../../shared/display'
-import { reportStage } from './reportStage'
+import { reportGameTimes, reportStage } from './reportStage'
 import type { TournamentReport } from '../../../domains/rankings/tournament-reports'
 
 const FORMATS: Record<HighlightUnit, (value: number) => string> = {
@@ -22,7 +22,7 @@ const FORMATS: Record<HighlightUnit, (value: number) => string> = {
   damage: (value) => `${Math.round(value).toLocaleString('en-US')} a minute`,
 }
 
-function describe(subject: HighlightSubject, report: TournamentReport): { label: string; date?: string; phase?: string | null } {
+function describe(subject: HighlightSubject, report: TournamentReport, times: ReadonlyMap<string, string>): { label: string; date?: string; phase?: string | null } {
   const code = (id: string) => report.teams.find((team) => team.id === id)?.code ?? id
   switch (subject.kind) {
     case 'game': {
@@ -30,14 +30,14 @@ function describe(subject: HighlightSubject, report: TournamentReport): { label:
       const loser = subject.winnerId === a ? b : a
       const teams = subject.winnerId ? `${code(subject.winnerId)} beat ${code(loser)}` : `${code(a)} vs ${code(b)}`
       const holder = subject.holderId && subject.holderId !== subject.winnerId ? `${code(subject.holderId)}, in ${teams}` : teams
-      return { label: holder, date: subject.date, phase: reportStage(report, subject.phase) }
+      return { label: holder, date: times.get(subject.matchId) ?? subject.date, phase: reportStage(report, subject.phase) }
     }
     case 'team':
       return { label: report.teams.find((team) => team.id === subject.teamId)?.name ?? subject.teamId }
     case 'player': {
       const who = `${subject.player.name} (${code(subject.player.teamId)}, ${subject.player.role})`
       const game = subject.game
-      return game ? { label: `${who} on ${game.champion ?? 'an unknown champion'} vs ${game.opponent}`, date: game.date } : { label: who }
+      return game ? { label: `${who} on ${game.champion ?? 'an unknown champion'} vs ${game.opponent}`, date: game.datetimeUtc ?? game.date } : { label: who }
     }
     case 'champion':
       return { label: `${subject.champion} · ${subject.wins}–${subject.games - subject.wins} in ${subject.games} games` }
@@ -48,6 +48,7 @@ function describe(subject: HighlightSubject, report: TournamentReport): { label:
 export function ReportHighlights({ report }: { report: TournamentReport }) {
   const highlights = reportHighlights(report)
   if (!highlights.length) return null
+  const times = reportGameTimes(report)
   return (
     <details className="min-w-0 border-y border-line py-2">
       <SectionSummary>Stand-out stats</SectionSummary>
@@ -55,7 +56,7 @@ export function ReportHighlights({ report }: { report: TournamentReport }) {
       <ul className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {highlights.map((highlight) => {
           const format = FORMATS[highlight.unit]
-          const { label, date, phase } = describe(highlight.subject, report)
+          const { label, date, phase } = describe(highlight.subject, report, times)
           return (
             <li key={highlight.measure} className="grid min-w-0 content-start gap-0.5 border-l-2 border-line bg-surface px-3 py-3">
               <span className="text-xs text-muted">{highlight.title}</span>

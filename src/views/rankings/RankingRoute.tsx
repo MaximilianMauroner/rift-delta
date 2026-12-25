@@ -35,6 +35,7 @@ import {
   regionKey,
 } from './compareAnalysisData'
 import { CompareDock, type CompareDockEntity } from './CompareDock'
+import { teamRankFor } from './boardFormat'
 import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
 import { ComparePage } from './ComparePage'
 import { MatchTabs } from '../matches/MatchTabs'
@@ -374,7 +375,7 @@ export function RankingRoute() {
         id: teamKey(team),
         code: team.code ?? team.team.slice(0, 3).toUpperCase(),
         name: team.code ?? team.team,
-        meta: `${formatRating(team.rating)}${team.rank ? ` · #${team.rank}` : ''}`,
+        meta: `${formatRating(team.rating)}${teamRankFor(team) ? ` · #${team.rank}` : ''}`,
       })), [activeRegionPicks, activeTeamPicks, mode])
   const regionColumns = useMemo(() => regionCompareColumns(activeRegionPicks), [activeRegionPicks])
   const leagueCounts = useMemo(() => {
@@ -578,6 +579,9 @@ export function RankingRoute() {
                   scopeLabel={scopeLabel(effectiveScope)}
                   ratedOn={snapshot?.rollingWindow?.endDate ?? loadedData.coverage?.latestMatchDate}
                   tournament={universe.tournament}
+                  failure={tournamentId && (tournamentMovementState.status === 'error' || tournamentMovementState.status === 'missing')
+                    ? { message: tournamentMovementState.message, retry: retryTournamentMovements }
+                    : undefined}
                   pair={compare.pair}
                   onChoosePair={compare.choosePair}
                   onClose={() => { if (currentQuery().has('compare')) compare.close() }}

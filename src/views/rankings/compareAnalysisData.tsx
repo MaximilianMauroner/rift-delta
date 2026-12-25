@@ -12,6 +12,7 @@ import {
   displayRegionTotalTeamRating,
   type RegionStrength,
 } from '../../domains/rankings/read'
+import { isUnranked, teamRankFor } from './boardFormat'
 import type { CompareColumn, CompareRow } from './CompareTable'
 import { FormDots } from '../../components/ui/form-dots'
 import { LeagueDot } from '../../components/ui/league'
@@ -101,7 +102,7 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
 
 export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
   { key: 'rating', label: 'Power', cell: (t) => formatRating(teamScore(t)), score: (t) => teamScore(t) ?? 0, better: 'high' },
-  { key: 'rank', label: 'Rank', cell: (t) => `#${t.rank ?? '—'}`, score: (t) => t.rank ?? Infinity, better: 'low' },
+  { key: 'rank', label: 'Rank', cell: teamRankLabel, score: (t) => teamRankFor(t) ?? Infinity, better: 'low' },
   { key: 'league', label: 'League', cell: (t) => t.league ?? '—' },
   { key: 'record', label: 'Record', cell: (t) => formatRecord(t.wins, t.losses) },
   {
@@ -114,7 +115,7 @@ export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
   {
     key: 'movement',
     label: 'Last 30 days',
-    cell: (t) => <MovementChip places={t.rollingMovement?.status === 'active' ? t.rollingMovement.rankMovement ?? undefined : undefined} />,
+    cell: (t) => <MovementChip places={!isUnranked(t) && t.rollingMovement?.status === 'active' ? t.rollingMovement.rankMovement ?? undefined : undefined} />,
   },
   { key: 'form', label: 'Recent form', cell: (t) => <FormDots form={t.form} /> },
 ]
@@ -158,7 +159,11 @@ export function regionCompareColumns(regions: RegionStrength[]): CompareColumn[]
 
 export function teamCompareColumns(teams: RankingSummaryStanding[]): CompareColumn[] {
   const colors = compareSeriesColors(teams.map((team) => team.league))
-  return teams.map((team, index) => ({ id: teamKey(team), name: team.team, sub: `${team.league} · #${team.rank ?? '—'}`, color: colors[index] }))
+  return teams.map((team, index) => ({ id: teamKey(team), name: team.team, sub: `${team.league} · ${teamRankLabel(team)}`, color: colors[index] }))
+}
+
+function teamRankLabel(team: RankingSummaryStanding) {
+  return isUnranked(team) ? 'Unranked' : `#${team.rank ?? '—'}`
 }
 
 function winRate(wins?: number, losses?: number) {

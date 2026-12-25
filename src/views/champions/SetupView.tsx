@@ -8,7 +8,7 @@ import { SectionHead } from '../../components/matchday'
 import { SkillOrder } from './SkillOrder'
 import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { SortHeader, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
-import { formatCount, formatInt, formatPct } from './format'
+import { formatCount, formatInt, formatPct, formatShare } from './format'
 import { adjustment, loadSetupFile, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { BuildPlanner } from './BuildPlanner'
@@ -16,7 +16,7 @@ import { focusIfLost, headingIn } from './useChampionFocus'
 import './setup.css'
 
 type Option = { assets: Asset[]; row: Entry; item?: number }
-const shareText = (games: number, total: number) => games > 0 && games / total < .001 ? '<0.1%' : formatPct(games / total)
+const shareText = (games: number, total: number) => formatShare(games / total)
 const points = (v: number) => (v > 0 ? '+' : '') + v.toFixed(Math.abs(v) < .1 && v !== 0 ? 2 : 1).replace('-', '−')
 /** Breaks only before “to”, so a narrow column never leaves “pp” alone on a line. */
 const interval = (range: [number, number]) => `${points(range[0])} to\u00a0${points(range[1])}\u00a0pp`
@@ -230,7 +230,7 @@ function SetupBoard({ data, catalog }: { data: Setup; catalog: Catalog }) {
         onClick={() => { setBuildIndex(i); setHover(undefined); setPinned(undefined) }}>
         <span className="sr-only">{[b.ids[0], b.boots, b.ids[1]].map(id => catalog.items[id].name).join(', ')}</span>
         <span className="setup-icons">{[b.ids[0], b.boots, b.ids[1]].map((id, j) => <Icon asset={catalog.items[id]} patch={patch} key={j} />)}</span>
-        <span>{i === 0 ? 'Most played' : 'Build ' + (i + 1)}<small>{formatCount(b.games, 'game')} · {formatPct(b.games / eligibleGames)}</small></span>
+        <span>{i === 0 ? 'Most played' : 'Build ' + (i + 1)}<small>{formatCount(b.games, 'game')} · {shareText(b.games, eligibleGames)}</small></span>
       </button>)}
     </div>}
     {builds.length > 2 && <TextToggle className="float-right ml-3" expanded={expanded} onClick={() => setExpanded(!expanded)}>

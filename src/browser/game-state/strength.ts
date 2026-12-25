@@ -21,6 +21,8 @@ export async function loadStrength(signal: AbortSignal, dataset: Pick<GameStateD
   // Only an unpublished file means there is no strength data. Other failures offer Retry.
   if (response.status === 404 || response.status === 410) return
   if (!response.ok) throw new Error(`Strength data failed with HTTP ${response.status}`)
+  // The dev server answers a missing file with the app's HTML.
+  if (!response.headers.get('content-type')?.includes('json')) return
   const data = strengthSchema.parse(await response.json())
   if (data.platform === dataset.platform && data.patch === dataset.patch) return data
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { teamBrandingFor } from '../data/teamBranding'
+import { teamBrandingFor, teamDisplayCodeFor } from '../data/teamBranding'
 import { teamBranding } from '../data/teamBranding.generated'
 import { cn } from '../shared/utils'
 
@@ -29,7 +29,7 @@ export function TeamMark({
   fallback?: 'code' | 'initial'
 }) {
   const branding = teamBrandingFor(team) ?? teamBrandingFor(nameInOurCase(team))
-  const label = branding?.code ?? code ?? team.replace(/\s+/g, '').slice(0, 4).toUpperCase()
+  const label = teamDisplayCodeFor(team) ?? branding?.code ?? code ?? team.replace(/\s+/g, '').slice(0, 4).toUpperCase()
   const text = fallback === 'initial' ? label.slice(0, 1) : label
   // Bypass full-resolution copies cached before the icon-sized assets shipped.
   const logo = branding?.logo ? `${branding.logo}?v=icon-128` : undefined

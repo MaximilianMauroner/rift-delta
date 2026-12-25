@@ -23,7 +23,7 @@ import {
 } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { DamageSplitBar, TierMark } from './ChampionVisuals'
-import { formatCount, formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
+import { formatCount, formatInt, formatInterval, formatPct, formatShare, formatSignedPp, formatSignedPpInterval } from './format'
 import { clearExtremes, type ChampionTier } from './ranking'
 import { focusIfLost } from './useChampionFocus'
 import { jumpToSection } from './sectionLanding'
@@ -283,7 +283,7 @@ function PairTableSection({
                 const pairs = event.currentTarget.closest('.ch-pairs')
                 setShowInsufficient(true)
                 focusIfLost(() => pairs?.querySelector<HTMLElement>('.ch-pair button'))
-              }}>Show {formatCount(scopedInsufficient.length, 'cell')} under {minCellGames} games</Button> : null}
+              }}>Show {formatCount(scopedInsufficient.length, 'pairing')} under {minCellGames} games</Button> : null}
             </>
           }
         >
@@ -505,8 +505,8 @@ export function ChampionDetailView({
           <>
             <RailStat lead value={formatPct(summary.winRate)} label={<>{index.meta.weighting?.weighted ? 'Weighted win rate' : 'Win rate'}{summary.wilson95 && <small>95% range {formatInterval(summary.wilson95)}</small>}</>} />
             <RailStat value={formatInt(summary.distinctGames)} label={<>{summary.distinctGames === 1 ? 'Game' : 'Games'}<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L{index.meta.weighting?.weighted ? ' raw' : ''}</small></>} />
-            <RailStat value={formatPct(summary.pickShare)} label="Pick share" />
-            {summary.banRate !== null && <RailStat value={formatPct(summary.banRate)} label="Ban rate" />}
+            <RailStat value={formatShare(summary.pickShare)} label="Pick share" />
+            {summary.banRate !== null && <RailStat value={formatShare(summary.banRate)} label="Ban rate" />}
           </>
         }
       >

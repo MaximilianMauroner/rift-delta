@@ -1,6 +1,7 @@
 import type { FactorBreakdown } from '../../domains/rankings/types'
 import type { RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
 import { formatChartTimestamp } from '../../shared/chartTime'
+import { isUnranked } from './boardFormat'
 
 /** Plain-language labels for the model factor that most explains a rating. */
 export const FACTOR_LABELS: Record<keyof FactorBreakdown, string> = {
@@ -71,6 +72,7 @@ export function deriveTrajectoryInsight(
   series: TeamHistorySeries | undefined,
 ): TrajectoryInsight | null {
   const points = series ? powerTimeline(series) : []
+  const ranked = !isUnranked(standing)
   if (points.length < 2) return null
 
   const start = points[0][1]
@@ -81,11 +83,11 @@ export function deriveTrajectoryInsight(
   for (const [date, rating, rank] of points) {
     if (rating > peak.value) peak = { value: rating, date }
     if (rating < trough.value) trough = { value: rating, date }
-    if (typeof rank === 'number' && (bestRank === undefined || rank < bestRank)) bestRank = rank
+    if (ranked && typeof rank === 'number' && (bestRank === undefined || rank < bestRank)) bestRank = rank
   }
 
-  const startRank = points[0][2]
-  const currentRank = points[points.length - 1][2]
+  const startRank = ranked ? points[0][2] : undefined
+  const currentRank = ranked ? points[points.length - 1][2] : undefined
   const rankChange =
     typeof startRank === 'number' && typeof currentRank === 'number' ? startRank - currentRank : undefined
 

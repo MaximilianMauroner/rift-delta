@@ -75,6 +75,8 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
 }
 
 export const percent = (value: number) => +(value * 100).toFixed(1) + '%'
+/** A share above zero that rounds to nothing reads "<0.1%", not zero. */
+export const share = (value: number) => value > 0 && value < .001 ? '<0.1%' : percent(value)
 export function signed(value: number) {
   const rounded = +value.toFixed(1)
   return (rounded > 0 ? '+' : rounded < 0 ? '−' : '') + Math.abs(rounded)

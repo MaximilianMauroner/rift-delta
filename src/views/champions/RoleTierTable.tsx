@@ -18,7 +18,7 @@ import {
 import { PHONE_QUERY } from '../../shared/breakpoints'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
-import { RATE_AXIS, formatCount, formatInt, formatInterval, formatPct } from './format'
+import { RATE_AXIS, formatCount, formatInt, formatInterval, formatPct, formatShare } from './format'
 import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
@@ -138,10 +138,10 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
               ) : null}
             </TableCell>
             <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
-              <span>{formatPct(row.pickShare)}</span>
-              <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
+              <span>{formatShare(row.pickShare)}</span>
+              <span className="ch-subline" title="Picked in any role or banned">{formatShare(row.presence)} presence</span>
             </TableCell>
-            <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatPct(row.banRate)}</TableCell>
+            <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatShare(row.banRate)}</TableCell>
             <TableCell className="w-24 ch-mix" data-label="Damage mix">
               <DamageSplitBar
                 physicalShare={row.damage.physicalShare}

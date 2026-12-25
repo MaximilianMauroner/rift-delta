@@ -246,13 +246,14 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .build-timeline .build-pick[data-changed=true] { outline-offset: -1px; margin: 0; border-radius: var(--r-md); }
 .build-path { display: grid; gap: 8px; margin-top: 12px; }
 .build-swaps { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: 6px; min-width: 0; }
-.build-timeline .build-swaps { display: grid; }
-.build-chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--control-h-sm); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-variant-numeric: tabular-nums; }
+.build-timeline .build-swaps { display: grid; grid-template-columns: minmax(0, 1fr); }
+.build-chip { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--control-h-sm); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-variant-numeric: tabular-nums; }
 .build-chip:is(:hover, :focus-visible) { background: var(--active); color: var(--text); }
 .build-chip[aria-pressed=true] { border-color: var(--curve); background: var(--active); color: var(--text); }
 .build-chip small { display: block; font-size: var(--type-2xs); }
-.build-chip .build-choice-icons { flex-wrap: nowrap; }
-.build-chip .build-choice-icons img { width: 1.5rem; height: 1.5rem; }
+/* A set too wide for its column puts the share below it, and then narrows its icons. */
+.build-chip :is(.build-choice, .build-choice-icons) { flex-wrap: nowrap; min-width: 0; }
+.build-chip .build-choice-icons img { width: 1.5rem; height: 1.5rem; min-width: 0; flex-shrink: 1; object-fit: cover; }
 .build-chip .build-choice-icons[data-kind=rune] img + img, .build-chip .build-choice-icons[data-kind=item]:has(img:nth-child(3)) img + img { margin-left: -12px; }
 .build-swaps select { min-width: 0; width: 100%; max-width: 9rem; height: var(--control-h-sm); padding-block: 0; background: transparent; color: var(--muted); font-size: var(--type-xs); }
 .build-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); align-items: start; gap: 8px 12px; }

@@ -47,7 +47,9 @@
 .sc-strip li:first-child { }
 .sc-strip li:last-child { }
 .sc-strip li:only-child { }
-.sc-strip li b { font-size: var(--type-sm); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A name that does not fit wraps below its one visible line, so it is left out instead of cut. The key names every block. */
+.sc-strip li b { display: flex; flex-wrap: wrap; height: 1.2em; font-size: var(--type-sm); line-height: 1.2; white-space: nowrap; overflow: hidden; }
+.sc-strip li b::before { content: ""; width: 1px; height: 100%; margin-right: -1px; }
 .sc-strip li span { font: 700 var(--type-sm) / 1 var(--sans); }
 .sc-strip li[data-other] { background: var(--raised); color: var(--muted); }
 .sc-strip li[data-size="tiny"] { padding: 0; }
@@ -167,11 +169,12 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 40em) {
-  .sc-strip li[data-size="mid"] > * { display: block; }
+  .sc-strip li[data-size="mid"] > b { display: flex; }
+  .sc-strip li[data-size="mid"] > span { display: block; }
 }
 @media (min-width: 64em) {
-  .sc-strip li[data-size="low"] > * { display: block; }
-  .sc-strip-key li:is([data-size="big"], [data-size="mid"]) { display: none; }
+  .sc-strip li[data-size="low"] > b { display: flex; }
+  .sc-strip li[data-size="low"] > span { display: block; }
 }
 @media (max-width: 39.9375em) {
   .sc-hero-top { padding: 16px; }
@@ -188,7 +191,7 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-fig-sm, .sc-fig-text { font-size: var(--type-2xl); }
   .sc-field { flex: 0 0 104px; }
   .sc-field-grow { flex: 1 1 160px; max-width: none; }
-  .sc-field select { min-width: 0; padding-inline: 12px 28px; }
+  .sc-field select { --chevron: 1.75rem; min-width: 0; padding-inline: 12px var(--chevron); }
   .sc-through { margin-left: 0; }
   .sc-thead, .sc-poolrow { grid-template-columns: minmax(0, 1fr) 4.4rem 3.4rem 3.4rem 1.2rem; gap: 6px; }
   .sc-thead { padding-inline: 12px; font-size: var(--type-xs); }

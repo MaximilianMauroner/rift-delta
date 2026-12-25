@@ -40,7 +40,8 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
   const test = card.splits.test
   const comparison = card.baselineComparison
   return (
-    <Panel aria-labelledby="scaling-model-title">
+    // The heading starts at the panel's edge, where rounded corners would cut into it.
+    <Panel aria-labelledby="scaling-model-title" className="overflow-visible">
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
@@ -199,12 +200,12 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
     error: [bin.observed - bin.observedLow, bin.observedHigh - bin.observed],
   }))
   return (
-    <div className="scaling-chart scaling-chart-square" role="img" aria-label={`Reliability of ${selectedLabel}: observed win rate against predicted win probability on held-out matches`}>
+    <div className="scaling-chart scaling-chart-square">
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <ComposedChart margin={{ top: 8, right: 12, bottom: remPx(1.5), left: 0 }}>
+        <ComposedChart aria-label={`Reliability of ${selectedLabel}: observed win rate against predicted win probability on held-out matches`} margin={{ top: 8, right: 12, bottom: remPx(1.5), left: 0 }}>
           <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} />
-          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -remPx(.875), fontSize: '0.75rem', fill: 'var(--muted)' }} />
-          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={remPx(3.5)} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Observed win rate', angle: -90, position: 'insideLeft', offset: 8, fontSize: '0.75rem', fill: 'var(--muted)', style: { textAnchor: 'middle' } }} />
+          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} height={remPx(1.875)} tickMargin={remPx(.75) - 10} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -remPx(.875), fontSize: '0.75rem', fill: 'var(--muted)' }} />
+          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={remPx(3.5)} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Observed win rate', angle: -90, position: 'insideLeft', offset: remPx(.5), fontSize: '0.75rem', fill: 'var(--muted)', style: { textAnchor: 'middle' } }} />
           <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="var(--muted)" strokeOpacity={0.6} ifOverflow="hidden" />
           <Tooltip cursor={false} content={({ payload }) => {
             const bin = payload?.[0]?.payload as ReliabilityBin | undefined
