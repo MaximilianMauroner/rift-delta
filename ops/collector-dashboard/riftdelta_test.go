@@ -202,3 +202,33 @@ func TestReplacedSampleFileIsReread(t *testing.T) {
 		t.Fatalf("tiers = %v", tiers["1h"])
 	}
 }
+
+func TestRatesCompareSnapshotsOfOneRun(t *testing.T) {
+	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	entry := func(minute int, requests int64) counter {
+		return counter{At: at.Add(time.Duration(minute) * time.Minute), Platforms: map[string]counterPlatform{
+			"KR": {UpdatedAt: at.Add(time.Duration(minute/15*15) * time.Minute), Requests: requests}}}
+	}
+	m := &Module{counters: []counter{{At: at.Add(-time.Hour), Platforms: map[string]counterPlatform{"KR": {Requests: 1}}},
+		entry(0, 100), entry(14, 100), entry(15, 700), entry(29, 700)}}
+	// The state file was last written at 10:15. Polling it again later must not look idle.
+	if before, ok := m.baseline("KR", at.Add(15*time.Minute), at); !ok || before.Requests != 100 {
+		t.Fatalf("baseline = %+v %v", before, ok)
+	}
+	// After a restart the previous run is no baseline.
+	if before, ok := m.baseline("KR", at.Add(40*time.Minute), at.Add(35*time.Minute)); ok {
+		t.Fatalf("baseline crosses a restart: %+v", before)
+	}
+}
+
+func TestKeyPauseReasonIsShort(t *testing.T) {
+	now := time.Now()
+	level, reasons := diagnose(Platform{Unit: "inactive", Status: "paused_key_expired", KeyCurrent: true, SeedCap: 1,
+		StopReason: "Riot API returned HTTP 401 for europe.api.riotgames.com/x", LastArchive: &now}, now)
+	if level != LevelBad || strings.Join(reasons, ";") != "stopped: Riot rejected the API key" {
+		t.Fatalf("diagnosis = %s %v", level, reasons)
+	}
+	if _, reasons = diagnose(Platform{Unit: "failed", Status: "paused_key_expired", KeyCurrent: true, SeedCap: 1, LastArchive: &now}, now); reasons[0] != "service failed" {
+		t.Fatalf("a failed unit is hidden: %v", reasons)
+	}
+}

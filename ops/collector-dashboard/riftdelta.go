@@ -24,7 +24,7 @@ const (
 	rateHistory     = 2 * time.Hour
 )
 
-// Rates is request activity since a baseline at least five minutes old.
+// Rates is request activity between two state snapshots of one collector run, at least five minutes apart.
 type Rates struct {
 	RequestsPerMinute float64 `json:"requestsPerMinute"`
 	BudgetShare       float64 `json:"budgetShare"`
@@ -102,8 +102,10 @@ type counter struct {
 }
 
 type counterPlatform struct {
-	Requests    int64 `json:"requests"`
-	RateLimited int64 `json:"rateLimited"`
+	// UpdatedAt is when the collector wrote these counters. It writes them about every 15 minutes.
+	UpdatedAt   time.Time `json:"updatedAt"`
+	Requests    int64     `json:"requests"`
+	RateLimited int64     `json:"rateLimited"`
 }
 
 // Module is the Rift Delta module.
@@ -191,7 +193,6 @@ func (m *Module) collect(ctx context.Context) (Snapshot, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	baseline := m.baseline(now)
 	sample := counter{At: now, Platforms: map[string]counterPlatform{}}
 	for _, dir := range dirs {
 		state, err := readState(filepath.Join(dir, "state.json"))
@@ -207,10 +208,11 @@ func (m *Module) collect(ctx context.Context) (Snapshot, error) {
 		if err := recent.refresh(now); err != nil {
 			slog.Warn("rift delta samples", "platform", state.Platform, "error", err)
 		}
-		platform := m.platform(state, recent, units[strings.ToLower(state.Platform)], index.Platforms[state.Platform], key, now)
-		sample.Platforms[platform.Platform] = counterPlatform{Requests: platform.Requests, RateLimited: platform.RateLimited}
-		if before, ok := baseline.Platforms[platform.Platform]; ok && platform.Requests >= before.Requests && platform.RateLimited >= before.RateLimited {
-			minutes := now.Sub(baseline.At).Minutes()
+		unit := units[strings.ToLower(state.Platform)]
+		platform := m.platform(state, recent, unit, index.Platforms[state.Platform], key, now)
+		sample.Platforms[platform.Platform] = counterPlatform{UpdatedAt: state.UpdatedAt, Requests: platform.Requests, RateLimited: platform.RateLimited}
+		if before, ok := m.baseline(platform.Platform, state.UpdatedAt, unit.started); ok && platform.Requests >= before.Requests && platform.RateLimited >= before.RateLimited {
+			minutes := state.UpdatedAt.Sub(before.UpdatedAt).Minutes()
 			perMinute := float64(platform.Requests-before.Requests) / minutes
 			platform.Rates = &Rates{RequestsPerMinute: perMinute, BudgetShare: perMinute / budgetPerMinute,
 				RateLimited: platform.RateLimited - before.RateLimited, WindowMinutes: minutes}
@@ -282,13 +284,17 @@ func (m *Module) platform(state collectorState, recent *recentSamples, unit unit
 
 func diagnose(p Platform, now time.Time) (Level, []string) {
 	var bad, warn []string
-	if p.Unit != "" && p.Unit != "active" {
+	if p.Unit != "" && p.Unit != "active" && (p.Unit != "inactive" || p.Status == "running") {
 		bad = append(bad, "service "+p.Unit)
 	}
 	if p.Status != "running" {
 		reason := p.StopReason
 		if reason == "" {
 			reason = p.Status
+		}
+		if p.Status == "paused_key_expired" {
+			// StopReason keeps the full request path for the tooltip.
+			reason = "Riot rejected the API key"
 		}
 		bad = append(bad, "stopped: "+reason)
 	}
@@ -319,14 +325,16 @@ func diagnose(p Platform, now time.Time) (Level, []string) {
 	return LevelOK, reasons
 }
 
-// baseline is the newest counter sample at least five minutes old.
-func (m *Module) baseline(now time.Time) counter {
+// baseline is the newest state snapshot from the same collector run that is at least
+// five minutes older than the current one. Earlier runs would count downtime as idle time.
+func (m *Module) baseline(platform string, updatedAt, started time.Time) (counterPlatform, bool) {
 	for i := len(m.counters) - 1; i >= 0; i-- {
-		if now.Sub(m.counters[i].At) >= rateBaseline {
-			return m.counters[i]
+		before, ok := m.counters[i].Platforms[platform]
+		if ok && !before.UpdatedAt.IsZero() && !before.UpdatedAt.Before(started) && updatedAt.Sub(before.UpdatedAt) >= rateBaseline {
+			return before, true
 		}
 	}
-	return counter{}
+	return counterPlatform{}, false
 }
 
 func (m *Module) remember(sample counter) {
@@ -347,6 +355,7 @@ func (m *Module) remember(sample counter) {
 
 type unitInfo struct {
 	state   string
+	started time.Time
 	seedCap int
 }
 
@@ -362,7 +371,7 @@ func (m *Module) units(ctx context.Context, dirs []string) map[string]unitInfo {
 	if len(names) == 0 {
 		return out
 	}
-	text, err := m.run(ctx, "systemctl", append([]string{"--user", "show", "-p", "Id,ActiveState,Environment", "--"}, names...)...)
+	text, err := m.run(ctx, "systemctl", append([]string{"--user", "show", "--timestamp=unix", "-p", "Id,ActiveState,ActiveEnterTimestamp,Environment", "--"}, names...)...)
 	if err != nil {
 		return out
 	}
@@ -376,6 +385,10 @@ func (m *Module) units(ctx context.Context, dirs []string) map[string]unitInfo {
 				id = value
 			case "ActiveState":
 				info.state = value
+			case "ActiveEnterTimestamp":
+				if seconds, err := strconv.ParseInt(strings.TrimPrefix(value, "@"), 10, 64); err == nil {
+					info.started = time.Unix(seconds, 0)
+				}
 			case "Environment":
 				for _, item := range strings.Fields(value) {
 					if seeds, ok := strings.CutPrefix(item, "COLLECT_MAX_ACTIVE_SEEDS="); ok {

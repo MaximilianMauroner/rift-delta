@@ -595,6 +595,20 @@ dialog .actions button {
 }
 .collector {
   padding: 15px;
+  display: grid;
+  grid-row: span 5;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.reasons {
+  margin-bottom: 14px;
+}
+.reasons p {
+  margin: 0;
+  font-size: 13px;
+}
+.reasons p + p {
+  margin-top: 4px;
 }
 .collector .section-title {
   margin: 0 0 16px;

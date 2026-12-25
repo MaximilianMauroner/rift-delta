@@ -274,6 +274,40 @@ class Http(unittest.TestCase):
             client.get("https://na1.api.riotgames.com/x")
         self.assertEqual(len(calls), 1)
 
+    def test_401_during_new_key_rollout_is_retried(self):
+        clock = FakeClock()
+        transport, calls = scripted([(200, {}, {}), (401, {}, {}), (401, {}, {}), (200, {}, {"ok": 1})])
+        client = collector.RiotClient("k", transport, clock, clock.sleep, key_grace=300)
+        client.get("https://europe.api.riotgames.com/x")  # one accepted request does not end the rollout
+        self.assertEqual(client.get("https://europe.api.riotgames.com/y")[0], {"ok": 1})
+        self.assertEqual(len(calls), 4)
+        self.assertAlmostEqual(sum(clock.slept), 45, delta=1)
+
+    def test_401_that_outlasts_the_rollout_raises_key_expired(self):
+        clock = FakeClock()
+        transport, calls = scripted([(401, {}, {})] * collector.MAX_RETRIES)
+        client = collector.RiotClient("k", transport, clock, clock.sleep, key_grace=300)
+        with self.assertRaises(collector.KeyExpiredError):
+            client.get("https://europe.api.riotgames.com/x")
+        self.assertGreaterEqual(sum(clock.slept), 300)
+        clock.sleep(1)
+        transport, calls = scripted([(401, {}, {})])
+        client.transport = transport
+        with self.assertRaises(collector.KeyExpiredError):  # after the grace period, expiry pauses at once
+            client.get("https://europe.api.riotgames.com/x")
+        self.assertEqual(len(calls), 1)
+
+    def test_stop_signal_interrupts_the_rollout_wait(self):
+        clock = FakeClock()
+        def stop(seconds):
+            clock.sleep(seconds)
+            collector.STOP_REQUESTED = True
+        client = collector.RiotClient("k", scripted([(401, {}, {})])[0], clock, stop, key_grace=300)
+        self.addCleanup(setattr, collector, "STOP_REQUESTED", False)
+        with self.assertRaises(KeyboardInterrupt):
+            client.get("https://europe.api.riotgames.com/x")
+        self.assertLessEqual(sum(clock.slept), 1)
+
     def test_single_403_skips_the_request_and_names_it(self):
         transport, calls = scripted([(403, {}, {"status": {"message": "Forbidden"}}), (200, {}, {"ok": 1})])
         client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
