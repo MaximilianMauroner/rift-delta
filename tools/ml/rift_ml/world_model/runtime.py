@@ -139,6 +139,7 @@ class Runtime:
         self.trees = trees
         self.role_prior = role_prior or {}
         self.calibrator = calibrator
+        self.held_out_neural = None
 
     @classmethod
     def load(cls, directory, *, threads=1):

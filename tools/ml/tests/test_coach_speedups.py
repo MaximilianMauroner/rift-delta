@@ -618,3 +618,117 @@ def test_fit_role_prior_vectorized_parity_and_draft_ordered_table():
         })
     tbl = pa.Table.from_pylist(draft_rows)
     np.testing.assert_array_equal(_ordered_table(tbl), np.array([ordered(r) for r in draft_rows]))
+
+
+def _world_corpus(n, seed=3):
+    """Synthetic games with a learnable gold lead, role votes and distinct lobby days."""
+    from rift_ml.world_model.features import INDEX, SHARES, derive
+
+    rng = np.random.default_rng(seed)
+    data = {
+        "training_end_ms": np.array(-1),
+        "champions_ids": np.arange(12),
+        "champions": rng.normal(size=(1, 12, 8)).astype(np.float32),
+        "items_ids": np.arange(4),
+        "items": rng.normal(size=(1, 4, 8)).astype(np.float32),
+    }
+    day = 86_400_000
+    games = []
+    for i in range(n):
+        t = int(rng.integers(4, 12))
+        x = np.zeros((t, 10, len(FIELDS)), dtype=np.float32)
+        x[:, :, 0] = np.arange(t, dtype=np.float32)[:, None]
+        x[1:, :, 1] = 1
+        champions = rng.permutation(np.arange(1, 12))[:10]
+        x[:, :, 2] = champions
+        x[1:, :, 3:9] = rng.integers(0, 4, size=(t - 1, 10, 6))
+        lead = rng.normal()
+        x[1:, :5, INDEX["total_gold"]] = 1 + lead * np.arange(1, t)[:, None] / 20
+        x[1:, 5:, INDEX["total_gold"]] = 1
+        x[:, :, SHARES] = rng.dirichlet(np.ones(5), size=10).astype(np.float32)
+        derive(x, out=x)
+        start = i * day // 4
+        match = {
+            "match_id": f"M{i}", "creation_ms": start, "end_ms": start + 1000,
+            "blue_win": int(rng.random() < 1 / (1 + np.exp(-3 * lead))),
+            "champions": champions.tolist(),
+        }
+        games.append(Game(match, list(range(t - 1)), x))
+    return games, data
+
+
+def test_fit_scores_held_out_games_with_past_roles_only():
+    """Scoring held-out games inside fit() must equal fitting first and scoring afterwards."""
+    from rift_ml.world_model.train import fit
+
+    games, data = _world_corpus(160)
+    past, future = np.arange(120), np.arange(125, 160)
+    config = dict(d=16, layers=4, epochs=1, batch_size=16, trees=8, game_indices=past)
+    separate, joint = (_PackedGames(games, "cpu", include_targets=True) for _ in range(2))
+
+    ref = fit(games, data, packed_all=separate, **config)
+    separate.apply_roles(games, ref.role_prior, future)
+    got = fit(games, data, packed_all=joint, held_out=future, **config)
+
+    assert ref.held_out_neural is None
+    assert got.role_prior == ref.role_prior
+    np.testing.assert_array_equal(joint.static_cont_np, separate.static_cont_np)
+    assert got.trees.model_to_string() == ref.trees.model_to_string()
+    for a, b in zip(got.neural.parameters(), ref.neural.parameters(), strict=True):
+        assert torch.equal(a, b)
+    assert got.calibrator == ref.calibrator
+    p_ref = separate.probability_packed(future, ref, device="cpu")
+    p_got = joint.probability_packed(future, got, device="cpu", neural=got.held_out_neural)
+    assert [len(p) for p in p_got] == [len(games[i].x) for i in future]
+    for a, b in zip(p_got, p_ref, strict=True):
+        np.testing.assert_array_equal(a, b)
+    with pytest.raises(ValueError, match="do not match"):
+        joint.probability_packed(future[:-1], got, device="cpu", neural=got.held_out_neural)
+
+
+def test_row_warmer_reads_only_mapped_rows_and_stops_cleanly(tmp_path, monkeypatch):
+    from rift_ml.world_model import train
+
+    path = tmp_path / "rows.f32"
+    np.arange(4000, dtype=np.float32).tofile(path)
+    rows = np.memmap(path, dtype=np.float32, mode="r", shape=(1000, 4))
+    monkeypatch.setattr(train._RowWarmer, "BLOCK", 256)
+    seen = []
+    read = train._RowWarmer._read
+    monkeypatch.setattr(
+        train._RowWarmer, "_read", lambda self, *b: (seen.append(b[1:]), read(self, *b))[1]
+    )
+    warmer = train._RowWarmer([rows, np.zeros((5, 4))], [(10, 100)])
+    for job in warmer._jobs:
+        job.result()
+    warmer.close()
+    warmer.close()
+    assert min(o for o, _ in seen) == 160 and sum(n for _, n in seen) == 90 * 16
+
+    # No room for the pages: do nothing rather than read them twice.
+    monkeypatch.setattr(train, "_mem_available_bytes", lambda: 1000)
+    assert train._RowWarmer([rows], [(0, 1000)])._pool is None
+    # A vanished file must not break the fit; the mapped read reports real faults.
+    monkeypatch.setattr(train, "_mem_available_bytes", lambda: 2**30)
+    path.unlink()
+    warmer = train._RowWarmer([rows], [(0, 1000)])
+    for job in warmer._jobs:
+        job.result()
+    warmer.close()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_scoring_from_gpu_rows_is_bit_identical():
+    """The half-precision GPU rows must give the logits of the float32 rows, roles included."""
+    from rift_ml.world_model.model import World
+
+    games, data = _world_corpus(300)
+    packed = _PackedGames(games, "cpu", include_targets=True)
+    if packed.cont_dtype != torch.float32:
+        pytest.skip("needs a float32 store")
+    packed.apply_roles(games, fit_role_prior(games[:100]))
+    model = World(data, len(FIELDS), d=32, layers=4).cuda()
+    idx = np.random.default_rng(1).permutation(300)
+    ref = packed.neural_neutral_packed(idx, model, device="cuda")
+    assert packed._ensure_gpu_mirror() is not None
+    np.testing.assert_array_equal(packed.neural_neutral_packed(idx, model, device="cuda"), ref)

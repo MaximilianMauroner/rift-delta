@@ -46,9 +46,10 @@ def predict_fold(rows, catalog, games, packed_all, fold, past, future, c1_epochs
     del early
     future_games = [games[i] for i in future]
     if packed_all is not None:
-        runtime = fit(games, data, packed_all=packed_all, game_indices=past, **config)
-        packed_all.apply_roles(games, runtime.role_prior, future)
-        full_probs = packed_all.probability_packed(future, runtime, device=device)
+        runtime = fit(games, data, packed_all=packed_all, game_indices=past, held_out=future, **config)
+        full_probs = packed_all.probability_packed(
+            future, runtime, device=device, neural=runtime.held_out_neural
+        )
         champ_only_p0 = packed_all.probability_packed_champ_only(future, runtime, device=device)
     else:
         runtime = fit(train, data, **config)

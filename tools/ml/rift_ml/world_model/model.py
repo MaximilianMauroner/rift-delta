@@ -102,12 +102,13 @@ class World(nn.Module):
         angle = (x[:, :, 0, :1] + x[:, :, 0, 1:2]) * self.freq
         return self._finish_from_players(a, angle, b, t, mask)
 
-    def forward_packed(self, champ, static_cont, items, player_dyn, side_dyn):
+    def forward_packed(self, champ, static_cont, items, player_dyn, side_dyn, times=None):
         """Mathematically identical to `forward(x)` directly from compact deduplicated tensors.
 
         Avoids materializing `(B, T, 10, 170)` and `(B, T, 10, 273)` per step by projecting
         static (1x per game), side (2x per frame), and factored item embeddings separately
-        using the exact same `self.input` weights.
+        using the exact same `self.input` weights. `times` carries float32 (minute, in-game) columns
+        when `player_dyn` is half precision, so the time encoding matches full-precision inputs.
         """
         b, t = items.shape[:2]
         d_emb = self.items.shape[-1]
@@ -151,5 +152,6 @@ class World(nn.Module):
             + a_static.view(b, 1, 2, 5, -1)
             + self.side.view(1, 1, 2, 1, -1)
         ).reshape(b * t, 10, -1)
-        angle = (player_dyn[:, :, 0, :1] + player_dyn[:, :, 0, 1:2]) * self.freq
+        times = player_dyn[:, :, 0, :2] if times is None else times
+        angle = (times[..., :1] + times[..., 1:2]) * self.freq
         return self._finish_from_players(a, angle, b, t, mask=None)
