@@ -22,6 +22,10 @@ export function PoolStrip({ player }: { player: PlayerReport }) {
           <b>{segment.name}</b><span className="sc-num">{segment.games}</span>
         </li>)}
       </ul>
+      {/* Names the blocks in the same order, because a narrow block cannot hold its label. */}
+      <ul className="sc-strip-key" aria-hidden="true">
+        {segments.map(segment => <li key={segment.name} data-size={segment.size}>{segment.name} <b className="sc-num">{segment.games}</b></li>)}
+      </ul>
     </div>
   </div>
 }

@@ -1,3 +1,4 @@
+import { championFocusKey } from './useChampionFocus'
 import { useCallback, useState } from 'react'
 import { Segmented } from '../../components/ui/segmented'
 import { queryParam, useQuerySync } from '../../browser/navigation'
@@ -100,7 +101,7 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
       <span>Tier</span><span>Champion</span><span>Tough matchups</span><span>Drop (pp)</span><span>Usual</span><span>Hardest opponent</span>
     </div>
     {rows.map(row => (
-      <button key={row.id} className="blind-line" type="button" onClick={() => onSelectChampion(role, row.id)}>
+      <button key={row.id} data-champion={championFocusKey(role, row.id)} className="blind-line" type="button" onClick={() => onSelectChampion(role, row.id)}>
         <span><TierMark tier={tiers.get(row.id)} /></span>
         <span><ChampionAvatar champion={champ(row.id)} patch={patch} /><span><b>{champ(row.id).name}</b><small>{formatInt(row.games)} games · {row.cross ? 'All roles' : 'Lane only'}</small></span></span>
         <strong><span className="sr-only">Tough matchups </span>{formatPct(row.tough)}</strong>

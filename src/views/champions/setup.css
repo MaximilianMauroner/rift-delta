@@ -90,7 +90,7 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .setup-recipe { flex-wrap: wrap; margin-block: 6px; }
 .setup-recipe span:first-child { margin-right: auto; }
 .setup-overview p { margin-block: 12px; }
-.setup-overview > div { grid-template-columns: repeat(auto-fit, minmax(min(100%,16.25rem),1fr)); }
+.setup-overview > div { grid-template-columns: repeat(auto-fit, minmax(min(100%,22.5rem),1fr)); }
 .setup-table { background: var(--surface); max-height: 18rem; overflow: auto; margin: 0; padding-block: 0; }
 .setup-table table { width: 100%; font-size: var(--type-caption); text-align: right; }
 .setup-table th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
@@ -129,7 +129,7 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .setup-unavailable button { margin-left: 12px; }
 .setup-table [data-tone] { display: block; min-width: 4.875rem; }
 .setup-table [data-tone] small { font-size: var(--type-2xs); }
-.setup-table td { overflow-wrap: anywhere; }
+.setup-table td { overflow-wrap: anywhere; white-space: normal; }
 .setup-table td:first-child span { line-height: 1.25; }
 .setup-columns { clear: both; padding-top: 16px; }
 .build-context + .setup-context { margin-top: 8px; }

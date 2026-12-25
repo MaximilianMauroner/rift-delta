@@ -54,6 +54,16 @@ export function DraftRoute() {
   const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
   const result = response?.result
+  // Advice belongs to the board it was asked for. While a newer board loads it stays visible but cannot be used.
+  const advised = response?.query ?? board
+  const stale = !!response?.stale
+  const refocus = useRef(false)
+  /** Reset and Undo replace each other, so focus moves to the one that appears. */
+  const takeFocus = (node: HTMLButtonElement | null) => {
+    if (!node || !refocus.current) return
+    refocus.current = false
+    node.focus()
+  }
   const iconPatch = board.patch ?? defaultPatch
 
   useEffect(() => {
@@ -83,6 +93,8 @@ export function DraftRoute() {
     const champ = championById.get(championId)
     if (!champ) return
     update({ [board.side]: board[board.side].with(board.pickSlot - 1, { championId, hover: false, flex: flexFor(champ) }) })
+    // The Lock button leaves with the advice it belonged to.
+    document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
   }
   async function handleLookup(input: PoolDraft) {
     const loaded = await lookup(input)
@@ -121,13 +133,16 @@ export function DraftRoute() {
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
-          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button size="sm" variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
-      <Panel className="coach-block" id="draft-recommendations">
-        <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>} />
+      <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations" aria-busy={stale}>
+        <PanelHeader title="Recommendations" actions={result && <>
+          <span role="status" className="text-xs text-muted">{stale ? 'Updating…' : ''}</span>
+          <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
+        </>} />
         {/* It needs the locked champion only, so it stays while the advice below updates. */}
         {own.championId && !own.hover ? <SkillOrder className="draft-skills" championId={own.championId} role={board.role} /> : null}
         {!response && <p role="status">Updating advice…</p>}
@@ -137,11 +152,13 @@ export function DraftRoute() {
           <AlertTitle>The live model is not reachable</AlertTitle>
           <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
         </Alert>}
-        {result && <Advice data={result.data} board={board} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />}
+        {result && <div className="contents" inert={stale}>
+          <Advice data={result.data} board={advised} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
+        </div>}
       </Panel>
     </div>
-    {result && <Ranking data={result.data} board={board} patch={iconPatch} local={result.source === 'Local preview'} />}
-    {result && <NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} />}
+    {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} />}
+    {result && <div className="contents" inert={stale}><NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
   </CoachPage>
 }
 

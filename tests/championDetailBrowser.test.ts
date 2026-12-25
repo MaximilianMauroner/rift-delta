@@ -139,6 +139,8 @@ test('champion detail caches only valid shards and blind picks render from the i
     await back.click()
     await page.getByRole('group', { name: 'Role filter' }).waitFor()
     assert.equal(page.url(), url.split('&')[0])
+    // Back returns a keyboard reader to the row they opened, not to the top of the page.
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-champion') === 'TOP-1')
     await page.setViewportSize({ width: 360, height: 800 })
     const list = page.locator('.ch-table-scroll')
     const champion = list.getByRole('row').filter({ has: page.getByText('Champion #1', { exact: true }) })

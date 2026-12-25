@@ -1,7 +1,8 @@
+import { useChampionFocus } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
@@ -31,10 +32,14 @@ function ChampionsContent({
   rolling,
   controls,
   routeState,
+  listHeading,
+  focusedState,
   onSelectChampion,
   onBack,
 }: {
   index: WindowIndex
+  listHeading: RefObject<HTMLHeadingElement | null>
+  focusedState: RefObject<ChampionsRouteState>
   rolling?: boolean
   controls: ReactNode
   routeState: ChampionsRouteState
@@ -43,6 +48,7 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId, routeState.role)
   const championId = routeState.championId
+  useChampionFocus(routeState, focusedState, championId === null || detailState.status === 'ready', listHeading)
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
@@ -161,7 +167,9 @@ export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry, controls, coverage, hasInventory, unavailable, rolling } = useChampionPeriod()
   const [visit, setVisit] = useState(0)
+  const listHeading = useRef<HTMLHeadingElement>(null)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
+  const focusedState = useRef(routeState)
 
   useEffect(() => {
     const sync = () => {
@@ -185,6 +193,10 @@ export function ChampionsRoute() {
     return index && Array.isArray(tierRows) ? { ...index, tierRows } : index
   }, [index, rank])
 
+  // The filters hold their place from the first frame, so the list does not jump down when the index arrives.
+  const loading = indexState.status === 'loading'
+  const showFilters = (index || hasInventory || loading) && routeState.championId === null
+
   function selectRole(role: Role | '*') {
     navigateChampions(role === '*' ? { role: routeState.role, allRoles: true, rank, find: routeState.find }
       : { ...routeState, role, allRoles: false, championId: null })
@@ -205,7 +217,7 @@ export function ChampionsRoute() {
         <AppNavigation mode="champions" scope={scope} />
       </CurrentChampionsIndex>
     }>
-          {(index || hasInventory) && routeState.championId === null ? <ModeHeader mode="champions" className="champion-heading">
+          {showFilters ? <ModeHeader mode="champions" headingRef={listHeading} className="champion-heading">
             {coverage}
             <div className="ch-filters">
               <RoleFilter value={routeState.allRoles ? '*' : routeState.role} onChange={selectRole} />
@@ -221,8 +233,8 @@ export function ChampionsRoute() {
           </ModeHeader> : unavailable && <div className="period-controls">{controls}</div>}
           {unavailable || (indexState.status === 'loading' ? (
             <>
-              {!hasInventory && <ModeHeader mode="champions" />}
-              <ChampionsSkeleton filters={!hasInventory} />
+              {!hasInventory && !showFilters && <ModeHeader mode="champions" />}
+              <ChampionsSkeleton filters={!hasInventory && !showFilters} />
             </>
           ) : indexState.status === 'missing' ? (
             <>
@@ -255,6 +267,8 @@ export function ChampionsRoute() {
           ) : (
             <ChampionsContent
               key={visit}
+              listHeading={listHeading}
+              focusedState={focusedState}
               rolling={rolling}
               controls={<div className="champion-period"><div className="period-controls">{controls}</div>{coverage}</div>}
               index={scoped!}
