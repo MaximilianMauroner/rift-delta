@@ -6,6 +6,8 @@ import os
 import shutil
 from hashlib import file_digest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
 from . import native
 from .contracts.manifest import MODEL_SLOTS, verify_manifest
@@ -48,22 +50,29 @@ def _patch_files_missing(lake, ddragon):
     return patches, missing
 
 
-def _structure_problem(lake):
-    """Why an existing structure.parquet cannot be bundled, or None. Without one it is built."""
-    import pyarrow.compute as pc
-    import pyarrow.parquet as pq
+def _unknown_patches(lake, embeddings):
+    """Why the frozen C1 cannot encode every match that has frames, or None."""
+    import numpy as np
 
-    path = lake / "structure.parquet"
-    if not path.exists():
-        return None
+    from .world_model.features import unknown_patches
+
     try:
-        ids = pq.read_table(path, columns=["match_id", "timestamp_ms", "code"])["match_id"]
-        known = pq.read_table(lake / "matches.parquet", columns=["match_id"])["match_id"]
-    except (OSError, ValueError, KeyError):
-        return f"{path} (unreadable; delete it to build it again)"
-    if not len(ids) or not pc.all(pc.is_in(ids, value_set=known.combine_chunks())).as_py():
-        return f"{path} (empty or from another lake; delete it to build it again)"
+        with np.load(embeddings) as data:
+            unknown = unknown_patches(lake, {"patches": data["patches"]})
+    except (OSError, ValueError, KeyError, BadZipFile) as error:
+        return f"{embeddings} or the lake tables (unreadable: {error})"
+    if unknown:
+        return f"{embeddings} (lacks patches {', '.join(sorted(unknown))}; retrain C1 and C2)"
     return None
+
+
+def _structure(lake, path):
+    from .world_model.features import write_structure
+
+    try:
+        return write_structure(lake, path)
+    except (OSError, ValueError, KeyError) as error:
+        raise FileNotFoundError(f"{lake / 'events.parquet'} (unreadable: {error})") from error
 
 
 def bundle(lake, root, target, ddragon):
@@ -78,8 +87,6 @@ def bundle(lake, root, target, ddragon):
     tables = [lake / f"{t}.parquet" for t in ("matches", "history", "frames", "events")]
     needed = [*tables, root / "c1_entities/embeddings.npz"]
     missing, patches = [str(p) for p in needed if not _filled(p)], []
-    if _filled(tables[0]) and (problem := _structure_problem(lake)):
-        missing.append(problem)
     if not ddragon.is_dir():
         missing.append(f"{ddragon} (not a folder)")
     elif _filled(tables[0]):
@@ -97,28 +104,27 @@ def bundle(lake, root, target, ddragon):
             binaries.append(path)
     if missing:
         raise FileNotFoundError("Bundle inputs missing: " + ", ".join(missing))
-    shutil.copytree(
-        package,
-        target / "rift_ml",
-        dirs_exist_ok=True,
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
-    shutil.copytree(root / "c1_entities", target / "c1_entities")
-    shutil.copytree(ddragon, target / "ddragon")
-    (target / "bin").mkdir()
-    for path in binaries:
-        shutil.copy(path, target / "bin")
-    shutil.copy(package.parent / "colab/train_c2_world.ipynb", target)
-    (target / "lake").mkdir()
-    for path in tables:
-        shutil.copy(path, target / "lake")
-    structure_path = target / "lake/structure.parquet"
-    if (lake / "structure.parquet").exists():
-        shutil.copy(lake / "structure.parquet", structure_path)
-    else:
-        from .world_model.features import write_structure
-
-        write_structure(lake, structure_path)
+    if problem := _unknown_patches(lake, root / "c1_entities/embeddings.npz"):
+        raise FileNotFoundError(f"Bundle input unusable: {problem}")
+    with TemporaryDirectory() as scratch:
+        # The native encoder reads this table instead of the events, so the lake's own copy is
+        # never used: it may be older than the events.
+        structure = _structure(lake, Path(scratch) / "structure.parquet")
+        shutil.copytree(
+            package,
+            target / "rift_ml",
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        shutil.copytree(root / "c1_entities", target / "c1_entities")
+        shutil.copytree(ddragon, target / "ddragon")
+        (target / "bin").mkdir()
+        for path in binaries:
+            shutil.copy(path, target / "bin")
+        shutil.copy(package.parent / "colab/train_c2_world.ipynb", target)
+        (target / "lake").mkdir()
+        for path in [*tables, structure]:
+            shutil.copy(path, target / "lake")
     files = {}
     for path in sorted(p for p in target.rglob("*") if p.is_file()):
         with path.open("rb") as stream:

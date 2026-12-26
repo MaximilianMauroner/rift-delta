@@ -22,15 +22,17 @@ Lessons encoded here:
 * Incremental downloads: after each stage succeeds, its outputs are downloaded as
   `<out>/<stage>.tar.gz` with a `.sha256` sidecar, then extracted into `<out>/extracted`.
   --resume skips stages that have a verified tarball. If the VM lacks those outputs, it streams
-  them back up. With --attach --resume, a stage that already finished remotely is downloaded
-  without rerunning it, and a stage that is still running is awaited.
+  them back up. With --attach --resume, stages that already finished remotely are downloaded
+  and one that is still running is awaited, before anything is checked, uploaded or launched.
 * Native code: the default plan sets RIFT_ML_NATIVE=require. A missing binary fails the run
   instead of silently using the much slower Python path.
 * Bundle check: a plan with `requires` compares the bundle with the file list and digests that
-  `pipeline --colab-bundle` wrote, before a session starts. After the upload the VM must hold
-  exactly those files in the bundled folders.
+  `pipeline --colab-bundle` wrote, before a session starts. Before setup the VM must pass the
+  same check, also when attaching without --bundle: it then uses the record on the VM.
 * Cost: `colab stop -s <session>` runs on success, on any error and on SIGINT, SIGTERM or
-  SIGHUP (try/finally plus signal handlers). --keep-session disables this.
+  SIGHUP (try/finally plus signal handlers). --keep-session disables this. A session that holds
+  a finished stage without a verified download in --out is never stopped. It keeps billing, and
+  the last lines say so and give the command that stops it.
 
 Colab CLI assumptions (checked against colab 0.8.1 on this machine; override with --colab):
 `colab new -s NAME --gpu GPU [--high-mem]`, `colab stop -s NAME`, `colab exec -s NAME
@@ -49,6 +51,7 @@ lake/bundle.json against that manifest. Default order: c1, c2, oof, c4, c5, c3.
 
 import argparse
 from hashlib import file_digest
+import inspect
 import json
 import os
 from pathlib import Path
@@ -59,6 +62,7 @@ import sys
 import tarfile
 import threading
 import time
+import zlib
 
 
 def _py(code):
@@ -151,6 +155,9 @@ DEFAULT_PLAN = {
 }
 
 
+RUNNING = ("running", None)
+
+
 class Interrupted(Exception):
     def __init__(self, signum):
         super().__init__(f"received signal {signal.Signals(signum).name}")
@@ -174,8 +181,16 @@ def stage_script(plan, stage, root):
     return f"{exports}; ( {stage['command']}\n)"
 
 
-def bundle_problems(bundle, requires):
-    """Everything that would make this bundle fail or mislead a stage. Empty when it is usable."""
+def sha256(path):
+    with open(path, "rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def bundle_problems(bundle, requires, on_vm=False):
+    """Everything that would make this bundle fail or mislead a stage. Empty when it is usable.
+
+    Its source also runs on the VM, so it may use only `sha256` and the imports in `check_vm`.
+    There, stages add caches and their own top-level folders."""
     record = bundle / "lake/bundle.json"
     try:
         spec = json.loads(record.read_text())
@@ -215,6 +230,13 @@ def bundle_problems(bundle, requires):
         str(p.relative_to(bundle)): p for p in bundle.rglob("*") if p.is_symlink() or not p.is_dir()
     }
     present.pop("lake/bundle.json", None)
+    if on_vm:
+        own = {Path(name).parts[0] for name in files}
+        present = {
+            name: path
+            for name, path in present.items()
+            if Path(name).parts[0] in own and "__pycache__" not in Path(name).parts
+        }
     problems += [f"{name} (listed but missing)" for name in sorted(files.keys() - present.keys())]
     problems += [f"{name} (not in the file list)" for name in sorted(present.keys() - files.keys())]
     if problems:
@@ -226,9 +248,10 @@ def bundle_problems(bundle, requires):
     ]
 
 
-def sha256(path):
-    with open(path, "rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
+def refuse(where, problems, advice=""):
+    if problems:
+        more = f" and {len(problems) - 20} more" if len(problems) > 20 else ""
+        raise StageFailed(f"{where}: {'; '.join(problems[:20])}{more}{advice}")
 
 
 class Heartbeat:
@@ -294,6 +317,10 @@ class Runner:
         self.started = False
         self.stopped = False
         self.heartbeat = None
+        self.unsaved = set()  # Stages the VM may have finished that --out does not hold.
+        self.ending = "no session was opened"
+        if args.attach:  # Until `run` attaches.
+            self.ending = f"session {args.session} was not touched; if it still runs, it is billing"
         self.state_path = self.out / "runner-state.json"
         names = [s["name"] for s in plan["stages"]]
         wanted = args.stages.split(",") if args.stages else names
@@ -303,41 +330,42 @@ class Runner:
         self.stages = [s for s in plan["stages"] if s["name"] in wanted]
 
     def check_bundle(self):
-        """Fail on an unusable bundle before a session costs anything."""
+        """Fail on an unusable local bundle before anything is uploaded."""
         requires = self.plan.get("requires")
-        if not requires:
-            return
-        if self.args.bundle is None:
-            if self.args.attach:
-                return  # The VM was filled earlier. Its setup lines still test the binaries.
+        if requires and self.args.bundle is not None:
+            refuse(f"bundle {self.args.bundle}", bundle_problems(self.args.bundle, requires))
+        elif requires and not self.args.attach:
             raise StageFailed("this plan needs --bundle: a new session starts empty")
-        problems = bundle_problems(self.args.bundle, requires)
-        if problems:
-            more = f" and {len(problems) - 20} more" if len(problems) > 20 else ""
-            raise StageFailed(f"bundle {self.args.bundle}: {'; '.join(problems[:20])}{more}")
 
-    def check_remote_files(self, entries):
-        """The VM must hold exactly the bundled files. An upload removes no leftovers of another
-        bundle, and a file that did not arrive could be missed until a late stage."""
-        find = f"find {shlex.join(entries)} -name __pycache__ -prune -o ! -type d -print"
-        result = self.call(self.ssh(self.in_root(find)), capture=True)
+    def check_vm(self):
+        """Run `bundle_problems` on the VM, against the record there. An upload can lose a file and
+        removes no leftovers of another bundle, and an attached VM may have changed since."""
+        code = "\n".join(
+            [
+                "import json, os",
+                "from hashlib import file_digest",
+                "from pathlib import Path",
+                inspect.getsource(sha256),
+                inspect.getsource(bundle_problems),
+                f"found = bundle_problems(Path('.'), {self.plan['requires']!r}, on_vm=True)",
+                "print(json.dumps(found))",
+            ]
+        )
+        self.show(f"check the files in {self.root} against lake/bundle.json there")
         if self.dry:
             return
-        local = {
-            str(p.relative_to(self.args.bundle))
-            for p in self.args.bundle.rglob("*")
-            if not p.is_dir()
-        }
-        remote = set(result.stdout.splitlines())
-        missing = sorted(p for p in local - remote if "__pycache__" not in Path(p).parts)
-        if missing:
-            raise StageFailed(f"{self.root} lacks bundled files: {', '.join(missing[:20])}")
-        extra = sorted(remote - local)
-        if extra:
-            raise StageFailed(
-                f"{self.root} holds files that are not in this bundle: {', '.join(extra[:20])}. "
-                "Use a new session or another --remote-root"
-            )
+        # A folder that does not exist yet is an empty one, not a failed connection.
+        root = shlex.quote(self.root)
+        line = f"mkdir -p {root} && cd {root} && python3 -c {shlex.quote(code)}"
+        result = self.call(self.ssh(line), check=False, capture=True, quiet=True)
+        if result.returncode or not result.stdout:
+            raise StageFailed(f"could not check {self.root}: {result.stderr[-2000:]}")
+        advice = (
+            "Use a new session or another --remote-root"
+            if self.args.bundle
+            else "Pass --bundle, or use a new session"
+        )
+        refuse(self.root, json.loads(result.stdout), f". {advice}")
 
     # Command construction ------------------------------------------------------------------
 
@@ -356,8 +384,9 @@ class Runner:
     def show(self, text):
         print(text, flush=True) if self.dry else log("$ " + text)
 
-    def call(self, argv, *, check=True, capture=False, stdin=None, timeout=None):
-        self.show(shlex.join(argv) + (f" < {stdin}" if stdin else ""))
+    def call(self, argv, *, check=True, capture=False, stdin=None, timeout=None, quiet=False):
+        if not quiet:
+            self.show(shlex.join(argv) + (f" < {stdin}" if stdin else ""))
         if self.dry:
             return subprocess.CompletedProcess(argv, 0, "", "")
         is_ssh = len(argv) >= 2 and argv[0] == self.args.colab and argv[1] == "ssh"
@@ -441,21 +470,14 @@ class Runner:
         bundle = self.args.bundle
         if bundle is None:
             log("no --bundle given; the remote root must be populated already")
-            tests = {"file": "-s", "folder": "-d", "program": "-x"}
-            line = "; ".join(
-                f"test {tests[kind]} {shlex.quote(name)} || echo {shlex.quote(name)}"
-                for name, kind in self.plan.get("requires", {}).items()
-            )
-            if line:
-                absent = self.call(self.ssh(self.in_root(line)), capture=True).stdout.split()
-                if absent:
-                    raise StageFailed(f"{self.root} lacks {', '.join(absent)}; pass --bundle")
+            if self.plan.get("requires"):
+                self.check_vm()
             return
         entries = sorted(p.name for p in bundle.iterdir())
         consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xf -"))
         self.pipe(["tar", "-C", str(bundle), "-cf", "-", "--", *entries], consumer)
         if self.plan.get("requires"):
-            self.check_remote_files(entries)
+            return self.check_vm()  # Covers every file, so the large ones too.
         large = sorted(
             p
             for p in bundle.rglob("*")
@@ -531,7 +553,7 @@ class Runner:
             return None
         if words[0] == "EXIT" and len(words) > 1:
             return ("exit", int(words[1]))
-        return ("running", None) if words[0] == "RUNNING" else ("absent", None)
+        return RUNNING if words[0] == "RUNNING" else ("absent", None)
 
     def launch(self, stage):
         name = stage["name"]
@@ -550,6 +572,7 @@ class Runner:
 
     def wait(self, stage):
         name = stage["name"]
+        self.unsaved.discard(name)  # A stage that is still at work holds no result to save.
         failures, began = 0, time.monotonic()
         absent = 0
         while True:
@@ -558,6 +581,7 @@ class Runner:
                 failures += 1
                 log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
                 if failures >= self.args.max_poll_failures:
+                    self.unsaved.add(name)  # It may have finished in the meantime.
                     raise StageFailed(f"{name}: lost contact with the session")
             else:
                 failures = 0
@@ -568,6 +592,7 @@ class Runner:
                             self.ssh(self.in_root(f"tail -n 60 .runner/{name}.log")), check=False
                         )
                         raise StageFailed(f"{name} exited {code}")
+                    self.unsaved.add(name)
                     return
                 absent = absent + 1 if kind == "absent" else 0
                 if absent >= 2:
@@ -577,25 +602,61 @@ class Runner:
                 raise StageFailed(f"{name} exceeded {limit} hours")
             time.sleep(self.args.poll_s)
 
+    def fetch_finished(self, todo):
+        """Save what an attached VM already finished. Returns the stages left to launch.
+
+        This comes before every check, upload and setup line: none of them is needed to download
+        a result, and a failed one ends the session. Without --resume nothing is downloaded, but
+        `unsaved` still keeps a finished stage from being lost."""
+        if self.dry:
+            if self.args.resume:
+                self.show("download each stage the VM has finished; wait for one still running")
+            return todo
+        self.unsaved = {s["name"] for s in self.plan["stages"] if not self.downloaded(s)}
+        states = {name: self.known_status(name) for name in sorted(self.unsaved)}
+        self.unsaved = {n for n, state in states.items() if state in (("exit", 0), RUNNING)}
+        if not self.args.resume:
+            for stage in todo:
+                if states.get(stage["name"]) == RUNNING:
+                    raise StageFailed(f"{stage['name']} still runs there; pass --resume to await it")
+            return todo
+        for state in (("exit", 0), RUNNING):  # Finished work first; a running stage takes hours.
+            for stage in [s for s in todo if states[s["name"]] == state]:
+                name = stage["name"]
+                if state == RUNNING:
+                    log(f"{name}: already running on the VM; waiting")
+                    self.record(name, "running")
+                    self.wait(stage)
+                else:
+                    log(f"{name}: already finished on the VM; downloading")
+                self.download(stage)
+                todo = [s for s in todo if s is not stage]
+        return todo
+
+    def known_status(self, name):
+        """`status`, asked again while the VM does not answer."""
+        for failures in range(1, self.args.max_poll_failures + 1):
+            state = self.status(name)
+            if state is not None:
+                return state
+            log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
+            time.sleep(self.args.poll_s)
+        raise StageFailed(f"{name}: lost contact with the session")
+
     def run_stage(self, stage):
         name = stage["name"]
-        if self.args.resume and not self.dry:
-            state = self.status(name)
-            if state == ("exit", 0):
-                log(f"{name}: already finished on the VM; downloading")
-                return
-            if state == ("running", None):
-                log(f"{name}: already running on the VM; waiting")
-                return self.wait(stage)
         log(f"{name}: launching")
+        self.record(name, "running")
+        self.unsaved.discard(name)  # The launch deletes an earlier result.
         self.launch(stage)
         if self.dry:
             self.show(
                 f"every {self.args.poll_s:g}s until .runner/{name}.exit exists: "
                 + shlex.join(self.ssh(f"cd {self.root} && cat .runner/{name}.exit"))
             )
-            return
-        self.wait(stage)
+        else:
+            self.wait(stage)
+        self.download(stage)
 
     def download(self, stage):
         path = self.tarball(stage)
@@ -613,13 +674,15 @@ class Runner:
                         raise StageFailed(f"{stage['name']} archive lacks {missing}")
                     archive.extractall(self.out / "extracted", filter="data")
                 break
-            except (StageFailed, tarfile.TarError, EOFError, OSError) as error:
+            except (StageFailed, tarfile.TarError, zlib.error, EOFError, OSError) as error:
                 log(f"{stage['name']}: download attempt {attempt} failed: {error}")
                 if attempt == 3:
-                    raise
+                    raise StageFailed(f"{stage['name']}: download failed: {error}") from error
                 time.sleep(min(30, self.args.poll_s))
         os.replace(part, path)
         path.with_name(path.name + ".sha256").write_text(f"{sha256(path)}  {path.name}\n")
+        self.unsaved.discard(stage["name"])
+        self.record(stage["name"], "downloaded")
         log(f"{stage['name']}: saved {path} ({path.stat().st_size} bytes)")
 
     def record(self, name, status):
@@ -633,16 +696,25 @@ class Runner:
         if self.stopped or not self.started:
             return
         self.stopped = True
-        if self.args.keep_session:
-            log(f"--keep-session: session {self.args.session} is still running and billing")
+        session, stop = self.args.session, shlex.join(self.colab("stop"))
+        if self.unsaved and not self.dry:
+            names = ", ".join(sorted(self.unsaved))
+            log(f"session {session} may hold work that is not in {self.out}: {names}")
+            log("fetch it with --attach --resume, before Colab reclaims the idle session")
+        if self.args.keep_session or (self.unsaved and not self.dry):
+            self.ending = f"session {session} is still running and billing; stop it with: {stop}"
             return
         for attempt in range(3):
             try:
                 if self.call(self.colab("stop"), check=False, timeout=120).returncode == 0:
+                    self.ending = "session stopped"
                     return
             except (subprocess.TimeoutExpired, OSError) as error:
                 log(f"colab stop failed: {error}")
-        log(f"WARNING: could not confirm that session {self.args.session} stopped")
+        self.ending = (
+            f"WARNING: could not confirm that session {session} stopped, so it may still be "
+            f"billing; stop it with: {stop}"
+        )
 
     # Driver -------------------------------------------------------------------------------
 
@@ -655,33 +727,27 @@ class Runner:
         try:
             if not self.dry:
                 self.out.mkdir(parents=True, exist_ok=True)
-            pending = []
-            for stage in self.stages:
-                if self.args.resume and self.downloaded(stage):
-                    log(f"{stage['name']}: already downloaded; skipping")
-                    pending.append(stage)
-                else:
-                    break
-            remaining = self.stages[len(pending) :]
-            if not remaining:
-                log("every requested stage is already downloaded")
+            todo = [s for s in self.stages if not (self.args.resume and self.downloaded(s))]
+            if not self.args.attach and todo:
+                self.check_bundle()  # Before a session costs anything.
+            if todo:
+                self.start_session()
+                self.start_heartbeat()
+            if self.args.attach and todo:
+                todo = self.fetch_finished(todo)
+                if todo:
+                    self.check_bundle()
+            if not todo:
+                log("every requested stage is downloaded")
                 return 0
-            self.check_bundle()
-            self.start_session()
-            self.start_heartbeat()
             self.upload_bundle()
             self.setup()
-            for stage in pending:
-                self.restore(stage)
-            for stage in remaining:
-                if self.args.resume and self.downloaded(stage):
+            for stage in self.stages:
+                if stage in todo:
+                    self.run_stage(stage)
+                else:
                     log(f"{stage['name']}: already downloaded; skipping")
                     self.restore(stage)
-                    continue
-                self.record(stage["name"], "running")
-                self.run_stage(stage)
-                self.download(stage)
-                self.record(stage["name"], "downloaded")
             log("all stages complete")
             return 0
         finally:
@@ -747,11 +813,14 @@ def main(argv=None):
     try:
         return runner.run()
     except Interrupted as error:
-        log(f"aborted: {error}; session stopped")
+        log(f"aborted: {error}")
         return 128 + error.signum
     except (StageFailed, subprocess.SubprocessError, OSError) as error:
-        log(f"failed: {error}; session stopped")
+        log(f"failed: {error}")
         return 1
+    finally:
+        if not runner.dry:
+            log(runner.ending)
 
 
 if __name__ == "__main__":
