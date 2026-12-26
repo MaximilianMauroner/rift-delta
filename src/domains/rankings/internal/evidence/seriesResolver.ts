@@ -36,12 +36,16 @@ export function resolveCanonicalSeries(matches: readonly MatchRecord[]): Canonic
       previous === undefined || previous === match.officialMatchId ? match.officialMatchId : null)
   }
 
-  const fallbackStartDates = fallbackSeriesStartDates(matches)
-  const grouped = new Map<string, MatchRecord[]>()
+  const seriesIds = new Map<MatchRecord, string>()
   for (const match of matches) {
     const sourceId = sourceMatchSeriesKey(match)
     const officialMatchId = match.officialMatchId || (sourceId && officialIdsBySourceSeries.get(sourceId))
-    const id = officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match, fallbackStartDates.get(match))
+    seriesIds.set(match, officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match))
+  }
+  joinConsecutiveGames(seriesIds)
+
+  const grouped = new Map<string, MatchRecord[]>()
+  for (const [match, id] of seriesIds) {
     const games = grouped.get(id)
     if (games) games.push(match)
     else grouped.set(id, [match])
@@ -129,35 +133,45 @@ function buildCanonicalSeries(id: string, inputGames: MatchRecord[]): CanonicalS
   }
 }
 
-const MAX_FALLBACK_GAME_GAP_MS = 3 * 60 * 60_000
+const MAX_CONSECUTIVE_GAME_GAP_MS = 3 * 60 * 60_000
 
-/** Rows without a series ID are grouped by date. Consecutive game numbers carry a late series past UTC midnight. */
-function fallbackSeriesStartDates(matches: readonly MatchRecord[]) {
-  const candidates = new Map<string, MatchRecord[]>()
-  for (const match of matches) {
-    if (match.officialMatchId || match.gameNumber === undefined || !Number.isFinite(Date.parse(match.datetimeUtc ?? ''))) continue
-    const key = canonicalSeriesId(match, '')
-    if (!key.startsWith('fallback\u0000')) continue
-    const games = candidates.get(key)
+/**
+ * A game without a series ID is grouped by its UTC date. Join it to the series its game number directly
+ * continues, so a late series survives midnight and one unlinked game stays with its linked neighbours.
+ */
+function joinConsecutiveGames(seriesIds: Map<MatchRecord, string>) {
+  const gamesByPairing = new Map<string, MatchRecord[]>()
+  for (const match of seriesIds.keys()) {
+    const statedBo1 = normalizedBestOf(match.bestOf) === 1 && match.bestOfBasis !== 'fallback'
+    if (statedBo1 || match.gameNumber === undefined || !Number.isFinite(Date.parse(match.datetimeUtc ?? ''))) continue
+    const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)].sort(compareCodeUnits)
+    const key = joinKey(match.sourceProvider ?? 'unknown', match.event, ...teams)
+    const games = gamesByPairing.get(key)
     if (games) games.push(match)
-    else candidates.set(key, [match])
+    else gamesByPairing.set(key, [match])
   }
 
-  const startDates = new Map<MatchRecord, string>()
-  for (const games of candidates.values()) {
+  const unlinked = (match: MatchRecord) => seriesIds.get(match)!.startsWith('fallback\u0000')
+  for (const games of gamesByPairing.values()) {
+    if (!games.some(unlinked)) continue
     games.sort(compareSeriesGames)
-    for (const [index, game] of games.entries()) {
-      const previous = games[index - 1]
-      if (!previous || game.gameNumber !== previous.gameNumber! + 1) continue
-      if (Date.parse(game.datetimeUtc!) - Date.parse(previous.datetimeUtc!) > MAX_FALLBACK_GAME_GAP_MS) continue
-      const startDate = startDates.get(previous) ?? previous.date
-      if (startDate < game.date) startDates.set(game, startDate)
+    for (let index = games.length - 2; index >= 0; index--) {
+      const [game, next] = [games[index]!, games[index + 1]!]
+      if (unlinked(game) && !unlinked(next) && directlyContinues(game, next)) seriesIds.set(game, seriesIds.get(next)!)
+    }
+    for (let index = 1; index < games.length; index++) {
+      const [previous, game] = [games[index - 1]!, games[index]!]
+      if (unlinked(game) && directlyContinues(previous, game)) seriesIds.set(game, seriesIds.get(previous)!)
     }
   }
-  return startDates
 }
 
-function canonicalSeriesId(match: MatchRecord, date = match.date) {
+function directlyContinues(previous: MatchRecord, game: MatchRecord) {
+  return game.gameNumber === previous.gameNumber! + 1
+    && Date.parse(game.datetimeUtc!) - Date.parse(previous.datetimeUtc!) <= MAX_CONSECUTIVE_GAME_GAP_MS
+}
+
+function canonicalSeriesId(match: MatchRecord) {
   const provider = match.sourceProvider ?? 'unknown'
   const sourceMatchId = sourceMatchSeriesKey(match)
   if (sourceMatchId) return sourceMatchId
@@ -166,7 +180,7 @@ function canonicalSeriesId(match: MatchRecord, date = match.date) {
 
   const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)]
     .sort((left, right) => compareCodeUnits(left, right))
-  const fallbackBase = joinKey('fallback', date, provider, match.event, match.phase, ...teams)
+  const fallbackBase = joinKey('fallback', match.date, provider, match.event, match.phase, ...teams)
   if (normalizedBestOf(match.bestOf) === 1 && match.bestOfBasis !== 'fallback') {
     return joinKey(fallbackBase, match.id)
   }

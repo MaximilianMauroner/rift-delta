@@ -81,6 +81,7 @@ export function mergeCommunityMatchSources({
     appendMatch(oracleStatOutcomeMatches, matchStatOutcomeKey(retainedMatch), retainedMatch)
   }
 
+  const singleGameStages = completedSingleGameGroupStages(leaguepediaMatches)
   const verifiedLeaguepediaLinks = uniqueLeaguepediaGameLinks(merged, leaguepediaMatches)
   const verifiedOracleByLeaguepediaGame = new Map([...verifiedLeaguepediaLinks].map(([oracle, leaguepedia]) => [leaguepedia.sourceGameId ?? leaguepedia.id, oracle]))
   for (const match of leaguepediaMatches) {
@@ -89,7 +90,7 @@ export function mergeCommunityMatchSources({
     const oracleStatDuplicate = consumeOracleDuplicate(oracleStatOutcomeMatches, matchStatOutcomeKey(match),
       verifiedOracleByLeaguepediaGame.get(match.sourceGameId ?? match.id), canConsumeOracle)
     if (oracleStatDuplicate) {
-      enrichRetainedOracleMatch(oracleStatDuplicate, match, verifiedLeaguepediaLinks.get(oracleStatDuplicate))
+      enrichRetainedOracleMatch(oracleStatDuplicate, match, singleGameStages, verifiedLeaguepediaLinks.get(oracleStatDuplicate))
       registerMatchKeys(seen, seenByRetained, match, oracleStatDuplicate)
       continue
     }
@@ -102,7 +103,7 @@ export function mergeCommunityMatchSources({
           || (reservedSource.sourceGameId ?? reservedSource.id) === match.sourceGameId
       })
     if (seenDuplicate) {
-      enrichRetainedOracleMatch(seenDuplicate.retained, match, verifiedLeaguepediaLinks.get(seenDuplicate.retained))
+      enrichRetainedOracleMatch(seenDuplicate.retained, match, singleGameStages, verifiedLeaguepediaLinks.get(seenDuplicate.retained))
       registerMatchKeys(seen, seenByRetained, match, seenDuplicate.retained)
       continue
     }
@@ -110,7 +111,7 @@ export function mergeCommunityMatchSources({
     if (isResultOnlyGapFill(match)) {
       const oracleOutcomeDuplicate = consumeOracleDuplicate(oracleOutcomeMatches, matchOutcomeKey(match), undefined, canConsumeOracle)
       if (oracleOutcomeDuplicate) {
-        enrichRetainedOracleMatch(oracleOutcomeDuplicate, match, verifiedLeaguepediaLinks.get(oracleOutcomeDuplicate))
+        enrichRetainedOracleMatch(oracleOutcomeDuplicate, match, singleGameStages, verifiedLeaguepediaLinks.get(oracleOutcomeDuplicate))
         registerMatchKeys(seen, seenByRetained, match, oracleOutcomeDuplicate)
         continue
       }
@@ -432,9 +433,10 @@ function gameTimesCompatible(left: MatchRecord, right: MatchRecord, clockToleran
   return left.gameLengthSeconds === undefined || right.gameLengthSeconds === undefined || left.gameLengthSeconds === right.gameLengthSeconds
 }
 
-function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: MatchRecord, verifiedDuplicate?: MatchRecord) {
+function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: MatchRecord,
+  singleGameStages: ReadonlySet<string>, verifiedDuplicate?: MatchRecord) {
   if (retainedMatch.sourceProvider !== 'oracles-elixir' || duplicateMatch.sourceProvider !== 'leaguepedia-cargo') return
-  mergeFormatProvenance(retainedMatch, duplicateMatch)
+  mergeFormatProvenance(retainedMatch, duplicateMatch, singleGameStages)
   const verifiedLink = verifiedDuplicate !== undefined
     && (verifiedDuplicate.sourceGameId ?? verifiedDuplicate.id) === (duplicateMatch.sourceGameId ?? duplicateMatch.id)
   const identity = sharedSeriesIdentity(duplicateMatch)
@@ -461,14 +463,41 @@ function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: M
   if (verifiedLink) retainedMatch.sourceMatchId = identity?.gameId ?? duplicateMatch.sourceGameId
 }
 
-function mergeFormatProvenance(retainedMatch: MatchRecord, duplicateMatch: MatchRecord) {
+function leaguepediaStage(match: MatchRecord) {
+  const [, stage, game] = match.sourceGameId?.match(/^(.+_.+)_\d+_([1-5])$/) ?? []
+  return stage && game ? { stage, game: Number(game) } : undefined
+}
+
+/** Group stages where every match has one game and the event has already moved on to a later stage. */
+function completedSingleGameGroupStages(matches: MatchRecord[]) {
+  const stages = new Map<string, { event: string; group: boolean; lastGame: number; start: string; end: string }>()
+  for (const match of matches) {
+    const parsed = leaguepediaStage(match)
+    const time = match.datetimeUtc
+    if (!parsed || !time) continue
+    const stage = stages.get(parsed.stage)
+    if (!stage) {
+      stages.set(parsed.stage, { event: match.event, group: match.phase === 'Group Stage', lastGame: parsed.game, start: time, end: time })
+      continue
+    }
+    stage.lastGame = Math.max(stage.lastGame, parsed.game)
+    if (time < stage.start) stage.start = time
+    if (time > stage.end) stage.end = time
+  }
+  return new Set([...stages].filter(([, stage]) => stage.group && stage.lastGame === 1
+    && [...stages.values()].some((later) => later.event === stage.event && later.start > stage.end))
+    .map(([key]) => key))
+}
+
+function mergeFormatProvenance(retainedMatch: MatchRecord, duplicateMatch: MatchRecord, singleGameStages: ReadonlySet<string>) {
   const basisRank = { fallback: 0, provider: 1, official: 2 } as const
   const retainedRank = retainedMatch.bestOfBasis ? basisRank[retainedMatch.bestOfBasis] : 1
   const duplicateRank = duplicateMatch.bestOfBasis ? basisRank[duplicateMatch.bestOfBasis] : 1
   if (duplicateRank < retainedRank) return
-  // Oracle only flags playoffs, so a named group stage is the better guess when neither source states a format.
-  const namesGroupStage = retainedRank === 0 && retainedMatch.phase === 'Playoffs' && duplicateMatch.phase === 'Group Stage'
-  if (duplicateRank === retainedRank && !namesGroupStage && duplicateMatch.bestOf <= retainedMatch.bestOf) return
+  // Oracle's playoffs flag guesses a best-of-five. A finished group stage of single games is better evidence.
+  const provenBo1 = retainedRank === 0 && duplicateMatch.bestOf === 1
+    && singleGameStages.has(leaguepediaStage(duplicateMatch)?.stage ?? '')
+  if (duplicateRank === retainedRank && !provenBo1 && duplicateMatch.bestOf <= retainedMatch.bestOf) return
   retainedMatch.bestOf = duplicateMatch.bestOf
   retainedMatch.bestOfBasis = duplicateMatch.bestOfBasis
 }

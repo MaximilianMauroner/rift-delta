@@ -343,7 +343,6 @@ test('an exact scoreboard in the same slot links games whose start times disagre
     const merged = mergeCommunityMatchSources(sources)
     assert.equal(merged.find((match) => match.gameNumber === 2)?.sourceMatchId,
       linked ? leaguepediaGames[1].id : undefined, datetimeUtc)
-    assert.deepEqual(resolveCanonicalSeries(merged).map((series) => series.games.length), linked ? [2] : [1, 1], datetimeUtc)
   }
   const revised = importedSources(oracleCsv.replace('57965', '57966'))
   revised.leaguepediaMatches[1].datetimeUtc = '2026-01-15T09:43:47Z'
@@ -351,19 +350,40 @@ test('an exact scoreboard in the same slot links games whose start times disagre
     .find((match) => match.sourceGameId === 'LOLTMNT03_336246')?.sourceMatchId, undefined)
 })
 
-test('a named group stage replaces the best-of-five guess from a bare playoffs flag', () => {
-  for (const [stage, wins, format, state] of [
-    ['Group Stage', 1, 1, 'completed'], ['Group Stage', 2, 3, 'completed'], ['Semifinals', 1, 5, 'ongoing'],
+test('one linked game keeps its unlinked neighbours in the same series', () => {
+  for (const linked of [0, 1]) {
+    const sources = importedSources()
+    sources.leaguepediaMatches = [sources.leaguepediaMatches[linked]]
+    for (const oracleMatches of [sources.oracleMatches, sources.oracleMatches.toReversed()]) {
+      const merged = mergeCommunityMatchSources({ ...sources, oracleMatches })
+      assert.equal(merged.filter((match) => match.sourceMatchId).length, 1)
+      assert.deepEqual(resolveCanonicalSeries(merged).map((entry) => [entry.games.length, entry.state]), [[2, 'completed']])
+    }
+  }
+})
+
+test('only a finished group stage of single games replaces the best-of-five guess from a playoffs flag', () => {
+  const event = 'Esports World Cup 2026'
+  const row = (id: string, index: number, datetimeUtc: string) =>
+    ({ ...leaguepediaGames[index], id: `${event}_${id}`, event, datetimeUtc, date: datetimeUtc.slice(0, 10) })
+  const opener = row('Group Stage_1_1', 0, leaguepediaGames[0].datetimeUtc)
+  const secondGame = row('Group Stage_1_2', 1, leaguepediaGames[1].datetimeUtc)
+  const otherLonger = { ...row('Group Stage_2_2', 1, '2026-01-15 12:00:00'), teamA: 'T1', winner: 'T1' }
+  const semifinal = { ...row('Semifinals_1_1', 1, '2026-01-16 12:00:00'), teamA: 'T1', winner: 'T1' }
+  for (const [label, rows, format, state] of [
+    ['finished stage', [opener, semifinal], 1, 'completed'],
+    ['running stage', [opener], 5, 'ongoing'],
+    ['another match went longer', [opener, otherLonger, semifinal], 5, 'ongoing'],
+    ['this match went longer', [opener, secondGame, semifinal], 3, 'completed'],
+    ['knockout', [{ ...opener, id: `${event}_Quarterfinals_1_1` }, semifinal], 5, 'ongoing'],
   ] as const) {
-    const csv = oracleCsv.split('\n').slice(0, wins === 1 ? 3 : 5).join('\n').replaceAll(',LCK,Cup,0,', ',EWC,,1,')
-    const merged = mergeCommunityMatchSources({
+    const games = (rows as readonly { id: string }[]).includes(secondGame) ? 5 : 3
+    const csv = oracleCsv.split('\n').slice(0, games).join('\n').replaceAll(',LCK,Cup,0,', ',EWC,,1,')
+    const series = resolveCanonicalSeries(mergeCommunityMatchSources({
       oracleMatches: importOraclesElixirCsv(csv).matches,
-      leaguepediaMatches: importLeaguepediaSnapshot({ matches: leaguepediaGames.slice(0, wins).map((game, index) => ({
-        ...game, id: `Esports World Cup 2026_${stage}_1_${index + 1}`, event: 'Esports World Cup 2026',
-      })) }).matches,
-    })
-    const [series] = resolveCanonicalSeries(merged)
-    assert.deepEqual([series.format, series.state], [format, state], `${stage} ${wins}`)
+      leaguepediaMatches: importLeaguepediaSnapshot({ matches: [...rows] }).matches,
+    })).find((entry) => entry.games.some((match) => match.sourceGameId === 'LOLTMNT03_336244'))
+    assert.deepEqual([series?.format, series?.state], [format, state], label)
   }
 })
 
