@@ -4,7 +4,7 @@ import test from 'node:test'
 import { bands, inBand } from '../src/browser/game-state/strata'
 import { loadStrength } from '../src/browser/game-state/strength'
 import type { PublishedTierRow } from '../src/domains/champions/published'
-import { buildRequest, emptyContext, evidenceLabel, gameSlots, helpsAgainst, localAlternative, planBuild, pregameOnly, pregameSlots, readRecommendations, slots } from '../src/views/champions/builds'
+import { buildRequest, canPin, emptyContext, evidenceLabel, gameSlots, helpsAgainst, localAlternative, planBuild, pregameOnly, pregameSlots, readRecommendations, slots } from '../src/views/champions/builds'
 import { blindOutlook, gameTiers, researchRanking, sortTierRows, tierLists } from '../src/views/champions/ranking'
 
 test('Champion setup and Strength are available in production without preview switches', () => {
@@ -135,7 +135,53 @@ test('setup attributes a joint estimate only to the exact complete page and pres
   const parsed = readRecommendations({ modelBest, choiceEvidence: choices })
   assert.equal(parsed.find(row => row.slot === 'runes')?.confidence, 'Lean')
   assert.equal(parsed.find(row => row.slot === 'shards')?.adjustedPp, undefined)
+  const changed = planBuild({ remote: () => parsed, fallback: [], threat: () => '', pins: { shards: 'Different shards' } })
+  assert.equal(changed.find(row => row.slot === 'runes')?.pick?.adjustedPp, undefined)
   assert.equal(parsed.find(row => row.slot === 'spells')?.effectiveGames, 120)
   const pinned = readRecommendations({ modelBest: { ...modelBest, statShards: [5008, 5008, 5003] }, choiceEvidence: choices })
   assert.equal(pinned.find(row => row.slot === 'runes')?.adjustedPp, undefined)
+})
+
+test('only the unchanged nine-choice page shows the model estimate, once', () => {
+  const evidence = { confidence: 'Strong', adjustedPp: 4, interval90Pp: [2, 6] }
+  const picks = readRecommendations({ recommendations: [
+    { slot: 'runes', option: '8005 + 8009 + 9104 + 8014 + 8473 + 8451', ...evidence },
+    { slot: 'shards', option: '5005 + 5008 + 5001', ...evidence },
+  ] })
+  const estimates = (pins: Partial<Record<'runes' | 'shards', string>>) =>
+    planBuild({ remote: () => picks, fallback: [], threat: () => '', pins })
+      .filter(row => row.pick && row.chosen === row.pick.option && row.pick.adjustedPp === 4)
+      .map(row => row.slot)
+  assert.deepEqual(estimates({ shards: 'Different shards' }), [])
+  assert.deepEqual(estimates({ runes: 'Different runes' }), [])
+  assert.deepEqual(estimates({ runes: picks[0].option, shards: picks[1].option }), ['runes'])
+  assert.deepEqual(estimates({}), ['runes'])
+})
+
+test('a toss-up does not attribute the alternative’s gain to the reference boots', () => {
+  const [boots] = readRecommendations({ recommendations: [{
+    slot: 'boots', option: 'Plated Steelcaps', mostPlayed: 'Plated Steelcaps',
+    confidence: 'Toss-up', adjustedPp: 1, interval90Pp: [-0.645, 2.645], effectiveGames: 500,
+  }] })
+  assert.equal(evidenceLabel(boots), 'Toss-up')
+  assert.equal(boots.adjustedPp, undefined)
+  assert.equal(boots.interval90Pp, undefined)
+})
+
+test('core pins take priority over model picks and exhausted slots stay empty', () => {
+  const picks = readRecommendations({ recommendations: [
+    { slot: 'core1', option: 'Trinity Force', confidence: 'Lean' },
+    { slot: 'core2', option: 'Trinity Force', confidence: 'Lean' },
+    { slot: 'core3', option: 'Black Cleaver', confidence: 'Lean' },
+  ] })
+  const rows = (...names: string[]) => names.map(name => ({ name, games: 10, wins: 5 }))
+  const options = { core1: rows('Trinity Force', 'Sterak’s Gage'), core2: rows('Trinity Force', 'Black Cleaver'), core3: rows('Black Cleaver') }
+  const plan = (pins = {}, model = picks) => planBuild({
+    published: { options, picks: [] } as never, remote: () => model, fallback: [], threat: () => '', pins,
+  }).filter(row => row.slot.startsWith('core')).map(row => row.chosen)
+  assert.equal(canPin('core2', 'Trinity Force', { core1: 'Trinity Force' }), false)
+  assert.deepEqual(plan({ core2: 'Trinity Force' }), ['Sterak’s Gage', 'Trinity Force', 'Black Cleaver'])
+  assert.deepEqual(plan(), ['Trinity Force', undefined, 'Black Cleaver'])
+  assert.deepEqual(plan({ core1: 'Trinity Force', core2: 'Trinity Force' }), ['Trinity Force', undefined, 'Black Cleaver'])
+  assert.deepEqual(plan({ core2: 'Black Cleaver' }, []), ['Trinity Force', 'Black Cleaver', undefined])
 })
