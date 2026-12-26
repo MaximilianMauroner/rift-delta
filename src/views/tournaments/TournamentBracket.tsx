@@ -239,7 +239,7 @@ function ColumnHeader({ x, width = CARD_W, title, series, timezone, current = fa
   </div>
 }
 
-/** Scrolls sideways inside its own frame. Opens with the current round and the one after it in view, and as much history as fits. */
+/** Scrolls sideways inside its own frame, which is positioned so hidden labels scroll with it and cannot widen the page. Opens with the current round and the one after it in view, and as much history as fits. */
 function BracketScroller({ columns, focusColumn, columnWidth, children }: {
   columns: string[]; focusColumn: number; columnWidth: number; children: ReactNode
 }) {
@@ -275,7 +275,7 @@ function BracketScroller({ columns, focusColumn, columnWidth, children }: {
     </div> : null}
     <div ref={ref} id={id} tabIndex={0} role="region" aria-label="Bracket, scrolls sideways"
       aria-describedby={more.start || more.end ? `${id}-hint` : undefined} data-more-start={more.start} data-more-end={more.end}
-      className="bracket-frame min-w-0 overflow-x-auto overscroll-x-contain border-y border-line px-1 pt-1 pb-3 outline-none focus-visible:ring-1 focus-visible:ring-focus">
+      className="bracket-frame relative min-w-0 overflow-x-auto overscroll-x-contain border-y border-line px-1 pt-1 pb-3 outline-none focus-visible:ring-1 focus-visible:ring-focus">
       {children}
     </div>
   </div>
