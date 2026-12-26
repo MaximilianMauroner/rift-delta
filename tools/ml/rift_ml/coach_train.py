@@ -39,7 +39,9 @@ def evaluate_world(runtime, games, *, packed=None, indices=None, batch_runtime=N
         p_co = np.array([float(p[0]) for p in champ_only_probs], dtype=np.float64)
     elif isinstance(scorer.neural, torch.nn.Module):
         # Verify exact ONNX parity against the 200 sampled games before GPU-packed bulk scoring.
-        full_probs = packed.probability_packed(indices, scorer, device=device)
+        full_probs = packed.probability_packed(
+            indices, scorer, device=device, neural=scorer.held_out_neural
+        )
         p_co = packed.probability_packed_champ_only(indices, scorer, device=device)
         for pos, onnx_res in zip(sample_indices, sample_onnx_probs, strict=True):
             np.testing.assert_allclose(full_probs[pos][0], float(onnx_res["with_history"][0]), atol=5e-4, rtol=0)
@@ -85,9 +87,9 @@ def fit_primary(games, c1, root, *, packed=None, device="cpu"):
         sample = test[0].x
     else:
         runtime = fit(
-            games, data, packed_all=packed, game_indices=train_idx, batch_size=bs, device=device, **LOCAL_CONFIG
+            games, data, packed_all=packed, game_indices=train_idx, held_out=test_idx,
+            batch_size=bs, device=device, **LOCAL_CONFIG,
         )
-        packed.apply_roles(games, runtime.role_prior, test_idx)
         sample = packed.reconstruct_game_x(test_idx[0])
     metadata = {"entities": verify_manifest(c1), "config": LOCAL_CONFIG}
     restored = runtime.export(root / "c2_world", sample, metadata)

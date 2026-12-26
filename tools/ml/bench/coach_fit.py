@@ -359,7 +359,7 @@ def run(args, clock, package, display_done):
     if not clock.done("evaluateOOF"):
         with (
             clock.measure(train, "train_neural", "C2 neural fit"),
-            clock.measure(train, "train_trees", "C2 tree fit"),
+            clock.measure(train, "boost_trees", "C2 tree fit"),
             clock.measure(entities, "pretrain", "C1 pretraining"),
         ):
             fit_world(args, clock)
