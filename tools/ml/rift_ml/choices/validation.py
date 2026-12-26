@@ -217,20 +217,18 @@ def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings
             if 0 <= iid < max_i:
                 i_tbl[pi, iid] = vec
     x = features(c_tbl[p_idx, champions], i_tbl[p_idx, action0])
-    # Number the cells by first appearance, as `hidden_champion_ll` does. It sums over them in
-    # that order.
-    _, first, inverse = np.unique(
-        champions * (max_i + 1) + action0, return_index=True, return_inverse=True
-    )
-    cells = np.argsort(np.argsort(first))[inverse]
+    cells = champions * (max_i + 1) + action0
     pred, base = np.empty((2, len(y)))
 
     def _fit_fold(f):
         train, test = _hidden_split(folds, match_ids, f)
         p_val = y[train].mean()
         offset = np.log(p_val / (1 - p_val))
+        # Number the cells by first appearance in the training rows, as `hidden_champion_ll` does.
+        # It sums over them in that order.
+        train_cells, _ = _factorize(cells[train].tolist())
         beta, *_, intercept = empirical_fit(
-            x[train], y[train], np.full(int(train.sum()), offset), cells[train]
+            x[train], y[train], np.full(int(train.sum()), offset), train_cells
         )
         return test, expit(offset + intercept + x[test] @ beta), p_val
 
