@@ -1016,6 +1016,20 @@ test('a finished patch keeps its ladder target while the ladder moves on', async
   assert.deepEqual(['16.9', '16.10', '16.11'].map(patch => isFinishedPatch(patch, periods, 5)), [true, false, false])
 })
 
+test('a ladder target saved under an earlier weighting method is not reused', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'champ-method-'))
+  t.after(() => rm(cacheDir, { recursive: true, force: true }))
+  const ladder = (totalPlayers: number) => ({ platform: 'NA1', totalPlayers }) as unknown as LadderPopulation
+  // v3 counted a repeated lookup as a sixth ranked player and took ladder sizes from unfinished searches.
+  const saved = JSON.stringify({ method: 'ladder-game-poststrat-v3', savedAt: new Date().toISOString(), population: ladder(1000) })
+  await writeFile(join(cacheDir, 'ladder-final-NA1-16.9.json'), saved)
+  await writeFile(join(cacheDir, 'ladder-latest-NA1.json'), saved)
+
+  assert.equal(await latestLadderPopulation(cacheDir, 'NA1', null), null)
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(2000)), ladder(2000))
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(3000)), ladder(2000))
+})
+
 test('a game that one seed finds at two checks counts once, and another seed in it counts separately', async t => {
   const work = await mkdtemp(join(tmpdir(), 'champ-repeat-check-'))
   t.after(() => rm(work, { recursive: true, force: true }))

@@ -73,7 +73,7 @@ export const DEFAULT_MIN_TRANSITION_ROW = 50
 const MAX_UNLABELLED_SHARE = 0.05
 const DAY_MS = 86_400_000
 /** Raise when the target or the strata change, so finished patches take a new target too. */
-const WEIGHTING_METHOD = 'ladder-game-poststrat-v3'
+const WEIGHTING_METHOD = 'ladder-game-poststrat-v4'
 /** Older saved estimates are not used in place of a missing current one. */
 const MAX_POPULATION_AGE_DAYS = 7
 
