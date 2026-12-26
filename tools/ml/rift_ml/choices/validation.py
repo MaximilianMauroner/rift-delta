@@ -207,7 +207,12 @@ def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings
             if 0 <= iid < max_i:
                 i_tbl[pi, iid] = vec
     x = features(c_tbl[p_idx, champions], i_tbl[p_idx, action0])
-    cells = champions * (max_i + 1) + action0
+    # Number the cells by first appearance, as `hidden_champion_ll` does. It sums over them in
+    # that order.
+    _, first, inverse = np.unique(
+        champions * (max_i + 1) + action0, return_index=True, return_inverse=True
+    )
+    cells = np.argsort(np.argsort(first))[inverse]
     pred, base = np.empty((2, len(y)))
 
     def _fit_fold(f):
