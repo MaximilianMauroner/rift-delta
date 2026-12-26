@@ -40,7 +40,8 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
       return route.fulfill({ json: { ...advice, bestPoolPick } })
     })
     await page.addInitScript(saved => {
-      if (!localStorage.getItem('pool.history')) {
+      if (!sessionStorage.getItem('seeded')) {
+        sessionStorage.setItem('seeded', 'true')
         for (const [name, value] of Object.entries(saved)) localStorage.setItem(name, JSON.stringify(value))
       }
     }, { 'pool.history': history, ...(ids && { [key('First')]: ids }), [key('Second')]: [86], ...initial })
@@ -88,6 +89,29 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
     await chosen.filter({ hasText: 'Ahri' }).waitFor()
     await page.close()
   })
+
+  for (const selected of ['First', 'Second']) {
+    await t.test(`unlinking restores the saved pool for ${selected} before edits and reload`, async () => {
+      const draftInput = { riotId: 'First#EUW', platform: 'EUW1', queue: 'Solo', games: 100 }
+      const page = await draft([103, 22], { 'pool.draft': draftInput })
+      await page.getByRole('button', { name: 'Unlink account' }).waitFor()
+      await page.evaluate(input => localStorage.setItem('pool.draft', JSON.stringify(input)),
+        { ...draftInput, riotId: selected + '#EUW' })
+      await page.getByRole('button', { name: 'Unlink account' }).press('Enter')
+      assert.equal(await page.getByPlaceholder('gameName#tagLine').inputValue(), selected + '#EUW')
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Riot account', 'focus stays with the account')
+      await page.getByRole('button', { name: /Edit pool/ }).click()
+      await page.locator('button[aria-pressed]').filter({ hasText: 'Annie' }).first().click()
+      await page.reload()
+      assert.deepEqual(await page.evaluate(keys => keys.map(k => JSON.parse(localStorage.getItem(k)!)),
+        ['pool.history', key('First'), key('Second')]),
+      selected === 'First' ? [null, [103, 22, 1], [86]] : [null, [103, 22], [86, 1]])
+      assert.equal(await page.getByPlaceholder('gameName#tagLine').inputValue(), selected + '#EUW')
+      await page.getByRole('button', { name: /Edit pool/ }).click()
+      await page.locator('button[aria-pressed=true]').filter({ hasText: 'Annie' }).waitFor()
+      await page.close()
+    })
+  }
 
   await t.test('a late result cannot replace a newer account selection', async () => {
     const page = await draft([103])

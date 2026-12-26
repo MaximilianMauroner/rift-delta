@@ -278,6 +278,14 @@ function AccountBar({
     }
   }
 
+  /** The form then names the account whose saved pool is shown. */
+  function unlink() {
+    onForget()
+    const next = readDraft()
+    setRiotId(next?.riotId ?? '')
+    setPlatform(next?.platform ?? '')
+  }
+
   function cancelEdit() {
     setEditing(false)
     setError(null)
@@ -349,7 +357,7 @@ function AccountBar({
             <RefreshCw size={14} aria-hidden="true" />{running ? 'Refreshing…' : 'Refresh'}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={running} onClick={() => setEditing(true)}>Switch</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={running} onClick={onForget} aria-label="Unlink account">
+          <Button type="button" size="sm" variant="ghost" disabled={running} onClick={unlink} aria-label="Unlink account">
             <X size={14} aria-hidden="true" />Unlink
           </Button>
         </div>
