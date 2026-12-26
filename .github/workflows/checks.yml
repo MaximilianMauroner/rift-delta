@@ -61,24 +61,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # A unit test starts the full test runner, which stops first if the browser files are missing.
-      # Nothing here opens the browser, so its system packages are not needed.
-      - name: Download Chromium
-        run: pnpm exec playwright-core install chromium
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      # verify:full runs the unit tier, and some of its tests run Python.
-      # The analytics unit tests need numpy. lightgbm stays out on purpose:
-      # a test checks the trainer's hint when lightgbm is missing.
-      - name: Install Python test dependencies
-        run: python -m pip install numpy
-
+      # The full test suite in the tests job includes the unit tests, so they do not run here too.
       - name: Verify
-        run: pnpm run verify:full
+        run: pnpm run verify:static
 
       - name: Bundle
         run: pnpm run bundle
@@ -115,7 +100,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The full suite includes the unit tests, which need numpy but not lightgbm (see the checks job).
+      # The full suite includes the unit tests, which need numpy. lightgbm
+      # stays out on purpose: a test checks the trainer's hint when lightgbm is missing.
       - name: Install Python test dependencies
         run: python -m pip install numpy
 

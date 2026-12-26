@@ -94,13 +94,15 @@ def review(model, lake, mid, replay, catalog, duo=None, rows=None):
     impact, shared, ledger = attribute(
         curve[0]["blueProb"], curve[-1]["blueProb"], events, replay["economy"], model.impact_grid
     )
-    pregame = replay.get("pregameWithHistoryProb") if any(h["games"] for h in history) else None
+    # Training scores against the full prediction, which can know ranks without earlier games.
+    full = replay.get("pregameWithHistoryProb")
+    pregame = full if any(h["games"] for h in history) else None
     rows = observations(
         match,
         frames,
         events,
         history,
-        pregame if pregame is not None else replay["championOnlyProb"],
+        full if full is not None else replay["championOnlyProb"],
     )
     players = []
     for i, row in enumerate(rows):

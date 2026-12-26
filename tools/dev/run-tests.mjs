@@ -118,10 +118,12 @@ if (mode === '--file') {
   const otherTests = largestFirst([...globSync('tests/**/*.test.ts'), ...globSync('tests/**/*.test.mjs')]
     .filter((path) => !path.startsWith('tests/dps/') && !browserSet.has(path)))
 
+  // CI runs only the full suite, so check the unit tier's list there too.
+  const stale = [...notUnit.keys()].filter((path) => !existsSync(path))
+  if (stale.length) throw new Error(`Remove missing files from the unit exclusions: ${stale.join(', ')}`)
+
   if (mode === '--unit') {
     requirePrerequisites('node')
-    const stale = [...notUnit.keys()].filter((path) => !existsSync(path))
-    if (stale.length) throw new Error(`Remove missing files from the unit exclusions: ${stale.join(', ')}`)
     process.exitCode = await run(otherTests.filter((path) => !notUnit.has(path)), availableParallelism())
   } else {
     requirePrerequisites('node', 'browser')
