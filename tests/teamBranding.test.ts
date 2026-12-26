@@ -51,3 +51,8 @@ test('public artifacts receive audited shorthand at the read boundary', () => {
     match: { teamA: { name: 'FURIA', code: 'FUR' }, teamB: { name: 'DN SOOPers', code: 'DNS' } },
   })
 })
+
+test('a hand-written code is shown but does not change the code team IDs are built from', () => {
+  assert.equal(withAuditedTeamCodes({ team: '100 Thieves', code: '1T' }).code, '100T')
+  assert.equal(teamCodeFor('100 Thieves'), '1T')
+})

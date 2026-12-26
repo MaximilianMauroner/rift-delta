@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { formatRiotId, PLATFORMS, POOL_QUEUES, type PersonalHistory } from '../../domains/champions/personal'
-import { ROLES } from '../../domains/champions/types'
+import { ROLES, type Role } from '../../domains/champions/types'
 
 const team = z.union([z.literal(100), z.literal(200)])
 const historySchema = z.object({
@@ -94,10 +94,26 @@ export function poolKey(history?: PersonalHistory, draft = readDraft()) {
   return JSON.stringify(['coach.pool', history?.account.platform ?? draft?.platform, account, history?.queue ?? draft?.queue ?? 'Solo'])
 }
 
-export function readChampionPool(key: string): ChampionPool {
-  const rows = poolSchema.safeParse(read(key)).data ?? []
+const readIds = (key: string) => poolSchema.safeParse(read(key)).data
+/** Draft used to save its own list for each role, next to the list My pool saved for the account. */
+const roleKey = (key: string, role: Role) => key.slice(0, -1) + ',' + JSON.stringify(role) + ']'
+const mergedKey = (key: string) => key + '.merged'
+
+export function hasSavedPool(key: string) {
+  return [key, ...ROLES.map(role => roleKey(key, role))].some(saved => readIds(saved) !== undefined)
+}
+
+/**
+ * The account's one pool, which My pool and Draft both show and edit. Lists from before they shared it
+ * are joined here and stay in storage. The first save marks the account list as complete, so a removed
+ * champion does not come back from an old list. `played` fills the roles that nobody has chosen for.
+ */
+export function readChampionPool(key: string, played: (role: Role) => number[] = () => []): ChampionPool {
+  const ids = readIds(key)
+  const complete = ids && read(mergedKey(key)) === true
+  const older = complete ? [] : ROLES.flatMap(role => readIds(roleKey(key, role)) ?? (ids ? [] : played(role)))
   const pins = z.array(z.int()).safeParse(read(key + '.pins')).data ?? []
-  return rows.map(championId => ({ championId, pinned: pins.includes(championId) }))
+  return [...new Set([...ids ?? [], ...older])].map(championId => ({ championId, pinned: pins.includes(championId) }))
 }
 
 export function saveChampionPool(key: string, pool: ChampionPool) {
@@ -106,10 +122,30 @@ export function saveChampionPool(key: string, pool: ChampionPool) {
   try {
     localStorage.setItem(key, JSON.stringify(rows))
     localStorage.setItem(key + '.pins', JSON.stringify(pool.filter(row => row.pinned).map(row => row.championId)))
+    localStorage.setItem(mergedKey(key), 'true')
     return true
   } catch {
     return false
   }
+}
+
+/** One change to a pool. It names the champion rather than the resulting list, so it also applies to a list another tab has changed. */
+export type PoolEdit = (pool: ChampionPool) => ChampionPool
+export const addChampion = (championId: number): PoolEdit => pool =>
+  pool.some(row => row.championId === championId) ? pool : [...pool, { championId, pinned: false }]
+export const removeChampion = (championId: number): PoolEdit => pool => pool.filter(row => row.championId !== championId)
+/** Pinned champions come first. */
+export const pinChampion = (championId: number, pinned: boolean): PoolEdit => pool => pool
+  .map(row => row.championId === championId ? { championId, pinned } : row)
+  .sort((a, b) => Number(b.pinned) - Number(a.pinned))
+
+/**
+ * Draft needs Solo games, so it loads both queues for an account known by its Flex games.
+ * The pool saved for Flex comes along, unless one is saved for both queues already.
+ */
+export function carryFlexPool(history: PersonalHistory) {
+  const flex = poolKey({ ...history, queue: 'Flex' }), key = poolKey(history)
+  if (hasSavedPool(flex) && !hasSavedPool(key)) saveChampionPool(key, readChampionPool(flex))
 }
 
 export function activeHistory(history = readHistory()) {

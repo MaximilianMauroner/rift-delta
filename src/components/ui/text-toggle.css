@@ -70,10 +70,10 @@ details[open] > .text-toggle {
   width: 1.375rem;
   height: 0.75rem;
   border-radius: var(--r-md);
-  background: radial-gradient(circle at 6px 6px, var(--muted) 4px, transparent 4.5px), var(--switch-track);
+  background: radial-gradient(circle at 0.375rem 0.375rem, var(--muted) 0.25rem, transparent 0.28125rem), var(--switch-track);
 }
 .text-switch[aria-pressed="true"]::before {
-  background: radial-gradient(circle at 16px 6px, var(--text) 4px, transparent 4.5px), var(--switch-track-on);
+  background: radial-gradient(circle at 1rem 0.375rem, var(--text) 0.25rem, transparent 0.28125rem), var(--switch-track-on);
 }
 
 /* A section title reads as a heading: full width, body size, text colour,
@@ -94,7 +94,7 @@ details[open] > .text-toggle {
 }
 
 .text-chevron {
-  transition: transform 150ms;
+  transition: transform var(--motion-fast);
 }
 [aria-expanded="true"] > .text-chevron,
 details[open] > summary > .text-chevron {

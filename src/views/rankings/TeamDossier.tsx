@@ -20,23 +20,27 @@ import {
 import { eventTierConfig } from '../../domains/rankings/policy'
 import type { RankingTierLabel } from '../../domains/rankings/read'
 import { estimatePublicMatchup, NEAR_TIE_WIN_PROBABILITY, nearTieGroups, type PublicMatchupModel } from '../../domains/rankings/read'
-import type { CompactPlayer, EventTier, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
-import { formatDate, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
+import type { CompactPlayer, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
+import { formatDate, formatEventName, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
-import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
+import { activeMovement, eligibilitySummary, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, isUnranked, movementTone, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
-import { ProfileDetails } from './ProfileDetails'
-import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
 import { teamPowerPoints } from './teamHistoryChart'
 import { powerTimeline } from './trajectory'
 import { type PlayerLoadState } from './types'
 
+// The bodies of closed sections load with the first dossier, not with the board.
+const ComponentBreakdown = lazy(() => import('./PlayerDisclosure').then(module => ({ default: module.ComponentBreakdown })))
+const PlayerRankingCard = lazy(() => import('./PlayerDisclosure').then(module => ({ default: module.PlayerRankingCard })))
+const ProfileDetails = lazy(() => import('./ProfileDetails').then(module => ({ default: module.ProfileDetails })))
 const TeamLeagueProfile = lazy(() => import('./TeamLeagueProfile').then(module => ({ default: module.TeamLeagueProfile })))
 
 type RankEvidenceSummary = {
-  label: string
+  /** Absent for a team that is not ranked. */
+  label?: string
   detail: string
   range: string
 }
@@ -57,9 +61,9 @@ function summarizeRankEvidence(team: RankingSummaryStanding, standings: readonly
   const low = score - Math.max(0, uncertainty)
   const bestRank = 1 + rankedRows.filter((standing) => teamKey(standing) !== teamKeyValue && (teamScoreFor(standing) ?? -Infinity) > high).length
   const worstRank = Math.max(bestRank, 1 + rankedRows.filter((standing) => teamKey(standing) !== teamKeyValue && (teamScoreFor(standing) ?? -Infinity) > low).length)
-  const label = bestRank === worstRank
+  const label = isUnranked(team) ? undefined : bestRank === worstRank
     ? formatRankValue(bestRank)
-    : `${formatRankValue(bestRank)}-${formatRankValue(worstRank)}`
+    : `${formatRankValue(bestRank)}–${formatRankValue(worstRank)}`
   return {
     label,
     detail: `from the ${formatUncertaintyBand(uncertainty)} model evidence band`,
@@ -70,31 +74,23 @@ function summarizeRankEvidence(team: RankingSummaryStanding, standings: readonly
 type MatchWeightSummary = {
   label: string
   detail: string
-  title: string
 }
 
+/** Every event whose series reached the highest weight, as shown to one decimal. */
 function summarizeTeamMatchWeights(series?: TeamHistorySeries): MatchWeightSummary | null {
-  const summaries = new Map<EventTier, { count: number; maximumWeight: number }>()
-  for (const point of series?.points ?? []) {
+  const weighted = (series?.points ?? []).flatMap((point) => {
     const tier = point[3]?.tier
-    if (!isEventTier(tier)) continue
-    const configuredWeight = eventTierConfig[tier].weight
-    const appliedWeight = point[3]?.model?.w
-    const current = summaries.get(tier) ?? { count: 0, maximumWeight: 0 }
-    summaries.set(tier, {
-      count: current.count + 1,
-      maximumWeight: Math.max(current.maximumWeight, typeof appliedWeight === 'number' ? appliedWeight : configuredWeight),
-    })
-  }
-  const entries = [...summaries.entries()]
-  if (entries.length === 0) return null
-  const [tier, summary] = entries.sort(([, left], [, right]) => right.maximumWeight - left.maximumWeight)[0]
-  const config = eventTierConfig[tier]
-  const events = [...new Set((series?.points ?? []).filter((point) => point[3]?.tier === tier).map((point) => point[3]?.event).filter(Boolean))]
+    if (!isEventTier(tier)) return []
+    const applied = point[3]?.model?.w
+    return [{ event: point[3]?.event, weight: typeof applied === 'number' ? applied : eventTierConfig[tier].weight }]
+  })
+  if (weighted.length === 0) return null
+  const label = formatEventWeight(Math.max(...weighted.map((entry) => entry.weight)))
+  const top = weighted.filter((entry) => formatEventWeight(entry.weight) === label)
+  const events = [...new Set(top.flatMap((entry) => entry.event ? [formatEventName(entry.event)] : []))]
   return {
-    label: `Up to ${formatEventWeight(summary.maximumWeight)}`,
-    detail: `${events.join(', ')} · ${formatNumber(summary.count)} series`,
-    title: `${config.label} weighting tier (shared across events). ${config.description}`,
+    label: `Up to ${label}`,
+    detail: [events.join(', '), `${formatNumber(top.length)} series`].filter(Boolean).join(' · '),
   }
 }
 
@@ -183,9 +179,10 @@ export function TeamDossier({
   const trendSummary = useMemo(() => summarizeTeamTrend(series), [series])
   const score = teamScoreFor(team)
   const rank = teamRankFor(team)
+  const unranked = isUnranked(team)
   // An event board publishes no uncertainty for its end date, so the dossier shows none either.
   const uncertainty = tournament ? undefined : team.ratingComponents?.uncertainty ?? team.uncertainty
-  const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
+  const rankEvidence = useMemo(() => tournament ? null : summarizeRankEvidence(team, standings), [team, standings, tournament])
   // P1 Power applies no event multiplier, so stored legacy event weights stay off this page.
   const stateSpace = isStateSpacePower(model?.version)
   const weightSummary = useMemo(() => stateSpace ? null : summarizeTeamMatchWeights(series), [series, stateSpace])
@@ -242,7 +239,7 @@ export function TeamDossier({
             <span className="flex flex-wrap items-center gap-2 text-sm text-muted">
               <RegionBadge region={team.league} />
               {tier ? <TierChip tier={tier} /> : null}
-              <span className="tabular-nums">{team.eligibility?.eligible === false ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
+              <span className="tabular-nums">{unranked ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
               {seeded ? <Badge>Sample data</Badge> : null}
             </span>
           </div>
@@ -255,15 +252,17 @@ export function TeamDossier({
         <dl className="team-dossier__facts" aria-label={`${team.team} key facts`}>
           {tournament && tournamentMovement ? (
             <>
-              <div><dt>Opening</dt><dd><b>{formatRankValue(tournamentMovement.startRank)}, {formatRating(tournamentMovement.startRating)}</b><small>{formatDate(tournament.startDate)}</small></dd></div>
-              <div><dt>{tournamentBoundaryLabel(tournament.status)}</dt><dd><b>{formatRankValue(tournamentMovement.endRank)}, {formatRating(tournamentMovement.endRating)}</b><small>{formatDate(tournament.boundaryDate)}</small></dd></div>
+              <div><dt>Opening</dt><dd><b>{unranked ? '' : `${formatRankValue(tournamentMovement.startRank)}, `}{formatRating(tournamentMovement.startRating)}</b><small>{formatDate(tournament.startDate)}</small></dd></div>
+              <div><dt>{tournamentBoundaryLabel(tournament.status)}</dt><dd><b>{unranked ? '' : `${formatRankValue(tournamentMovement.endRank)}, `}{formatRating(tournamentMovement.endRating)}</b><small>{formatDate(tournament.boundaryDate)}</small></dd></div>
               <div><dt>Record in event</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of scored series</small></dd></div>
-              <div><dt>Net movement</dt><dd><b className={cn(rankMovementTone(tournamentMovement.rankMovement) === 'up' && 'text-up!', rankMovementTone(tournamentMovement.rankMovement) === 'down' && 'text-down!')}>{formatRankMovementLabel(tournamentMovement.rankMovement)}</b><small>{formatRatingMovement(tournamentMovement.ratingDelta)} Power</small></dd></div>
+              <MovementFact label="Net movement" places={unranked ? undefined : tournamentMovement.rankMovement} ratingDelta={tournamentMovement.ratingDelta} />
             </>
           ) : (
             <>
-              <div><dt>Likely rank</dt><dd><b>{rankEvidence?.label ?? 'Unavailable'}</b><small>{rankEvidence?.range ?? 'range its results support'}</small></dd></div>
-              <div><dt>Last 30 days</dt><dd><b className={cn(movement && (movement.rankMovement ?? 0) > 0 && 'text-up!', movement && (movement.rankMovement ?? 0) < 0 && 'text-down!')}>{movement ? formatRankMovementLabel(movement.rankMovement) : 'No series'}</b><small>{movement ? `${formatRatingMovement(movement.ratingDelta ?? 0)} Power, #${movement.baselineRank} to #${movement.currentRank} over ${formatNumber(movement.scoredSeries)} series` : 'no scored matches'}</small></dd></div>
+              <div><dt>Likely rank</dt><dd><b>{unranked ? 'Unranked' : rankEvidence?.label ?? 'Unavailable'}</b><small>{unranked ? eligibilitySummary(team) : rankEvidence?.range ?? 'range its results support'}</small></dd></div>
+              {movement
+                ? <MovementFact label="Last 30 days" places={unranked ? undefined : movement.rankMovement ?? undefined} ratingDelta={movement.ratingDelta ?? 0} detail={`${unranked ? '' : `, #${movement.baselineRank} to #${movement.currentRank}`} over ${formatNumber(movement.scoredSeries)} series`} unranked={unranked} />
+                : <div><dt>Last 30 days</dt><dd><b>No series</b><small>no scored matches</small></dd></div>}
               <div><dt>Record</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of series won</small></dd></div>
               {nearTie ? <div><dt>Nearest team</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
             </>
@@ -281,13 +280,13 @@ export function TeamDossier({
           ) : historyState.status === 'loading' ? (
             <TrendChartSkeleton />
           ) : historyState.status === 'missing' || historyState.status === 'error' ? (
-            <p className="text-sm text-muted">{historyState.message}</p>
+            <LoadFailure failure={historyState} />
           ) : (
             <p className="text-sm text-muted">{historyState.status === 'idle' ? 'Rating history loads when this panel opens.' : 'Not enough history to chart this team yet.'}</p>
           )}
           {trendSummary ? (
             <p className="text-xs leading-[1.5] text-muted tabular-nums">
-              {formatRating(trendSummary.opening)} → {formatRating(trendSummary.current)} · <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b> · Peak {formatRating(trendSummary.peak.value)}{typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
+              {formatRating(trendSummary.opening)} → {formatRating(trendSummary.current)} · <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b> · Peak {formatRating(trendSummary.peak.value)}{!unranked && typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
             </p>
           ) : null}
           {tournament ? (
@@ -327,7 +326,7 @@ export function TeamDossier({
             <p className="mt-2 text-xs text-muted">Best of three, neutral side, model {formatModelVersion(model?.version)}.</p>
             <ul className="mt-3 grid gap-2" aria-label={`${team.code ?? team.team} against the top teams`}>
               {opponents.map(({ opponent, chance }) => (
-                <li className="grid grid-cols-[56px_minmax(0,1fr)_44px] items-center gap-3 text-sm" key={teamKey(opponent)}>
+                <li className="grid grid-cols-[3.5rem_minmax(0,1fr)_2.75rem] items-center gap-3 text-sm" key={teamKey(opponent)}>
                   <b className="truncate font-bold text-text">{opponent.code ?? opponent.team}<span className="sr-only">: {chance}% for {team.code ?? team.team} to win a best of three</span></b>
                   <span className="relative h-2.5 overflow-hidden rounded-full bg-raised" aria-hidden="true">
                     <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${chance}%`, background: color }} />
@@ -342,12 +341,12 @@ export function TeamDossier({
 
         <details className={disclosureClassName}>
           <SectionSummary>How the score is built</SectionSummary>
-          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
+          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence?.label ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
             {stateSpace ? null : <span>
               <small>Most important events</small>
               <b>{weightSummary?.label ?? 'Pending'}</b>
-              <em>{weightSummary ? `${weightSummary.detail}. ${weightSummary.title}` : 'match rows show each event weight'}</em>
+              <em>{weightSummary ? `${weightSummary.detail} at this weight. Other matches count for less.` : 'match rows show each event weight'}</em>
             </span>}
             {!tournament ? (
               <span>
@@ -371,17 +370,39 @@ export function TeamDossier({
               </span>
             ) : null}
           </div>
-          {tournament ? null : <div className="mt-3"><ComponentBreakdown team={team} /></div>}
+          {tournament ? null : <div className="mt-3"><Suspense fallback={<LoadingState presentation="inline" label="Loading score breakdown" announce={false} />}><ComponentBreakdown team={team} /></Suspense></div>}
         </details>
         <details className={disclosureClassName} onToggle={(event) => {
           if (event.currentTarget.open) onRequestPlayers?.()
         }}>
           <SectionSummary>Players</SectionSummary>
-          {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
-          <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
+          <Suspense fallback={<LoadingState presentation="inline" label="Loading players" announce={false} />}>
+            {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} className="mb-3" /> : null}
+            <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
+          </Suspense>
         </details>
       </article>
     </section>
+  )
+}
+
+/** `places` is absent for a team that is not ranked: the fact then leads with its Power. */
+function MovementFact({ label, places, ratingDelta, detail = '', unranked = places === undefined }: {
+  label: string
+  places?: number
+  ratingDelta: number
+  detail?: string
+  unranked?: boolean
+}) {
+  const tone = unranked ? movementTone(ratingDelta) : rankMovementTone(places)
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>
+        <b className={cn(tone === 'up' && 'text-up!', tone === 'down' && 'text-down!')}>{unranked ? `${formatRatingMovement(ratingDelta)} Power` : formatRankMovementLabel(places)}</b>
+        <small>{unranked ? detail.trim() || 'Unranked, so no places' : `${formatRatingMovement(ratingDelta)} Power${detail}`}</small>
+      </dd>
+    </div>
   )
 }
 
@@ -487,7 +508,7 @@ function probability(value: number) {
 }
 
 function points(value: number) {
-  return (value > 0 ? '+' : '') + (value * 100).toFixed(1) + ' pp'
+  return (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value * 100).toFixed(1) + ' pp'
 }
 
 function sideDependency(games: readonly SideGame[]) {

@@ -170,7 +170,7 @@ test('the Rankings board follows its address after load: typed and linked addres
     // The board still writes its own filters to the address.
     await setAddress(board('region=LEC'))
     await expectBoard(page, 10, 'Euro', 'region changed after Forward')
-    await page.getByRole('navigation', { name: 'League filter' }).getByRole('link', { name: 'All leagues', exact: true }).click()
+    await page.getByRole('navigation', { name: 'League filter' }).getByRole('link', { name: 'World, all leagues', exact: true }).click()
     await page.waitForFunction(() => !new URLSearchParams(location.search).has('region'))
     await expectBoard(page, 20, '', 'All regions chip')
 

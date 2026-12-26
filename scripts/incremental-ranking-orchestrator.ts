@@ -43,7 +43,10 @@ import { collectRefreshGarbage } from './refresh-worker-memory.mjs'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
 import { stableJsonSha256 } from './stable-json-digest.ts'
 
+/** Format of the retained raw source objects. A change here makes every stored receipt unreadable. */
 export const RANKING_INCREMENTAL_IMPORTER_VERSION = 'community-source-import-v1'
+/** How imported games are linked, grouped and formatted. Raise it to rebuild saved ledgers and rating checkpoints. */
+export const RANKING_REPLAY_IMPORT_VERSION = 'community-source-import-v2'
 
 /** Artifacts an incremental refresh can only update. A retained generation without one takes a full build first. */
 const REQUIRED_GENERATION_CAPABILITIES = [
@@ -843,7 +846,7 @@ function ledgerContext(sourceData: RankingSourceImport, reports: TournamentRepor
   return {
     modelVersion: transparentGprModelMetadata.version,
     modelConfigHash: transparentGprModelMetadata.configHash,
-    importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
+    importerVersion: RANKING_REPLAY_IMPORT_VERSION,
     identityTaxonomyHash: teamIdentity,
     scheduleReceiptIdentity: stableDigest(scheduleCausalRows),
     contextReceiptIdentity: teamIdentity,
@@ -862,7 +865,7 @@ function stateCompatibility(sourceData: RankingSourceImport): StateCompatibility
   return {
     modelVersion: transparentGprModelMetadata.version,
     modelConfigHash: transparentGprModelMetadata.configHash,
-    importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
+    importerVersion: RANKING_REPLAY_IMPORT_VERSION,
     taxonomyVersion: stableDigest(sourceData.teams),
     ratingCheckpointSchemaVersion: RATING_CHECKPOINT_SCHEMA_VERSION,
     causalPrefixSchemaVersion: CAUSAL_PREFIX_SCHEMA_VERSION,
@@ -898,7 +901,7 @@ async function selectReplay(
       processedThroughUtcDate: candidate.boundary.date,
       value: bundle.ratingCheckpoint,
       expectedIdentity: {
-        importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
+        importerVersion: RANKING_REPLAY_IMPORT_VERSION,
         identityTaxonomyHash,
         rawLedgerPrefixHash: candidate.rawPrefix.digest,
       },
@@ -1151,7 +1154,7 @@ function checkpointFromState(
     precomputed?.fullLifecycles ?? tournamentLifecyclesFor(sourceData, generatedAt),
   )
   const ratingCheckpoint = encodeRatingCheckpointEnvelope(state, {
-    importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
+    importerVersion: RANKING_REPLAY_IMPORT_VERSION,
     identityTaxonomyHash: precomputed?.identityTaxonomyHash ?? stableDigest(sourceData.teams),
     rawLedgerPrefixHash: prefix.digest,
   }, { processedThroughUtcDate: date, processedThroughMatchId: state.previousMatch.id }, eventContract)

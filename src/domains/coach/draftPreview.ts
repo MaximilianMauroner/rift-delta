@@ -41,6 +41,7 @@ const counters: Record<string, string> = {
 }
 const pressure = (a: Champion, b: Champion): number =>
   counters[a.style] === b.style ? 3 : counters[b.style] === a.style ? -3 : 0
+const counted = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 const round = (n: number) => Math.round(n * 10) / 10
 
 function lineup(rows: DraftPick[], role: Role) {
@@ -75,7 +76,7 @@ export function previewDraft(board: DraftBoardState): DraftRecommendationRespons
     const worst = lane.filter(c => c !== champ).map(c => pressure(champ, c)).sort((a, b) => a - b)
       .slice(0, Math.ceil((lane.length - 1) / 5))
     const blindCvarPp = round((1 - known) * worst.reduce((sum, x) => sum + x, 0) / (worst.length || 1))
-    const reason = comfort > 0 ? `${experience?.wins} wins in ${experience?.games} profile games`
+    const reason = comfort > 0 ? `${counted(experience!.wins, 'win')} in ${counted(experience!.games, 'profile game')}`
       : counter > 0 ? 'Favorable into the revealed lineup' : damageMix > 0 ? 'Balances allied damage'
       : synergy > 0 ? 'Adds a complementary class' : `${champ.style} for ${roleNames[role].toLowerCase()} · projected replies`
     return { championId: champ.id, score: round(50 + synergy + counter + damageMix + comfort + blindCvarPp),

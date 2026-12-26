@@ -121,7 +121,7 @@ export function PlayerRoleProfile({
                 midpoint="Median"
                 key={position.metric}
                 label={playerPerformanceMetrics[position.metric].label}
-                note={`${position.n} games`}
+                note={`${position.n} ${position.n === 1 ? 'game' : 'games'}`}
                 within={profile.league ? `in ${profile.league}` : 'in the field'}
                 subject={player.name}
                 subjectId={player.id}
@@ -133,7 +133,7 @@ export function PlayerRoleProfile({
             ))}
           </ol>
         ) : <p className="text-sm text-muted">No stat games for {player.name} in this scope.</p>}
-        <FieldStripKey midpoint="Median" subject={player.name} others={peers}>
+        <FieldStripKey midpoint="Median" subject={player.name} others={peers} ticks={profile.positions.every((position) => position.field.length < 10)}>
           <span>Raw stats</span>
         </FieldStripKey>
         {signal && <PlayerSignalDetails signal={signal} />}

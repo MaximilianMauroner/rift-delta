@@ -19,7 +19,7 @@ export type GameStateState =
 async function readJson(path: string, signal: AbortSignal): Promise<unknown> {
   const response = await fetch(`${GAME_STATE_DATA_ROOT}/${path}`, { signal })
   if (response.status === 404 || response.status === 410) return null
-  if (!response.ok) throw new Error(`${path} is unavailable. HTTP ${response.status}.`)
+  if (!response.ok) throw new Error('The server could not send this data. Retry in a moment.')
   if (!response.headers.get('content-type')?.includes('json')) return null
   return response.json()
 }

@@ -101,7 +101,7 @@ function resolveParticipantId(playerId: string): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
 }
 
-function eligiblePool(board: DraftBoardState) {
+export function eligiblePool(board: DraftBoardState) {
   const members = new Set(board.pool.map(p => p.championId))
   if (!members.size) {
     for (const match of board.personalMatches ?? []) {
@@ -167,7 +167,11 @@ function toServerWhatIf(change: CounterfactualRequest) {
     return { participantId, championId: change.championId, minute: change.second / 60 }
   }
   const itemId = resolveItemId(change.replacement)
-  const fromId = resolveItemId(change.item)
+  if (change.itemId === undefined && Object.values(itemNames).filter(name =>
+    name.toLowerCase() === change.item.trim().toLowerCase()).length > 1) {
+    throw new Error('This replay is missing the purchase ID for an item with multiple versions. Reload the match to try again.')
+  }
+  const fromId = change.itemId ?? resolveItemId(change.item)
   if (!itemId) {
     throw new Error(`Unknown replacement item: ${change.replacement}`)
   }
@@ -423,7 +427,7 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
       if (isRecord(p) && typeof p.participantId === 'number') summariesByPid.set(p.participantId, p)
     }
   }
-  const purchasesByPid = new Map<number, { second: number; item: string }[]>()
+  const purchasesByPid = new Map<number, MatchReviewResponse['players'][number]['purchases']>()
   if (Array.isArray(raw.purchases)) {
     for (const entry of raw.purchases) {
       if (!isRecord(entry) || typeof entry.participantId !== 'number' || typeof entry.itemId !== 'number') continue
@@ -431,7 +435,7 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
       const second = Math.max(0, Math.floor(minute * 60))
       if (second > end) continue
       const list = purchasesByPid.get(entry.participantId) ?? []
-      list.push({ second, item: itemLabel(entry.itemId) })
+      list.push({ second, itemId: entry.itemId, item: itemLabel(entry.itemId) })
       purchasesByPid.set(entry.participantId, list)
     }
   }
@@ -579,7 +583,8 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
     if (reqChange.kind === 'item') {
       const targetPlayer = players.find(p => p.playerId === reqChange.playerId)
       const matchedPurchase = targetPlayer?.purchases
-        .filter(p => p.item === reqChange.item && Math.abs(p.second - reqChange.second) <= 3)
+        .filter(p => p.item === reqChange.item && (reqChange.itemId === undefined || p.itemId === reqChange.itemId)
+          && Math.abs(p.second - reqChange.second) <= 3)
         .sort((a, b) => Math.abs(a.second - reqChange.second) - Math.abs(b.second - reqChange.second))[0]
       if (matchedPurchase && matchedPurchase.second !== reqChange.second) {
         resolvedChange = { ...reqChange, second: matchedPurchase.second }
@@ -742,7 +747,9 @@ export function coachClient(
         ...(unavailableCode ? { unavailableCode } : {}),
       }
     }
-    if (!response.ok) throw new Error(`Coach request failed (HTTP ${response.status}). Please retry.`)
+    if (!response.ok) throw new Error(response.status === 401 ? 'Your Coach session has ended. Sign in again.'
+      : response.status === 429 ? 'The coach is busy. Wait a moment, then retry.'
+      : 'The coach could not answer. Retry in a moment.')
     const raw = await response.json()
     signal?.throwIfAborted()
     const result = schema.safeParse(mapResponse(raw))
@@ -819,6 +826,7 @@ export function coachClient(
               && actualChange.second === requestedChange.second
             : actualChange.kind === 'item'
               && actualChange.item === requestedChange.item
+              && (requestedChange.itemId === undefined || actualChange.itemId === requestedChange.itemId)
               && actualChange.replacement === requestedChange.replacement
               && Math.abs(actualChange.second - requestedChange.second) <= 3)
       if (!matchesRequested) {

@@ -26,7 +26,7 @@ const badgeVariants = cva(
       size: {
         default: '',
         /* Square tier and result marks, sized to align with a table row. */
-        mark: 'grid size-[var(--mark-size,22px)] place-items-center px-0 py-0 text-center [--mark-size:22px]',
+        mark: 'grid size-[var(--mark-size,1.375rem)] place-items-center px-0 py-0 text-center [--mark-size:1.375rem]',
       },
     },
     defaultVariants: { variant: 'neutral', size: 'default' },
@@ -39,14 +39,14 @@ function Badge({ className, variant, size, ...props }: React.ComponentProps<'spa
 
 export function CountBadge({ children }: { children: ReactNode }) {
   return (
-    <Badge className="w-fit justify-self-start text-xs text-muted tabular-nums">
+    <Badge className="w-fit shrink-0 justify-self-start text-xs text-muted tabular-nums">
       {children}
     </Badge>
   )
 }
 
 export function TierChip({ tier }: { tier: 'S' | 'A' | 'B' | 'C' }) {
-  return <span className="tier-chip inline-grid h-[22px] min-w-7 place-items-center px-1.5 text-xs" aria-label={`${tier} tier`} style={{ '--tier-color': `var(--tier-${tier.toLowerCase()})` } as CSSProperties}>{tier}</span>
+  return <span className="tier-chip inline-grid h-[1.375rem] min-w-7 place-items-center px-1.5 text-xs" aria-label={`${tier} tier`} style={{ '--tier-color': `var(--tier-${tier.toLowerCase()})` } as CSSProperties}>{tier}</span>
 }
 
 export { Badge }

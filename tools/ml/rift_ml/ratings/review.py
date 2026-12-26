@@ -111,6 +111,7 @@ def review(model, lake, mid, replay, catalog, duo=None, rows=None):
                 purchases.append(
                     dict(
                         second=e["timestamp_ms"] // 1000,
+                        **({"itemId": e["item_id"]} if e["item_id"] is not None else {}),
                         item=item.name if item else f"Item #{e['item_id']}",
                     )
                 )

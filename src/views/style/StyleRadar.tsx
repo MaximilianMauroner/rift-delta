@@ -4,6 +4,7 @@ import { PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, Responsi
 import type { RadarPoint } from 'recharts/types/polar/Radar'
 import { Button } from '../../components/ui/button'
 import type { StyleMeasure } from '../../domains/style/profile'
+import { shortPercentile } from './presentation'
 
 type ShapeProps = { points?: RadarPoint[]; measures: StyleMeasure[]; selected: string; series: 'a' | 'b' }
 
@@ -108,8 +109,8 @@ export function StyleRadar({ measures, compare, selected, onSelect, name, compar
           '--style-axis-transform': `translate(${x > 0.25 ? '0' : x < -0.25 ? '-100%' : '-50%'}, ${y < -0.6 ? '-100%' : y > 0.6 ? '0' : '-50%'})` } as CSSProperties}
         onClick={() => onSelect(m.metric.key)}>
         <span className="style-axis-full"><Icon className="style-axis-icon" size={16} aria-hidden="true" /><span>{m.metric.label}</span></span>
-        <span className="style-axis-values"><span className={m.percentile === null ? 'style-text-a style-ray-status' : 'style-text-a'}>{m.percentile ?? (m.status === 'missing' ? 'No data' : m.status === 'small-cohort' ? 'Small cohort' : 'Too few games')}</span>
-          {comparisons ? <span className="style-text-b">{comparisons[i].percentile ?? 'n/a'}</span> : null}</span>
+        <span className="style-axis-values"><span className={m.percentile === null ? 'style-text-a style-ray-status' : 'style-text-a'}>{shortPercentile(m)}</span>
+          {comparisons ? <span className={comparisons[i].percentile === null ? 'style-text-b style-ray-status' : 'style-text-b'}>{shortPercentile(comparisons[i])}</span> : null}</span>
       </Button>
     })}
     </div>
