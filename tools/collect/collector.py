@@ -84,6 +84,19 @@ class RiotHTTPError(Exception):
         self.status = status
 
 
+class RetryExhausted(RiotHTTPError):
+    """Retryable resource failure after the immediate attempts ran out."""
+
+    def defer(self, queue: list[dict[str, Any]], index: int) -> None:
+        # Immediate retries may outlast another item's delay. Rotate failures
+        # behind ready discoveries and back off repeated outages up to one hour.
+        item = queue.pop(index)
+        delay = min(3_600_000, 2 * item.get("retryDelayMs", 30_000))
+        item["retryDelayMs"] = delay
+        item["retryAtMs"] = int(time.time() * 1000) + delay
+        queue.append(item)
+
+
 def redact_url(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     return f"{parsed.netloc}{parsed.path}"
@@ -364,6 +377,7 @@ class RiotClient:
         self.host_limits: dict[str, tuple[tuple[int, float], ...]] = {}
         self.history: dict[str, collections.deque[float]] = collections.defaultdict(collections.deque)
         self.blocked_until: dict[str, float] = {}
+        self.retry_after: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
         self.forbidden: set[str] = set()
@@ -454,6 +468,14 @@ class RiotClient:
                     return
             self._wait_for_quota(wait)
 
+    def restore_retry_after(self, state: dict[str, Any]) -> None:
+        # Monotonic clocks do not survive a reboot. Only store epoch deadlines.
+        self.retry_after = state.setdefault("retryAfterByHost", {})
+        now = time.time()
+        for host, deadline in self.retry_after.copy().items():
+            if deadline > now:
+                self._block(host, deadline - now)
+
     def _block(self, host: str, delay: float) -> None:
         until = self.clock() + delay
         if host in self.shared:
@@ -520,11 +542,12 @@ class RiotClient:
                 self.metrics.count(f"retries.http{status}")
             if status == 429:
                 self.rate_limited[host] += 1
+                self.retry_after[host] = max(self.retry_after.get(host, 0), time.time() + delay)
                 self._block(host, delay)
             else:
                 with refresh.timed(self.metrics, "requests.backoff"):
                     self.sleep(delay)
-        raise RiotHTTPError(status, url)
+        raise RetryExhausted(status, url)
 
 
 # ---------------------------------------------------------------- archive storage
@@ -958,9 +981,12 @@ def scan_pending(
         sampling.HISTORY_BACKFILL: 0,
         sampling.RETROSPECTIVE: 0,
     }
+    now_ms = int(time.time() * 1000)
     for index, item in enumerate(pending):
         regime = item_regime(item)
         counts[regime] += 1
+        if item.get("retryAtMs", 0) > now_ms:
+            continue
         stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
         key = (int(strata[stratum]["archived"].get(regime, 0)), index)
         cur = best[regime]
@@ -999,6 +1025,7 @@ class Collector:
         self.client = client
         self.archive = archive
         self.state = state
+        self.client.restore_retry_after(state)
         # The checkpoint list stays in enrollment order. Stable sequence numbers
         # break ties exactly like list indices, even after earlier seeds retire.
         self.seed_order = list(range(len(state["seeds"])))
@@ -1162,6 +1189,7 @@ class Collector:
         if self.lobby is None:
             return
         self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS, key_grace=KEY_ROLLOUT_GRACE_SEC)
+        self.rank_client.restore_retry_after(self.state)
         self.rank_client.metrics = self.client.metrics
         self.rank_client.reserve_request = self.client.reserve_request
         self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: not self.budget_left())
@@ -1429,16 +1457,22 @@ class Collector:
         queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
         if not queue:
             return False
-        entry = queue[0]
         started = int(time.time() * 1000)
+        index = next((i for i, player in enumerate(queue) if player.get("retryAtMs", 0) <= started), None)
+        if index is None:
+            return False
+        entry = queue[index]
         window = sampling.history_backfill_window(int(entry["anchorMs"]), self.config.history_backfill_window_ms)
 
         def finish() -> None:
-            queue.pop(0)
+            queue.pop(index)
             self.state.setdefault("historyBackfilledPuuids", {})[entry["puuid"]] = started
 
         try:
             self.poll_seed(entry, window, self.config.history_backfill_per_player)
+        except RetryExhausted as err:
+            err.defer(queue, index)
+            raise
         except RiotHTTPError:
             # Drop a terminal resource error. A stop or expired key instead
             # leaves the player at the front for the next run.
@@ -1502,8 +1536,11 @@ class Collector:
         try:
             match = self.client.get(base)
             timeline = self.client.get(f"{base}/timeline") if match is not None else None
+        except RetryExhausted as err:
+            err.defer(pending, index)
+            raise
         except RiotHTTPError:
-            # The client has exhausted its retries or rejected this resource.
+            # The client rejected this resource.
             # The outer loop records the error and moves to the next game.
             # Stops and key expiry keep the item in place for a later run.
             pending.pop(index)
