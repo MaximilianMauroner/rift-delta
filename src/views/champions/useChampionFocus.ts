@@ -3,33 +3,66 @@ import type { ChampionsRouteState } from '../../browser/champions/navigation'
 
 export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
 
+/** What the reader last opened. `nth` tells the control apart when several on one page open the same champion. */
+export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { nth?: number }
+
+const championControls = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
+
+/** Which of the champion's controls holds focus. Read it before the list leaves. */
+export function openedControl() {
+  const control = document.activeElement?.closest<HTMLElement>('[data-champion]')
+  return control ? championControls(control.dataset.champion!).indexOf(control) : 0
+}
+
+const focusIsFree = () => !document.activeElement || document.activeElement === document.body
+
 /**
  * Opening a champion or going back replaces the control that had focus. Moves
- * focus to the champion's name, or back to its row in the list. Focus that is
- * still somewhere, such as in the search field, stays where it is.
+ * focus to the champion's name, or back to the control that opened it. Focus
+ * that is still somewhere, such as in the search field, stays where it is.
  * `previous` lives in the route, because going back remounts the content.
  */
 export function useChampionFocus(
-  { role, championId }: ChampionsRouteState, previous: RefObject<Pick<ChampionsRouteState, 'role' | 'championId'>>,
+  { role, championId }: ChampionsRouteState, previous: RefObject<FocusedState>,
   ready: boolean, listHeading: RefObject<HTMLHeadingElement | null>,
 ) {
   useEffect(() => {
     const from = previous.current
     if (!ready || from.championId === championId) return
+    let stopWaiting: (() => void) | undefined
+
+    /** Returns false while the list that should hold the control is still loading. */
+    function focusOpener() {
+      const controls = from.championId === null ? [] : championControls(championFocusKey(from.role, from.championId))
+      const opener = controls[from.nth ?? 0] ?? controls[0]
+      if (!opener && document.querySelector('[data-list-loading]')) return false
+      ;(opener ?? listHeading.current)?.focus()
+      return true
+    }
+
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
-      previous.current = { role, championId }
-      if (document.activeElement && document.activeElement !== document.body) return
+      previous.current = { role, championId, nth: from.nth }
+      if (!focusIsFree()) return
       if (championId !== null) {
-        const title = document.querySelector<HTMLElement>('.ch-detail h1')
-        if (title) title.tabIndex = -1
-        title?.focus({ preventScroll: true })
-      } else {
-        const row = from.championId === null ? null
-          : document.querySelector<HTMLElement>(`[data-champion="${championFocusKey(from.role, from.championId)}"]`)
-        ;(row ?? listHeading.current)?.focus()
+        // Without data the message takes the place of the champion's name.
+        const target = document.querySelector<HTMLElement>('.ch-detail h1') ?? document.querySelector<HTMLElement>('[data-champion-failed]')
+        if (target) target.tabIndex = -1
+        target?.focus({ preventScroll: true })
+      } else if (!focusOpener()) {
+        const list = new MutationObserver(() => { if (focusOpener()) stopWaiting?.() })
+        stopWaiting = () => {
+          list.disconnect()
+          document.removeEventListener('focusin', stopWaiting!)
+        }
+        list.observe(document.body, { childList: true, subtree: true })
+        // A reader who moves on in the meantime is not pulled back.
+        document.addEventListener('focusin', stopWaiting)
       }
     })
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      stopWaiting?.()
+    }
   }, [championId, listHeading, previous, ready, role])
 }

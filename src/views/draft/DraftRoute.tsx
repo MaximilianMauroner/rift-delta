@@ -138,7 +138,7 @@ export function DraftRoute() {
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
-      <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations" aria-busy={stale}>
+      <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations">
         <PanelHeader title="Recommendations" actions={result && <>
           <span role="status" className="text-xs text-muted">{stale ? 'Updating…' : ''}</span>
           <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
@@ -152,12 +152,12 @@ export function DraftRoute() {
           <AlertTitle>The live model is not reachable</AlertTitle>
           <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
         </Alert>}
-        {result && <div className="contents" inert={stale}>
+        {result && <div className="contents" inert={stale} aria-busy={stale}>
           <Advice data={result.data} board={advised} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
         </div>}
       </Panel>
     </div>
-    {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} />}
+    {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} stale={stale} />}
     {result && <div className="contents" inert={stale}><NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
   </CoachPage>
 }
@@ -439,7 +439,7 @@ const DRIVERS = [
   { name: 'Blind risk', value: (row: RankingRow) => row.blindCvarPp, unit: ' pp' },
 ] as const
 
-function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }) {
+function Ranking({ data, board, patch, local, stale }: AdviceProps & { local: boolean; stale: boolean }) {
   const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
   const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
   // Confidence gets a column only when it differs between champions.
@@ -458,7 +458,9 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
     return entry ? <Badge>{entry.games > 0 ? `Pool · ${entry.games}g` : 'Pool'}</Badge> : null
   }
   return <Panel className="coach-block"><details>
-    <SectionSummary>Full pick ranking ({data.ranking.length})</SectionSummary>
+    <SectionSummary>Full pick ranking ({data.ranking.length}){stale && ' · Updating…'}</SectionSummary>
+    {/* It keeps its place, so the page does not jump, but an earlier board's ranking cannot be used. */}
+    <div className="draft-ranking-body" inert={stale} aria-busy={stale}>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
       {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
@@ -486,6 +488,7 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
           <TableCell className="coach-num">{row.games.toLocaleString('en')}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
+    </div>
     </div>
   </details></Panel>
 }

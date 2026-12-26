@@ -10,6 +10,8 @@ export interface ChampionsRouteState {
   blind?: boolean
   view?: string
   rank?: string
+  /** The champion whose curve is shown in Early or late, so Back shows it again. */
+  pick?: number
 }
 
 export function readChampionsRouteState(): ChampionsRouteState {
@@ -18,10 +20,12 @@ export function readChampionsRouteState(): ChampionsRouteState {
   const role: Role = isRole(rawRole) ? rawRole : ROLES[0]!
   const rawChamp = Number(params.get('champion'))
   const championId = Number.isInteger(rawChamp) && rawChamp > 0 ? rawChamp : null
+  const rawPick = Number(params.get('pick'))
   const view = params.get('view') ?? 'games'
   return {
     role, allRoles: rawRole === '*' && view === 'games' && !championId,
     championId, blind: view === 'blind', view, rank: params.get('rank') ?? '', find: params.get('find') ?? '',
+    pick: view === 'timing' && Number.isInteger(rawPick) && rawPick > 0 ? rawPick : undefined,
   }
 }
 
@@ -32,6 +36,7 @@ export function championsHref(state: Partial<ChampionsRouteState> & { role: Role
   if (state.blind) params.set('view', 'blind')
   else if (state.view && state.view !== 'games') params.set('view', state.view)
   if (state.rank) params.set('rank', state.rank)
+  if (state.pick && state.view === 'timing' && !state.championId) params.set('pick', String(state.pick))
   if (state.championId && Number.isInteger(state.championId) && state.championId > 0) {
     params.set('champion', String(state.championId))
   }

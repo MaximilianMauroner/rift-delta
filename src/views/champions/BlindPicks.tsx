@@ -61,7 +61,7 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
   useQuerySync('champions', { order: reverse ? 'worst' : '' })
   const champ = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
-  if (state.status === 'loading') return <p className="ch-body" role="status">Comparing {ROLE_LABELS[role]} matchups…</p>
+  if (state.status === 'loading') return <p className="ch-body" role="status" data-list-loading="">Comparing {ROLE_LABELS[role]} matchups…</p>
   if (state.status !== 'ready') return <div className="ch-body" role="alert">Could not load the full ranking. <Button variant="outline" onClick={retry}>Try again</Button></div>
   // The lane ranking stays on screen until the cross-role one replaces it.
   const board = crossState.status === 'ready' ? crossState.data : state.data
@@ -77,7 +77,7 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
   return <section className="ch-body blind-board" aria-label="Blind picks">
     <div className="blind-highlights">
       {[board[0], expected].map((row, i) => (
-        <button key={i} type="button" onClick={() => onSelectChampion(role, row.id)}>
+        <button key={i} data-champion={championFocusKey(role, row.id)} type="button" onClick={() => onSelectChampion(role, row.id)}>
           <ChampionAvatar champion={champ(row.id)} patch={patch} size="lg" eager />
           <span><small>{i ? 'Best expected result' : 'Safest blind pick'} · {ROLE_LABELS[role]}</small>
             <b>{champ(row.id).name}</b>

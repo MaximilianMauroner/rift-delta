@@ -1,4 +1,4 @@
-import { useChampionFocus } from './useChampionFocus'
+import { openedControl, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -39,7 +39,7 @@ function ChampionsContent({
 }: {
   index: WindowIndex
   listHeading: RefObject<HTMLHeadingElement | null>
-  focusedState: RefObject<ChampionsRouteState>
+  focusedState: RefObject<FocusedState>
   rolling?: boolean
   controls: ReactNode
   routeState: ChampionsRouteState
@@ -48,7 +48,7 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId, routeState.role)
   const championId = routeState.championId
-  useChampionFocus(routeState, focusedState, championId === null || detailState.status === 'ready', listHeading)
+  useChampionFocus(routeState, focusedState, championId === null || detailState.status !== 'loading', listHeading)
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
@@ -73,7 +73,8 @@ function ChampionsContent({
   return (
     <>
       {championId === null && view === 'timing' ? (
-        <EarlyOrLate key={routeState.role} search={search} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+        <EarlyOrLate key={routeState.role} search={search} index={index} role={routeState.role} onSelectChampion={onSelectChampion}
+          picked={routeState.pick} onPick={pick => navigateChampions({ ...routeState, pick }, 'replace')} />
       ) : championId === null && view === 'blind' && index.regionalIndexes ? (
         <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
       ) : championId === null && view !== 'games' && view !== 'blind' && view !== 'timing' ? (
@@ -105,6 +106,8 @@ function ChampionsContent({
           {controls}
           <StatePlate
             role="alert"
+            tabIndex={-1}
+            data-champion-failed=""
             title={detailState.status === 'missing' ? 'Champion not observed in this cohort' : 'Champion detail could not be loaded'}
             actions={
               <>
@@ -169,7 +172,7 @@ export function ChampionsRoute() {
   const [visit, setVisit] = useState(0)
   const listHeading = useRef<HTMLHeadingElement>(null)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
-  const focusedState = useRef(routeState)
+  const focusedState = useRef<FocusedState>(routeState)
 
   useEffect(() => {
     const sync = () => {
@@ -199,10 +202,11 @@ export function ChampionsRoute() {
 
   function selectRole(role: Role | '*') {
     navigateChampions(role === '*' ? { role: routeState.role, allRoles: true, rank, find: routeState.find }
-      : { ...routeState, role, allRoles: false, championId: null })
+      : { ...routeState, role, allRoles: false, championId: null, pick: undefined })
   }
 
   function selectChampion(role: Role, championId: number) {
+    if (routeState.championId === null) focusedState.current = { ...focusedState.current, nth: openedControl() }
     navigateChampions({ role, championId, rank }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }

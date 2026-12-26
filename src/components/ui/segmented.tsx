@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { cn } from '../../shared/utils'
 import './segmented.css'
 
@@ -59,7 +59,7 @@ export function Segmented<T extends string>({
 }) {
   const row = useRef<HTMLElement>(null)
   // A long row scrolls sideways, so bring the chosen option into view when the page opens on it.
-  useLayoutEffect(() => {
+  function showChosen() {
     const track = row.current
     const item = track?.querySelector('[aria-pressed="true"], [aria-current]')
     if (!track || !item || track.scrollWidth <= track.clientWidth) return
@@ -69,7 +69,15 @@ export function Segmented<T extends string>({
     const fade = 32
     if (inner.left < outer.left + fade) track.scrollLeft += inner.left - outer.left - fade
     else if (inner.right > outer.right - fade) track.scrollLeft += inner.right - outer.right + fade
-  }, [value])
+  }
+  useLayoutEffect(showChosen, [value])
+  // A narrower window can push it out of view again.
+  useEffect(() => {
+    if (!row.current) return
+    const resized = new ResizeObserver(showChosen)
+    resized.observe(row.current)
+    return () => resized.disconnect()
+  }, [])
   const links = options.some((option) => option.href !== undefined)
   const props = {
     className: cn('segmented', className),
