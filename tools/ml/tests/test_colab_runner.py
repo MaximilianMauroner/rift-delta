@@ -1,6 +1,8 @@
 """The Colab runner against a fake `colab` executable. No real session is ever started."""
 
 import ast
+from datetime import datetime
+import fcntl
 import hashlib
 import importlib.util
 import inspect
@@ -14,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import termios
 import time
 
 import pytest
@@ -65,6 +68,7 @@ if args[0] == "new" and os.environ.get("FAKE_FAIL_NEW", "0") == "0":
     live[f"m-s-{name}"] = name
     store.write_text(json.dumps(live))
 if args[0] == "stop":
+    print("[colab] Stopping session...", flush=True)  # Like colab 0.8.1, before it releases anything.
     mine = [e for e, known in live.items() if name in (e, known)]
     if not mine:
         print(f"[colab] Session '{name}' not found.", file=sys.stderr)
@@ -1687,3 +1691,288 @@ def test_saving_has_an_upper_limit_too(env, drive):
     assert code == 1 and live(env) == {}, err
     jumps = sum(map(float, (env["tmp"] / "clock").read_text().split()))
     assert drive.time.slept + jumps < 3600 + 1700 + 900  # One hour, the hang that crosses it, the stop.
+
+
+# The runner's own output. Whoever reads it can be gone, and the session must end all the same.
+
+
+def open_terminal():
+    """This process gets the terminal on its stdin, so closing the terminal sends it SIGHUP."""
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+@pytest.mark.parametrize(
+    ("end", "expected"),
+    [
+        ("tee and the runner get Ctrl-C", 128 + signal.SIGINT),
+        ("the log reader is killed", 0),
+        ("the log reader hangs", 128 + signal.SIGTERM),
+        ("the terminal is closed", 128 + signal.SIGHUP),
+        ("the disk of the log is full", 0),
+    ],
+)
+def test_the_session_ends_although_nobody_can_read_the_log(env, end, expected):
+    go = env["remote"] / "go"
+    stages = [stage("c1"), stage("c2", f"until [ -e {go} ]; do sleep 0.05; done; mkdir -p models/c2; date > models/c2/done")]
+    tee, extra = None, {}
+    if end == "the terminal is closed":
+        reads, writes = os.openpty()
+        extra = {"stdin": writes, "preexec_fn": open_terminal}
+    elif end == "the disk of the log is full":
+        reads, writes = os.open(os.devnull, os.O_RDONLY), os.open("/dev/full", os.O_WRONLY)
+    else:
+        reads, writes = os.pipe()
+        if end == "the log reader hangs":
+            fcntl.fcntl(writes, fcntl.F_SETPIPE_SZ, 4096)
+        else:
+            tee = subprocess.Popen(["cat"], stdin=reads, stdout=subprocess.DEVNULL)
+    process = subprocess.Popen(
+        argv(env, *QUIET, stages=stages), env=env["env"], stdout=writes, stderr=writes,
+        start_new_session=True, **extra,
+    )
+    os.close(writes)
+    try:
+        if end == "the terminal is closed":
+            os.set_blocking(reads, False)
+        deadline = time.time() + 30
+        while not any("> .runner/c2.log" in line for line in ssh_lines(env)):
+            assert time.time() < deadline and process.poll() is None
+            time.sleep(0.05)
+            if end == "the terminal is closed":
+                try:
+                    os.read(reads, 1 << 20)
+                except BlockingIOError:
+                    pass
+        time.sleep(0.3)
+        if tee:
+            tee.kill()
+            tee.wait()
+        if end != "the log reader hangs":
+            os.close(reads)
+        if end.endswith("Ctrl-C"):
+            process.send_signal(signal.SIGINT)
+        elif end == "the log reader hangs":
+            process.send_signal(signal.SIGTERM)
+        elif expected == 0:
+            go.touch()
+        code = process.wait(40)
+    finally:
+        process.kill()
+    assert live(env) == {} and len([c for c in calls(env) if c["argv"][0] == "stop"]) == 1
+    assert code == expected
+    saved = {p.name for p in (env["tmp"] / "out").glob("*.sha256")}
+    assert saved == {"c1.tar.gz.sha256"} | ({"c2.tar.gz.sha256"} if expected == 0 else set())
+    assert "no longer listed" in (env["tmp"] / "out/runner.log").read_text()
+
+
+def test_a_runner_started_without_any_output_writes_into_no_other_file(env):
+    """With stderr closed, the next file to be opened would get its number."""
+    command = ["sh", "-c", 'exec "$@" >&- 2>&-', "sh", *argv(env, *QUIET, stages=[stage("c1")])]
+    assert subprocess.run(command, env=env["env"], timeout=60, check=False).returncode == 0
+    assert (env["tmp"] / "out/extracted/models/c1/done").read_text() == "c1\n" and live(env) == {}
+    assert (env["tmp"] / ".cache/rift-colab-runner.lock").read_text() == ""
+
+
+def test_the_log_copy_holds_what_the_commands_print_and_may_fail(env, drive):
+    code, err = drive()
+    copy = (env["tmp"] / "out/runner.log").read_text()
+    assert code == 0 and "Stopping session..." in err and "Stopping session..." in copy
+    (env["tmp"] / "out/runner.log").unlink()
+    (env["tmp"] / "out/runner.log").mkdir()
+    code, err = drive()
+    assert code == 0 and live(env) == {} and "no longer listed" in err
+
+
+def test_a_failing_command_shows_its_output(env, drive):
+    code, err = drive(script=[{"match": "&& true", "stdout": "why it failed\n", "exit": 1}])
+    assert code == 1 and "why it failed" in err and live(env) == {}
+
+
+@pytest.mark.parametrize("step", ["call", "sessions", "nap", "save_the_rest"])
+def test_no_error_while_stopping_skips_the_other_attempts(env, drive, step):
+    def prepare(module, runner):
+        real, failures = getattr(runner, step), []
+
+        def broken(*args, **kw):
+            now = runner.closing if step == "save_the_rest" else runner.stopping
+            if now and len(failures) < 2:
+                failures.append(1)
+                raise RuntimeError("reentrant call")
+            return real(*args, **kw)
+
+        setattr(runner, step, broken)
+
+    script = [{"match": "stop -s", "exit": 1, "times": 2}] if step == "nap" else []
+    code, err = drive(script=script, prepare=prepare)
+    assert live(env) == {} and code == 0, err
+
+
+def test_an_unconfirmed_stop_is_reported_after_any_error(env, drive):
+    def prepare(module, runner):
+        def broken():
+            raise RuntimeError("a mistake in the runner")
+
+        runner.setup = broken
+
+    code, err = drive(script=[{"match": "stop -s", "exit": 1, "times": 99}], prepare=prepare)
+    assert code == 3 and "a mistake in the runner" in err and "MAY STILL BE RUNNING" in err
+
+
+def test_a_signal_ends_a_kept_session_while_it_saves(env, drive):
+    def prepare(module, runner):
+        real = runner.results_at_risk
+
+        def signalled():
+            if not runner.closing:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(0.1)
+            return real()
+
+        runner.results_at_risk = signalled
+
+    code, err = drive("--keep-session", "--total-limit-h", "0.2", prepare=prepare)
+    assert code == 128 + signal.SIGTERM and drive.time.slept < 300 and live(env) == {}, err
+
+
+@pytest.mark.parametrize("option", ["--total-limit-h", "--stage-timeout-h"])
+@pytest.mark.parametrize("silent", [False, True])
+def test_no_wait_goes_past_a_limit(env, drive, option, silent):
+    script = [{"match": "echo RUNNING", "exit": 1, "times": 99}] if silent else []
+    code, err = drive(
+        option, "0.2", "--poll-s", "3000", stages=[stage("c1", "exec sleep 600")], script=script
+    )
+    assert code == 1 and "limit" in err and live(env) == {}, err
+    spent = drive.time.slept  # A little less than the limit, because real time passes too.
+    # A silent VM is asked for another 30 minutes in all before the session ends.
+    assert 700 <= spent < (1900 if silent else 760)
+
+
+@pytest.mark.parametrize("option", ["--poll-s", "--poll-timeout", "--heartbeat-s", "--heartbeat-timeout"])
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "36000", "x"])
+def test_intervals_have_sensible_bounds(option, value, capsys):
+    with pytest.raises(SystemExit):
+        load_runner().parse(["--out", "o", option, value])
+    assert option in capsys.readouterr().err
+
+
+def test_one_failed_heartbeat_does_not_end_the_others(tmp_path):
+    beat = tmp_path / "beat"
+    heart = load_runner().Heartbeat([str(beat)], 0.05, 5).start()
+    time.sleep(0.3)
+    assert heart.sent == 0
+    ready = tmp_path / "ready"
+    ready.write_text("#!/bin/sh\ncat > /dev/null\n")
+    ready.chmod(0o755)
+    ready.rename(beat)
+    deadline = time.time() + 10
+    while heart.sent < 2:
+        assert time.time() < deadline, "no heartbeat after the failed ones"
+        time.sleep(0.02)
+    heart.stop()
+
+
+@pytest.mark.parametrize("ignored", [True, False])
+def test_nohup_protects_the_run(env, ignored):
+    process = subprocess.Popen(
+        argv(env, *QUIET, stages=[stage("c1", "sleep 1.5; mkdir -p models/c1; date > models/c1/done")]),
+        env=env["env"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN if ignored else signal.SIG_DFL),
+    )
+    deadline = time.time() + 30
+    while not any(".runner/c1.log" in line for line in ssh_lines(env)):
+        assert time.time() < deadline and process.poll() is None
+        time.sleep(0.05)
+    process.send_signal(signal.SIGHUP)
+    _, err = process.communicate(timeout=40)
+    assert process.returncode == (0 if ignored else 128 + signal.SIGHUP) and live(env) == {}, err
+
+
+def test_a_new_session_without_a_name_is_reported_as_unknown(env, drive):
+    code, err = drive(script=[{"match": "new -s", "adds": "m-lost", "exit": 0}])
+    assert code == 3, err
+    assert "the state of test-session is unknown" in err and "colab stop -s m-lost" in err and "no longer listed" not in err
+    assert not any("setsid nohup" in line for line in ssh_lines(env))
+    assert live(env) == {"m-lost": "?"}  # It may be a notebook tab, so it is not stopped unasked.
+
+
+def test_a_notebook_opened_during_the_run_raises_no_alarm(env, drive):
+    code, err = drive(script=[{"match": "setsid nohup", "adds": "m-tab"}])
+    assert code == 0 and live(env) == {"m-tab": "?"}, err
+
+
+def test_a_cpu_runtime_can_be_asked_for(env):
+    result = run(env, "--dry-run", "--gpu", "none", "--high-mem")
+    assert result.stdout.splitlines()[0] == "colab new -s test-session --high-mem"
+
+
+# The nightly switch-off of the machine that runs the runner.
+
+
+def at(text):
+    return datetime.fromisoformat(text).timestamp()
+
+
+@pytest.mark.parametrize(
+    ("now", "left"),
+    [
+        ("2026-12-26T18:00+00:00", 7),  # 19:00 CET
+        ("2026-07-01T17:00+00:00", 7),  # 19:00 CEST
+        ("2026-12-26T23:30+00:00", 1.5),  # 00:30 CET, the same day
+        ("2026-12-27T01:00+00:00", 24),  # At 02:00 sharp the next one counts.
+        ("2026-03-28T22:00+00:00", 3),  # The night to CEST has no 02:00. It is 03:00 then.
+        ("2026-10-24T21:00+00:00", 3),  # The night to CET has two. The first counts,
+        ("2026-10-25T00:30+00:00", 0.5),  # and after it the second.
+    ],
+)
+def test_the_time_to_the_switch_off_is_vienna_time(now, left):
+    assert load_runner().until_switch_off("02:00", at(now)) == left * 3600
+
+
+def switch_off(env, text="02:00\n"):
+    path = env["tmp"] / ".config/rift-colab-runner-switch-off"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+
+
+def clock_at(text):
+    return lambda module, runner: setattr(runner, "wall", lambda: at(text))
+
+
+def test_no_start_that_reaches_past_the_switch_off(env, drive):
+    evening = clock_at("2026-12-26T18:00+00:00")
+    assert drive(prepare=evening)[0] == 0  # Off unless the machine says so.
+    switch_off(env)
+    (env["tmp"] / "colab.log").unlink()
+    code, err = drive(prepare=evening)
+    assert code == 1 and calls(env) == [], err
+    assert "switches off at 02:00" in err and "--total-limit-h 6.0" in err
+    assert "--ignore-switch-off" in err
+    assert drive("--total-limit-h", "6.1", prepare=evening)[0] == 1 and calls(env) == []
+    assert drive("--total-limit-h", "6.0", prepare=evening)[0] == 0  # The named limit works.
+    assert drive("--ignore-switch-off", prepare=evening)[0] == 0
+
+
+def test_shortly_before_the_switch_off_no_limit_fits(env, drive):
+    switch_off(env)
+    code, err = drive("--total-limit-h", "0.1", prepare=clock_at("2026-12-27T00:01+00:00"))
+    assert code == 1 and "no limit fits" in err and calls(env) == []
+
+
+@pytest.mark.parametrize("text", ["", "2 am", "25:00"])
+def test_an_unreadable_switch_off_time_refuses_the_start(env, drive, text):
+    switch_off(env, text)
+    code, err = drive()
+    assert code == 1 and "rift-colab-runner-switch-off" in err and calls(env) == []
+
+
+def test_attaching_counts_the_time_the_session_already_ran(env, drive):
+    switch_off(env)
+    now = "2026-12-26T18:00+00:00"
+    (env["tmp"] / "out").mkdir()
+    (env["tmp"] / "out/session.json").write_text(
+        json.dumps({"name": "test-session", "endpoint": "m-1", "started": at(now) - 3 * 3600})
+    )
+    code, err = drive("--attach", "--total-limit-h", "9.5", live=OPEN, prepare=clock_at(now))
+    assert code == 1 and "--total-limit-h 9.0" in err and stops(env) == [], err
+    assert "test-session stays open" in err  # Refusing must not pass for stopping.
+    assert drive("--attach", live=OPEN, prepare=clock_at(now))[0] == 0  # 8 h, of which 5 are left.

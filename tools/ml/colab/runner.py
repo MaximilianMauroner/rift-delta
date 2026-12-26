@@ -37,11 +37,15 @@ Lessons encoded here:
   every finished stage has a verified download in --out. If one has not, it is saved now; if the
   VM does not answer, it is asked again. This may take 30 minutes, and never goes further past
   the limit of the whole run than one hour. Then the session is stopped even if a result is lost,
-  and the log names it. SIGINT, SIGTERM and SIGHUP end a run the same way; another one 5 seconds
-  or more later skips the saving. The stop is retried and then checked against `colab sessions`.
+  and the log names it. SIGINT, SIGTERM and SIGHUP end a run the same way (SIGHUP not under
+  nohup); another one 5 seconds or more later skips the saving. The stop is retried and then checked against `colab sessions`.
   Exit code 3 means the session may still be running; the message names the command that stops it.
-  What no runner can handle is its own sudden death (SIGKILL, power). Then the heartbeat is gone
-  too, and Colab reclaims the idle session.
+  What no runner can handle is its own sudden death (SIGKILL, power, the machine switching off).
+  Then the heartbeat is gone too, and only Colab can reclaim the idle session.
+* Output: the log also goes to `<out>/runner.log`. A run ends the same way if nobody can read its
+  output any more, because its log and its commands never depend on it.
+* Switch-off: on a machine that is switched off every night, `~/.config/rift-colab-runner-switch-off`
+  holds the time, such as 02:00 (Europe/Vienna). A run that could last longer is then refused.
 * --keep-session: the runner stays and holds the session after success or an error, until the limit
   of the whole run or a signal.
 * One run at a time: the runner holds a lock on this machine and refuses to start while the
@@ -67,6 +71,7 @@ lake/bundle.json against that manifest. Default order: c1, c2, oof, c4, c5, c3.
 import argparse
 from collections import deque
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import fcntl
 from hashlib import file_digest
 import inspect
@@ -74,6 +79,7 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
 import re
 import shlex
 import shutil
@@ -84,7 +90,9 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import zlib
+from zoneinfo import ZoneInfo
 
 
 MINUTE, HOUR = 60, 3600
@@ -224,7 +232,9 @@ DEFAULT_PLAN = {
 RUNNING, ABSENT = "running", ("absent", None)
 
 
-class Interrupted(Exception):
+class Interrupted(BaseException):
+    """A signal. Not an Exception, so that no `except Exception` can swallow it."""
+
     def __init__(self, signum):
         super().__init__(f"received signal {signal.Signals(signum).name}")
         self.signum = signum
@@ -253,8 +263,107 @@ def end_processes(processes):
             process.wait()
 
 
+class Output:
+    """The runner's log. Writing to it never raises and never blocks for long: the steps that end a
+    session write here too, and by then the terminal or the reader of a pipe may be gone.
+
+    A thread writes to stderr, because a reader that hangs would block the write for ever."""
+
+    def __init__(self):
+        self.lines = queue.SimpleQueue()  # Its `put` may be called again from a signal handler.
+        self.thread = None
+        self.late = None  # The first line that was not written in time.
+        self.copy = None
+
+    def open_copy(self, path):
+        self.close_copy()
+        try:
+            self.copy = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o666)
+        except OSError as error:
+            log(f"there will be no copy of this log: {error}")
+
+    def close_copy(self):
+        copy, self.copy = self.copy, None
+        if copy is not None:
+            try:
+                os.close(copy)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _send(target, data):
+        try:
+            while data:
+                data = data[os.write(target, data) :]
+        except OSError:
+            pass
+
+    def _loop(self):
+        while True:
+            data, done = self.lines.get()
+            self._send(2, data)
+            done.set()
+
+    def write(self, text):
+        data = text.encode(errors="replace")
+        if self.copy is not None:
+            self._send(self.copy, data)
+        try:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._loop, name="log", daemon=True)
+                self.thread.start()
+            done = threading.Event()
+            self.lines.put((data, done))
+            if (self.late is None or self.late.is_set()) and not done.wait(1):
+                self.late = done
+        except (RuntimeError, MemoryError):  # No thread could be started.
+            pass
+
+
+OUTPUT = Output()
+
+
 def log(message):
-    print(time.strftime("[%H:%M:%S] ") + message, file=sys.stderr, flush=True)
+    OUTPUT.write(time.strftime("[%H:%M:%S] ") + message + "\n")
+
+
+def scratch():
+    """A file for what a command prints. In memory where possible: `colab stop` prints before it
+    stops anything, so a full disk could keep the session open."""
+    try:
+        return os.fdopen(os.memfd_create("output"), "w+b")
+    except (AttributeError, OSError):
+        pass
+    try:
+        return tempfile.TemporaryFile()
+    except OSError:
+        return open(os.devnull, "w+b")
+
+
+def text_of(stream):
+    stream.seek(0)
+    return stream.read().decode(errors="replace")
+
+
+def log_output(*texts):
+    """Show what a command printed. Never give it the runner's own stdout or stderr instead: when
+    those are gone, printing makes the command fail."""
+    for text in texts:
+        if text.strip():
+            log("  " + text.strip()[-4000:].replace("\n", "\n  "))
+
+
+def until_switch_off(at, now):
+    """Seconds from the timestamp ``now`` until the clock in Vienna next shows ``at`` (HH:MM)."""
+    zone, clock = ZoneInfo("Europe/Vienna"), datetime.strptime(at, "%H:%M").time()
+    today = datetime.fromtimestamp(now, zone).date()
+    moments = []
+    for day in (today, today + timedelta(days=1)):
+        first, second = (
+            datetime.combine(day, clock.replace(fold=fold), zone).timestamp() for fold in (0, 1)
+        )
+        moments += [first, max(first, second)]  # `second` is later only when an hour repeats.
+    return min(m for m in moments if m > now) - now
 
 
 def stage_script(plan, stage, root):
@@ -359,17 +468,17 @@ class Heartbeat:
         return self
 
     def _beat(self):
-        with self.lock:
-            if self.stopped.is_set():
-                return
-            self.process = subprocess.Popen(
-                self.argv,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
         try:
+            with self.lock:
+                if self.stopped.is_set():
+                    return
+                self.process = subprocess.Popen(
+                    self.argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
             self.process.communicate(f"print('rift-heartbeat {time.time():.0f}')\n", self.timeout)
             if self.process.returncode:
                 log(f"heartbeat exited {self.process.returncode}")
@@ -378,7 +487,7 @@ class Heartbeat:
             self.process.kill()
             self.process.wait()
             log("heartbeat timed out")
-        except OSError as error:
+        except Exception as error:  # The next one may work.
             log(f"heartbeat failed: {error}")
 
     def _loop(self):
@@ -402,7 +511,7 @@ class Heartbeat:
 class Runner:
     def __init__(self, args, plan, clock=awake_clock, sleep=time.sleep):
         self.args = args
-        self.clock, self.sleep = clock, sleep
+        self.clock, self.sleep, self.wall = clock, sleep, time.time
         self.plan = plan
         self.root = args.remote_root or plan["remote_root"]
         self.dry = args.dry_run
@@ -569,6 +678,8 @@ class Runner:
         return [p.returncode for p in processes]
 
     def nap(self, seconds):
+        """Sleep, but not past the end of the run."""
+        seconds = max(0, min(seconds, self.run_ends() - self.clock()))
         self.step_ends = self.clock() + seconds + GRACE
         self.sleep(seconds)
 
@@ -601,30 +712,30 @@ class Runner:
             processes = []
             with (
                 open(stdin or os.devnull, "rb") as source,
-                tempfile.TemporaryFile() as out,
-                tempfile.TemporaryFile() as err,
+                scratch() as out,
+                scratch() as err,
             ):
                 try:
                     self.launch_process(
                         processes,
                         argv,
                         stdin=source,
-                        stdout=out if capture else None,
-                        stderr=err if capture else None,
+                        stdout=out,
+                        stderr=err,
                     )
                     code = self.finish(processes, limit, what or shlex.join(argv[:2]))[0]
                 finally:
                     end_processes(processes)
-                texts = []
-                for stream in (out, err):
-                    stream.seek(0)
-                    texts.append(stream.read().decode(errors="replace"))
+                    texts = [text_of(out), text_of(err)]
+                    if not capture:
+                        log_output(*texts)
             if code != 255 or not is_ssh or not retry or attempt == 2:
                 break
             log("colab ssh exited 255; retrying after tunnel teardown")
             self.nap(min(5 * (attempt + 1), self.args.poll_s))
         if check and code:
-            raise StageFailed(f"{shlex.join(argv)} exited {code} {texts[1][-2000:]}".strip())
+            reason = texts[1][-2000:] if capture else ""  # Otherwise it is in the log already.
+            raise StageFailed(f"{shlex.join(argv)} exited {code} {reason}".strip())
         return subprocess.CompletedProcess(argv, code, *texts)
 
     def pipe(self, producer, consumer, limit):
@@ -633,13 +744,15 @@ class Runner:
         if self.dry:
             return
         processes = []
-        try:
-            first = self.launch_process(processes, producer, stdout=subprocess.PIPE)
-            self.launch_process(processes, consumer, stdin=first.stdout)
-            first.stdout.close()
-            codes = self.finish(processes[::-1], limit, "the upload")
-        finally:
-            end_processes(processes)
+        with scratch() as out:
+            try:
+                first = self.launch_process(processes, producer, stdout=subprocess.PIPE, stderr=out)
+                self.launch_process(processes, consumer, stdin=first.stdout, stdout=out, stderr=out)
+                first.stdout.close()
+                codes = self.finish(processes[::-1], limit, "the upload")
+            finally:
+                end_processes(processes)
+                log_output(text_of(out))
         if any(codes):
             raise StageFailed(f"transfer failed with exit codes {codes}")
         self.nap(min(3, self.args.poll_s))
@@ -649,12 +762,15 @@ class Runner:
         if self.dry:
             return
         processes = []
-        with open(path, "wb") as sink:
+        with open(path, "wb") as sink, scratch() as err:
             try:
-                self.launch_process(processes, argv, stdin=subprocess.DEVNULL, stdout=sink)
+                self.launch_process(
+                    processes, argv, stdin=subprocess.DEVNULL, stdout=sink, stderr=err
+                )
                 code = self.finish(processes, limit, what)[0]
             finally:
                 end_processes(processes)
+                log_output(text_of(err))
         if code:
             raise StageFailed(f"{what} exited {code}")
 
@@ -681,22 +797,59 @@ class Runner:
     def stop_command(self, target):
         return shlex.join([self.args.colab, "stop", "-s", target])
 
+    def check_switch_off(self, ran=0):
+        """Refuse a run that could still be going when this machine is switched off for the night.
+        Nothing would be left to stop its session. ``ran``: seconds of its limit already used."""
+        path = Path.home() / ".config/rift-colab-runner-switch-off"
+        if self.dry or self.args.ignore_switch_off:
+            return
+        try:
+            at = path.read_text().strip()
+            left = until_switch_off(at, self.wall())
+        except FileNotFoundError:
+            return  # This machine stays on.
+        except (OSError, ValueError, KeyError) as error:
+            raise StageFailed(
+                f"{path} must hold the time at which this machine switches off, such as 02:00: {error}"
+            ) from None
+        if self.args.total_limit_h * HOUR - ran + SAVE_LIMIT <= left:
+            return
+        longest = math.floor((left - SAVE_LIMIT + ran) / HOUR * 10) / 10
+        fits = longest > 0 and longest * HOUR > ran
+        advice = (
+            f"The longest that fits now is --total-limit-h {longest:.1f}"
+            if fits
+            else "Now no limit fits; wait until the machine is back on"
+        )
+        still = f" {self.session} stays open and billing." if self.args.attach else ""
+        raise StageFailed(
+            f"this machine switches off at {at} Vienna time, in {left / HOUR:.1f} hours, and could not "
+            f"stop the session after that. A limit of {self.args.total_limit_h:g} hours plus "
+            f"{SAVE_LIMIT / HOUR:g} for saving results goes past it. {advice}. --ignore-switch-off "
+            f"starts anyway.{still}"
+        )
+
     def start_session(self):
         total = self.args.total_limit_h * HOUR
         if self.args.attach:
-            log(f"attaching to existing session {self.session}")
-            self.started = True
+            ran = None
             try:
                 saved = json.loads(self.session_path.read_text())
                 if saved["name"] == self.session:
                     self.endpoint = saved["endpoint"]
-                    total -= max(0, time.time() - saved["started"])  # Across runs: wall clock.
+                    ran = max(0, self.wall() - saved["started"])  # Across runs: wall clock.
             except (OSError, ValueError, TypeError, KeyError):
+                pass
+            self.check_switch_off(ran or 0)
+            log(f"attaching to existing session {self.session}")
+            if ran is None:
                 log("no record of when this session started; its whole-run limit starts now")
-            self.set_deadline(total)
+            self.started = True
+            self.set_deadline(total - (ran or 0))
             return
         extra = ["--high-mem"] if self.args.high_mem else []
-        new = self.colab("new", "--gpu", self.args.gpu, *extra)
+        gpu = [] if self.args.gpu == "none" else ["--gpu", self.args.gpu]
+        new = self.colab("new", *gpu, *extra)
         if self.dry:
             self.started = True
             self.show(shlex.join(new))
@@ -716,19 +869,29 @@ class Runner:
                 "sessions, or with the command next to it. Closing loses whatever is not saved."
                 f"{listed}"
             )
+        self.check_switch_off()
         # A signal has to wait for `colab new`. Cut short, it could leave a session nobody knows.
         with self.hold_signals():
             self.started = True
             self.set_deadline(total)
             self.session_path.write_text(
-                json.dumps({"name": self.session, "endpoint": None, "started": time.time()}) + "\n"
+                json.dumps({"name": self.session, "endpoint": None, "started": self.wall()}) + "\n"
             )
             self.call(new, NEW_LIMIT)
             self.created = True
-            names = {name: endpoint for endpoint, name in (self.sessions() or {}).items()}
-            self.endpoint = names.get(self.session)
+            live = self.sessions() or {}
+            self.endpoint = {name: endpoint for endpoint, name in live.items()}.get(self.session)
             saved = json.loads(self.session_path.read_text())
             self.session_path.write_text(json.dumps(saved | {"endpoint": self.endpoint}) + "\n")
+        if self.nameless(live):
+            raise StageFailed(f"`colab new` reported success, but {self.session} is not listed")
+
+    def nameless(self, live):
+        """New sessions without a name, while the one of this run was never listed by its name. One
+        may be ours, or a notebook tab opened meanwhile."""
+        if not self.created or self.args.attach or self.endpoint:
+            return []
+        return [e for e, name in live.items() if name == "?" and e not in self.before]
 
     def ours(self, live):
         """Endpoints in ``live`` that belong to this run."""
@@ -884,7 +1047,7 @@ class Runner:
                 return found
             self.check_silence(asked, patience)
             self.check_whole_run()
-            self.nap(self.args.poll_s)
+            self.nap(min(self.args.poll_s, asked + patience - self.clock()))
 
     def check_silence(self, since, patience=PATIENCE):
         silent = self.clock() - since
@@ -949,8 +1112,7 @@ class Runner:
             self.saving = saving
         if path.exists():
             with open(path, errors="replace") as lines:
-                for line in deque(lines, 60):
-                    print(line, end="", file=sys.stderr)
+                OUTPUT.write("".join(deque(lines, 60)))
 
     def wait(self, stage):
         name = stage["name"]
@@ -975,9 +1137,10 @@ class Runner:
                     raise StageFailed(f"{name} stopped without an exit code (killed?)")
             self.check_whole_run()
             # The VM's own count also covers the time before a resumed runner attached.
-            if max(self.clock() - began, ran) >= limit:
+            left = limit - max(self.clock() - began, ran)
+            if left <= 0:
                 raise LimitReached(f"{name} exceeded its limit of {limit / HOUR:g} hours")
-            self.nap(self.args.poll_s)
+            self.nap(min(self.args.poll_s, left, answered + PATIENCE - self.clock()))
 
     def save_finished(self, todo):
         """Save what an attached VM already finished. Returns the stages left to launch.
@@ -1076,7 +1239,7 @@ class Runner:
                         raise StageFailed(
                             f"{stage['name']} finished but could not be downloaded: {error}"
                         ) from error
-                    self.nap(pause)
+                    self.nap(min(pause, first_failure + window - self.clock()))
                     pause = min(2 * pause, 2 * MINUTE)
         finally:
             self.saving = saving
@@ -1104,7 +1267,10 @@ class Runner:
         except (OSError, ValueError, TypeError):
             state = {}  # Only a note for the reader. Never stop a paid run over it.
         state[name] = {"status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-        self.state_path.write_text(json.dumps(state, indent=2) + "\n")
+        try:
+            self.state_path.write_text(json.dumps(state, indent=2) + "\n")
+        except OSError as error:
+            log(f"could not note that {name} is {status}: {error}")
 
     def results_at_risk(self):
         """Finished stages of the plan that exist only on the VM, as it reports them now. Raises if
@@ -1147,7 +1313,7 @@ class Runner:
                 log(f"could not check for unsaved results: {error}")
             if self.clock() >= min(since + PATIENCE, self.run_ends()):
                 break
-            self.nap(pause)
+            self.nap(min(pause, since + PATIENCE - self.clock()))
             pause = min(2 * pause or 5, 2 * MINUTE)
         if risk == []:
             return
@@ -1161,29 +1327,50 @@ class Runner:
         if self.dry:
             self.show(self.stop_command(self.session))
             return
-        if self.in_use:
-            self.save_the_rest()
+        # No error in here may skip the remaining attempts, whatever it is.
+        try:
+            if self.in_use:
+                self.save_the_rest()
+        except Exception as error:
+            log(f"could not save the rest: {error!r}")
         self.stopping = True
         targets, accepted, absent = [self.session], False, 0
         for wait in STOP_WAITS:
-            if wait:
-                self.nap(wait)
+            try:
+                if wait:
+                    self.nap(wait)
+            except Exception as error:
+                log(f"could not wait: {error!r}")
             for target in targets:
                 try:
                     done = self.call(
                         [self.args.colab, "stop", "-s", target], CONTROL_LIMIT, check=False
                     )
                     accepted |= done.returncode == 0
-                except (LimitReached, OSError) as error:
-                    log(f"colab stop failed: {error}")
-            live = self.sessions()
-            if live is None:
+                except Exception as error:
+                    log(f"colab stop failed: {error!r}")
+            try:
+                live = self.sessions()
+                if live is None:
+                    continue
+                targets = self.ours(live)
+                unknown = self.nameless(live)
+            except Exception as error:
+                log(f"could not check the sessions: {error!r}")
                 continue
-            targets = self.ours(live)
             absent = 0 if targets else absent + 1
             # Colab accepted a stop only for a session it had. Without one, look again: a session
             # that `colab new` lost track of can appear late.
             if absent >= (1 if accepted else 4):
+                if unknown:
+                    self.stop_failed = True
+                    log(
+                        f"WARNING: the state of {self.session} is unknown. `colab new` reported "
+                        "success, but the session never got its name. It MAY STILL BE RUNNING AND "
+                        "BILLING without one, unless this is a notebook tab of yours: "
+                        f"`{'; '.join(map(self.stop_command, unknown))}`"
+                    )
+                    return
                 log(f"session {self.session} stopped; it is no longer listed")
                 return
         self.stop_failed = True
@@ -1216,7 +1403,9 @@ class Runner:
             return self._run()
 
     def _run(self):
-        watched = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+        watched = [signal.SIGINT, signal.SIGTERM]
+        if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:  # Under nohup it stays ignored.
+            watched.append(signal.SIGHUP)
         previous = {s: signal.signal(s, self.on_signal) for s in watched}
         try:
             try:
@@ -1266,11 +1455,13 @@ class Runner:
     def run_stages(self):
         if not self.dry:
             self.out.mkdir(parents=True, exist_ok=True)
+            OUTPUT.open_copy(self.out / "runner.log")
         todo = [s for s in self.stages if not (self.args.resume and self.downloaded(s))]
         if not self.args.attach:
             if not todo:
                 log("every requested stage is already downloaded")
                 return
+            self.check_switch_off()  # Again just before the session: the next checks take minutes.
             self.check_bundle()  # Before a session costs anything.
             if not self.dry:
                 self.check_disk(self.args.min_free_gb * 1e9, "a run")
@@ -1314,6 +1505,19 @@ def positive(text):
     return value
 
 
+def seconds(most):
+    """An option in seconds. Without an upper bound, one typing error could outlast the limits or
+    leave the session without heartbeats."""
+
+    def check(text):
+        value = positive(text)
+        if value > most:
+            raise argparse.ArgumentTypeError(f"must be at most {most} seconds")
+        return value
+
+    return check
+
+
 def parse(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--bundle", type=Path, help="local bundle directory to stream to the VM")
@@ -1321,7 +1525,7 @@ def parse(argv=None):
     p.add_argument(
         "--session", help="session name; default: a new one per run, or with --attach the last one"
     )
-    p.add_argument("--gpu", default="A100")
+    p.add_argument("--gpu", default="A100", help='"none" for a CPU runtime')
     p.add_argument("--high-mem", action="store_true")
     p.add_argument("--attach", action="store_true", help="use an existing session")
     p.add_argument(
@@ -1340,10 +1544,10 @@ def parse(argv=None):
         help="SSH key for `colab ssh -i` when it is not a default ~/.ssh name",
     )
     p.add_argument("--remote-root")
-    p.add_argument("--heartbeat-s", type=float, default=600)
-    p.add_argument("--heartbeat-timeout", type=float, default=90)
-    p.add_argument("--poll-s", type=float, default=60)
-    p.add_argument("--poll-timeout", type=float, default=120)
+    p.add_argument("--heartbeat-s", type=seconds(HOUR), default=600)
+    p.add_argument("--heartbeat-timeout", type=seconds(10 * MINUTE), default=90)
+    p.add_argument("--poll-s", type=seconds(HOUR), default=60)
+    p.add_argument("--poll-timeout", type=seconds(10 * MINUTE), default=120)
     p.add_argument(
         "--stage-timeout-h", type=positive, help="limit for every stage, instead of its own limit"
     )
@@ -1354,17 +1558,27 @@ def parse(argv=None):
         help="limit for the whole run from session start; saving finished stages may pass it by an hour",
     )
     p.add_argument(
+        "--ignore-switch-off",
+        action="store_true",
+        help="start although this machine will be switched off before the run has to end",
+    )
+    p.add_argument(
         "--min-free-gb",
         type=positive,
         default=10,
         help="free local disk needed before a session starts; every download checks its real size",
     )
-    p.add_argument("--large-mb", type=float, default=20)
+    p.add_argument("--large-mb", type=positive, default=20)
     p.add_argument("--dry-run", action="store_true", help="print the command plan only")
     return p.parse_args(argv)
 
 
 def main(argv=None):
+    for number in range(3):  # A closed one would be given to the next file that is opened.
+        try:
+            os.fstat(number)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)
     args = parse(argv)
     return execute(Runner(args, load_plan(args.plan)))
 
@@ -1378,6 +1592,11 @@ def execute(runner):
     except (StageFailed, subprocess.SubprocessError, OSError) as error:
         log(f"failed: {error}")
         code = 1
+    except Exception:  # A mistake in here must not hide that a session may still be open.
+        log("failed: " + traceback.format_exc())
+        code = 1
+    finally:
+        OUTPUT.close_copy()
     return 3 if runner.stop_failed else code
 
 
