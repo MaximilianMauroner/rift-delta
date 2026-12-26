@@ -81,6 +81,7 @@ export function mergeCommunityMatchSources({
     appendMatch(oracleStatOutcomeMatches, matchStatOutcomeKey(retainedMatch), retainedMatch)
   }
 
+  const singleGameStages = completedSingleGameGroupStages(leaguepediaMatches)
   const verifiedLeaguepediaLinks = uniqueLeaguepediaGameLinks(merged, leaguepediaMatches)
   const verifiedOracleByLeaguepediaGame = new Map([...verifiedLeaguepediaLinks].map(([oracle, leaguepedia]) => [leaguepedia.sourceGameId ?? leaguepedia.id, oracle]))
   for (const match of leaguepediaMatches) {
@@ -89,7 +90,7 @@ export function mergeCommunityMatchSources({
     const oracleStatDuplicate = consumeOracleDuplicate(oracleStatOutcomeMatches, matchStatOutcomeKey(match),
       verifiedOracleByLeaguepediaGame.get(match.sourceGameId ?? match.id), canConsumeOracle)
     if (oracleStatDuplicate) {
-      enrichRetainedOracleMatch(oracleStatDuplicate, match, verifiedLeaguepediaLinks.get(oracleStatDuplicate))
+      enrichRetainedOracleMatch(oracleStatDuplicate, match, singleGameStages, verifiedLeaguepediaLinks.get(oracleStatDuplicate))
       registerMatchKeys(seen, seenByRetained, match, oracleStatDuplicate)
       continue
     }
@@ -102,7 +103,7 @@ export function mergeCommunityMatchSources({
           || (reservedSource.sourceGameId ?? reservedSource.id) === match.sourceGameId
       })
     if (seenDuplicate) {
-      enrichRetainedOracleMatch(seenDuplicate.retained, match, verifiedLeaguepediaLinks.get(seenDuplicate.retained))
+      enrichRetainedOracleMatch(seenDuplicate.retained, match, singleGameStages, verifiedLeaguepediaLinks.get(seenDuplicate.retained))
       registerMatchKeys(seen, seenByRetained, match, seenDuplicate.retained)
       continue
     }
@@ -110,7 +111,7 @@ export function mergeCommunityMatchSources({
     if (isResultOnlyGapFill(match)) {
       const oracleOutcomeDuplicate = consumeOracleDuplicate(oracleOutcomeMatches, matchOutcomeKey(match), undefined, canConsumeOracle)
       if (oracleOutcomeDuplicate) {
-        enrichRetainedOracleMatch(oracleOutcomeDuplicate, match, verifiedLeaguepediaLinks.get(oracleOutcomeDuplicate))
+        enrichRetainedOracleMatch(oracleOutcomeDuplicate, match, singleGameStages, verifiedLeaguepediaLinks.get(oracleOutcomeDuplicate))
         registerMatchKeys(seen, seenByRetained, match, oracleOutcomeDuplicate)
         continue
       }
@@ -359,9 +360,18 @@ function compatibleGameIdentities(left: MatchRecord, right: MatchRecord) {
     || left.sourceGameId === right.sourceGameId
 }
 
+// Providers can record different game-start moments, even when the exact scoreboard agrees.
+const CLOCK_TOLERANCE_MS = 5 * 60_000
+// Remakes and corrections move a start further. The same slot with the same kills and gold is still one game.
+const EXACT_GAME_CLOCK_TOLERANCE_MS = 60 * 60_000
+
 function uniqueLeaguepediaGameLinks(oracleMatches: MatchRecord[], leaguepediaMatches: MatchRecord[]) {
   const links = new Map<MatchRecord, MatchRecord>()
-  for (const keyFor of [matchStatOutcomeKey, declaredGameSlotKey]) {
+  for (const { keyFor, clockTolerance } of [
+    { keyFor: matchStatOutcomeKey, clockTolerance: CLOCK_TOLERANCE_MS },
+    { keyFor: declaredGameSlotKey, clockTolerance: CLOCK_TOLERANCE_MS },
+    { keyFor: exactGameSlotKey, clockTolerance: EXACT_GAME_CLOCK_TOLERANCE_MS },
+  ]) {
     const reservedIdentities = new Set([...links.values()].map((match) => match.sourceGameId ?? match.id))
     const oracleByKey = new Map<string, MatchRecord[]>()
     const leaguepediaByKey = new Map<string, MatchRecord[]>()
@@ -378,14 +388,14 @@ function uniqueLeaguepediaGameLinks(oracleMatches: MatchRecord[], leaguepediaMat
     }
     const proposed = new Map<MatchRecord, MatchRecord>()
     for (const [key, oracleCandidates] of oracleByKey) for (const match of oracleCandidates) {
-      const candidates = (leaguepediaByKey.get(key) ?? []).filter((candidate) => gameTimesCompatible(match, candidate))
+      const candidates = (leaguepediaByKey.get(key) ?? []).filter((candidate) => gameTimesCompatible(match, candidate, clockTolerance))
       const identities = new Set(candidates.map((candidate) => candidate.sourceGameId ?? candidate.id))
       if (identities.size !== 1) continue
       const duplicate = candidates[0]
       const identityRows = (leaguepediaByKey.get(key) ?? []).filter((candidate) =>
         (candidate.sourceGameId ?? candidate.id) === (duplicate.sourceGameId ?? duplicate.id))
       const reverseCandidates = oracleCandidates.filter((candidate) =>
-        identityRows.some((row) => gameTimesCompatible(candidate, row)))
+        identityRows.some((row) => gameTimesCompatible(candidate, row, clockTolerance)))
       if (reverseCandidates.length === 1 && reverseCandidates[0] === match) proposed.set(match, duplicate)
     }
     const linksPerIdentity = new Map<string, number>()
@@ -407,21 +417,26 @@ function declaredGameSlotKey(match: MatchRecord) {
   return `${matchOutcomeKey(match)}::${league}::${match.season}::${gameNumber}`
 }
 
-function gameTimesCompatible(left: MatchRecord, right: MatchRecord) {
+function exactGameSlotKey(match: MatchRecord) {
+  const slot = declaredGameSlotKey(match)
+  return slot && !isResultOnlyGapFill(match) ? `${slot}::${matchStatOutcomeKey(match)}` : undefined
+}
+
+function gameTimesCompatible(left: MatchRecord, right: MatchRecord, clockTolerance: number) {
   if ((isResultOnlyGapFill(left) || isResultOnlyGapFill(right))
     && (!left.datetimeUtc || !right.datetimeUtc || !Number.isFinite(left.gameLengthSeconds)
       || (left.gameLengthSeconds ?? 0) <= 0 || left.gameLengthSeconds !== right.gameLengthSeconds)) return false
   if (left.datetimeUtc && right.datetimeUtc) {
-    // Providers can record different game-start moments, even when the exact scoreboard agrees.
     const difference = Math.abs(Date.parse(left.datetimeUtc) - Date.parse(right.datetimeUtc))
-    if (!Number.isFinite(difference) || difference > 5 * 60_000) return false
+    if (!Number.isFinite(difference) || difference > clockTolerance) return false
   }
   return left.gameLengthSeconds === undefined || right.gameLengthSeconds === undefined || left.gameLengthSeconds === right.gameLengthSeconds
 }
 
-function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: MatchRecord, verifiedDuplicate?: MatchRecord) {
+function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: MatchRecord,
+  singleGameStages: ReadonlySet<string>, verifiedDuplicate?: MatchRecord) {
   if (retainedMatch.sourceProvider !== 'oracles-elixir' || duplicateMatch.sourceProvider !== 'leaguepedia-cargo') return
-  mergeFormatProvenance(retainedMatch, duplicateMatch)
+  mergeFormatProvenance(retainedMatch, duplicateMatch, singleGameStages)
   const verifiedLink = verifiedDuplicate !== undefined
     && (verifiedDuplicate.sourceGameId ?? verifiedDuplicate.id) === (duplicateMatch.sourceGameId ?? duplicateMatch.id)
   const identity = sharedSeriesIdentity(duplicateMatch)
@@ -448,12 +463,41 @@ function enrichRetainedOracleMatch(retainedMatch: MatchRecord, duplicateMatch: M
   if (verifiedLink) retainedMatch.sourceMatchId = identity?.gameId ?? duplicateMatch.sourceGameId
 }
 
-function mergeFormatProvenance(retainedMatch: MatchRecord, duplicateMatch: MatchRecord) {
+function leaguepediaStage(match: MatchRecord) {
+  const [, stage, game] = match.sourceGameId?.match(/^(.+_.+)_\d+_([1-5])$/) ?? []
+  return stage && game ? { stage, game: Number(game) } : undefined
+}
+
+/** Group stages where every match has one game and the event has already moved on to a later stage. */
+function completedSingleGameGroupStages(matches: MatchRecord[]) {
+  const stages = new Map<string, { event: string; group: boolean; lastGame: number; start: string; end: string }>()
+  for (const match of matches) {
+    const parsed = leaguepediaStage(match)
+    const time = match.datetimeUtc
+    if (!parsed || !time) continue
+    const stage = stages.get(parsed.stage)
+    if (!stage) {
+      stages.set(parsed.stage, { event: match.event, group: match.phase === 'Group Stage', lastGame: parsed.game, start: time, end: time })
+      continue
+    }
+    stage.lastGame = Math.max(stage.lastGame, parsed.game)
+    if (time < stage.start) stage.start = time
+    if (time > stage.end) stage.end = time
+  }
+  return new Set([...stages].filter(([, stage]) => stage.group && stage.lastGame === 1
+    && [...stages.values()].some((later) => later.event === stage.event && later.start > stage.end))
+    .map(([key]) => key))
+}
+
+function mergeFormatProvenance(retainedMatch: MatchRecord, duplicateMatch: MatchRecord, singleGameStages: ReadonlySet<string>) {
   const basisRank = { fallback: 0, provider: 1, official: 2 } as const
   const retainedRank = retainedMatch.bestOfBasis ? basisRank[retainedMatch.bestOfBasis] : 1
   const duplicateRank = duplicateMatch.bestOfBasis ? basisRank[duplicateMatch.bestOfBasis] : 1
   if (duplicateRank < retainedRank) return
-  if (duplicateRank === retainedRank && duplicateMatch.bestOf <= retainedMatch.bestOf) return
+  // Oracle's playoffs flag guesses a best-of-five. A finished group stage of single games is better evidence.
+  const provenBo1 = retainedRank === 0 && duplicateMatch.bestOf === 1
+    && singleGameStages.has(leaguepediaStage(duplicateMatch)?.stage ?? '')
+  if (duplicateRank === retainedRank && !provenBo1 && duplicateMatch.bestOf <= retainedMatch.bestOf) return
   retainedMatch.bestOf = duplicateMatch.bestOf
   retainedMatch.bestOfBasis = duplicateMatch.bestOfBasis
 }

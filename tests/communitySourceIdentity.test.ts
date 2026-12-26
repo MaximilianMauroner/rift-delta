@@ -334,6 +334,59 @@ test('distinct explicit series IDs keep rematches and seasons separate', () => {
   assert.ok(series.every((item) => item.games.length === 3 && item.winsA === 0 && item.winsB === 3))
 })
 
+test('an exact scoreboard in the same slot links games whose start times disagree by up to an hour', () => {
+  for (const [datetimeUtc, linked] of [
+    ['2026-01-15T09:43:47Z', true], ['2026-01-15T08:20:00Z', true], ['2026-01-15T09:56:48Z', false],
+  ] as const) {
+    const sources = importedSources()
+    sources.leaguepediaMatches[1].datetimeUtc = datetimeUtc
+    const merged = mergeCommunityMatchSources(sources)
+    assert.equal(merged.find((match) => match.gameNumber === 2)?.sourceMatchId,
+      linked ? leaguepediaGames[1].id : undefined, datetimeUtc)
+  }
+  const revised = importedSources(oracleCsv.replace('57965', '57966'))
+  revised.leaguepediaMatches[1].datetimeUtc = '2026-01-15T09:43:47Z'
+  assert.equal(mergeCommunityMatchSources(revised)
+    .find((match) => match.sourceGameId === 'LOLTMNT03_336246')?.sourceMatchId, undefined)
+})
+
+test('one linked game keeps its unlinked neighbours in the same series', () => {
+  for (const linked of [0, 1]) {
+    const sources = importedSources()
+    sources.leaguepediaMatches = [sources.leaguepediaMatches[linked]]
+    for (const oracleMatches of [sources.oracleMatches, sources.oracleMatches.toReversed()]) {
+      const merged = mergeCommunityMatchSources({ ...sources, oracleMatches })
+      assert.equal(merged.filter((match) => match.sourceMatchId).length, 1)
+      assert.deepEqual(resolveCanonicalSeries(merged).map((entry) => [entry.games.length, entry.state]), [[2, 'completed']])
+    }
+  }
+})
+
+test('only a finished group stage of single games replaces the best-of-five guess from a playoffs flag', () => {
+  const event = 'Esports World Cup 2026'
+  const row = (id: string, index: number, datetimeUtc: string) =>
+    ({ ...leaguepediaGames[index], id: `${event}_${id}`, event, datetimeUtc, date: datetimeUtc.slice(0, 10) })
+  const opener = row('Group Stage_1_1', 0, leaguepediaGames[0].datetimeUtc)
+  const secondGame = row('Group Stage_1_2', 1, leaguepediaGames[1].datetimeUtc)
+  const otherLonger = { ...row('Group Stage_2_2', 1, '2026-01-15 12:00:00'), teamA: 'T1', winner: 'T1' }
+  const semifinal = { ...row('Semifinals_1_1', 1, '2026-01-16 12:00:00'), teamA: 'T1', winner: 'T1' }
+  for (const [label, rows, format, state] of [
+    ['finished stage', [opener, semifinal], 1, 'completed'],
+    ['running stage', [opener], 5, 'ongoing'],
+    ['another match went longer', [opener, otherLonger, semifinal], 5, 'ongoing'],
+    ['this match went longer', [opener, secondGame, semifinal], 3, 'completed'],
+    ['knockout', [{ ...opener, id: `${event}_Quarterfinals_1_1` }, semifinal], 5, 'ongoing'],
+  ] as const) {
+    const games = (rows as readonly { id: string }[]).includes(secondGame) ? 5 : 3
+    const csv = oracleCsv.split('\n').slice(0, games).join('\n').replaceAll(',LCK,Cup,0,', ',EWC,,1,')
+    const series = resolveCanonicalSeries(mergeCommunityMatchSources({
+      oracleMatches: importOraclesElixirCsv(csv).matches,
+      leaguepediaMatches: importLeaguepediaSnapshot({ matches: [...rows] }).matches,
+    })).find((entry) => entry.games.some((match) => match.sourceGameId === 'LOLTMNT03_336244'))
+    assert.deepEqual([series?.format, series?.state], [format, state], label)
+  }
+})
+
 test('games without source IDs retain fallback date grouping', () => {
   const games = midnightSweep('2026-10-15', '2026-10-16')
     .map((match) => ({ ...match, sourceMatchId: undefined, sourceGameId: undefined }))

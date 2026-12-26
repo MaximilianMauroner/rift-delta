@@ -36,11 +36,16 @@ export function resolveCanonicalSeries(matches: readonly MatchRecord[]): Canonic
       previous === undefined || previous === match.officialMatchId ? match.officialMatchId : null)
   }
 
-  const grouped = new Map<string, MatchRecord[]>()
+  const seriesIds = new Map<MatchRecord, string>()
   for (const match of matches) {
     const sourceId = sourceMatchSeriesKey(match)
     const officialMatchId = match.officialMatchId || (sourceId && officialIdsBySourceSeries.get(sourceId))
-    const id = officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match)
+    seriesIds.set(match, officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match))
+  }
+  joinConsecutiveGames(seriesIds)
+
+  const grouped = new Map<string, MatchRecord[]>()
+  for (const [match, id] of seriesIds) {
     const games = grouped.get(id)
     if (games) games.push(match)
     else grouped.set(id, [match])
@@ -128,6 +133,44 @@ function buildCanonicalSeries(id: string, inputGames: MatchRecord[]): CanonicalS
   }
 }
 
+const MAX_CONSECUTIVE_GAME_GAP_MS = 3 * 60 * 60_000
+
+/**
+ * A game without a series ID is grouped by its UTC date. Join it to the series its game number directly
+ * continues, so a late series survives midnight and one unlinked game stays with its linked neighbours.
+ */
+function joinConsecutiveGames(seriesIds: Map<MatchRecord, string>) {
+  const gamesByPairing = new Map<string, MatchRecord[]>()
+  for (const match of seriesIds.keys()) {
+    const statedBo1 = normalizedBestOf(match.bestOf) === 1 && match.bestOfBasis !== 'fallback'
+    if (statedBo1 || match.gameNumber === undefined || !Number.isFinite(Date.parse(match.datetimeUtc ?? ''))) continue
+    const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)].sort(compareCodeUnits)
+    const key = joinKey(match.sourceProvider ?? 'unknown', match.event, ...teams)
+    const games = gamesByPairing.get(key)
+    if (games) games.push(match)
+    else gamesByPairing.set(key, [match])
+  }
+
+  const unlinked = (match: MatchRecord) => seriesIds.get(match)!.startsWith('fallback\u0000')
+  for (const games of gamesByPairing.values()) {
+    if (!games.some(unlinked)) continue
+    games.sort(compareSeriesGames)
+    for (let index = games.length - 2; index >= 0; index--) {
+      const [game, next] = [games[index]!, games[index + 1]!]
+      if (unlinked(game) && !unlinked(next) && directlyContinues(game, next)) seriesIds.set(game, seriesIds.get(next)!)
+    }
+    for (let index = 1; index < games.length; index++) {
+      const [previous, game] = [games[index - 1]!, games[index]!]
+      if (unlinked(game) && directlyContinues(previous, game)) seriesIds.set(game, seriesIds.get(previous)!)
+    }
+  }
+}
+
+function directlyContinues(previous: MatchRecord, game: MatchRecord) {
+  return game.gameNumber === previous.gameNumber! + 1
+    && Date.parse(game.datetimeUtc!) - Date.parse(previous.datetimeUtc!) <= MAX_CONSECUTIVE_GAME_GAP_MS
+}
+
 function canonicalSeriesId(match: MatchRecord) {
   const provider = match.sourceProvider ?? 'unknown'
   const sourceMatchId = sourceMatchSeriesKey(match)
@@ -145,11 +188,18 @@ function canonicalSeriesId(match: MatchRecord) {
 }
 
 export function sourceMatchSeriesKey(match: MatchRecord) {
-  if (!match.sourceMatchId) return undefined
+  const sourceMatchId = match.sourceMatchId ?? leaguepediaGameId(match)
+  if (!sourceMatchId) return undefined
   const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)]
     .sort((left, right) => compareCodeUnits(left, right))
-  const sourceId = sourceMatchSeriesId(match.sourceMatchId)
+  const sourceId = sourceMatchSeriesId(sourceMatchId)
   return joinKey('source-match', sourceId, ...teams)
+}
+
+/** Leaguepedia game IDs name the stage, match and game, so they identify a series without its date. */
+function leaguepediaGameId(match: MatchRecord) {
+  if (match.sourceProvider !== 'leaguepedia-cargo' || !match.sourceGameId) return undefined
+  return sourceMatchSeriesId(match.sourceGameId) === match.sourceGameId ? undefined : match.sourceGameId
 }
 
 export function sourceMatchSeriesId(value: string) {
