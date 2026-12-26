@@ -12,7 +12,14 @@ import pyarrow.parquet as pq
 
 from . import entities, native
 from .choices.estimator import estimate
-from .choices.extract import _kits, extract, extract_native, load_decisions
+from .choices.extract import (
+    _kits,
+    decision_count,
+    extract,
+    extract_native,
+    load_decisions,
+    read_shards,
+)
 from .choices.serve import fit_choices, fit_choices_parquet
 from .choices.validation import hidden_champion_ll, lead_balance, random_item_placebo
 from .draft.model import fit, kit_matrix
@@ -49,17 +56,14 @@ def _load_legendary_slot1_arrays(decisions_parquet):
         "z0",
         "skill",
     ]
-    dp = Path(decisions_parquet)
-    pre_dir = dp.with_name(dp.name + ".shards")
-    pre_manifest = pre_dir / "manifest.json"
     tbl = None
-    if pre_manifest.is_file():
+    shards = read_shards(decisions_parquet)
+    if shards is not None:
         try:
-            entries = json.loads(pre_manifest.read_text())
             leg1_files = [
-                pre_dir / e["file"]
-                for e in entries
-                if e["kind"] == "legendary" and int(e["slot"]) == 1 and int(e["rows"]) > 0
+                file
+                for (_, kind, slot), (file, rows) in shards.items()
+                if kind == "legendary" and slot == 1 and rows > 0
             ]
             if leg1_files:
                 tbl = pa.concat_tables([pq.read_table(p, columns=cols) for p in leg1_files])
@@ -126,7 +130,7 @@ def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
     workers = int(workers_env) if workers_env else None
     if decisions_parquet is not None:
         kits = _kits(lake, ddragon, oof)
-        total_decisions = pq.ParquetFile(decisions_parquet).metadata.num_rows
+        total_decisions = decision_count(decisions_parquet)
         print("C3 decisions (parquet)", total_decisions, flush=True)
         model = fit_choices_parquet(decisions_parquet, kits, embeddings, progress=progress)
         model.export(root / "c3_choices")
@@ -236,11 +240,10 @@ def train(lake, ddragon, root, work):
     # The file-backed path keeps only a few (role, kind, slot) groups
     # resident. Always extract from this run's fresh out-of-fold predictions.
     if os.getenv("RIFT_ML_MMAP_DIR") and native.binary("ml-choices"):
-        out_pq = work / "c3_decisions.parquet"
         decisions = extract_native(
-            lake, ddragon, oof, out=out_pq,
+            lake, ddragon, oof, out=work / "c3_decisions.parquet",
             threads=int(os.getenv("RIFT_ML_THREADS") or 2),
-            shards_dir=out_pq.with_name(out_pq.name + ".shards"),
+            sharded=True,
         )
         report = {"c3": choices(lake, ddragon, root, oof, decisions_parquet=decisions)}
     else:

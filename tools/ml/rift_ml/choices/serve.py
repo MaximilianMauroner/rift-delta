@@ -16,7 +16,7 @@ from threadpoolctl import threadpool_limits
 
 from .build_paths import BuildPathObservation, compare_alternatives, first_differing_slot
 from .estimator import PatchPool, _factorize, estimate, estimate_direct_batch, shrink
-from .extract import composition, extract
+from .extract import composition, decision_count, extract, read_shards
 from .runes import CellIndex, matchup_effect
 from .transfer import (
     COMPOSITION_WIDTH,
@@ -1823,27 +1823,12 @@ def fit_choices_parquet(
         rks_counts = Counter()
 
         used_native_partition = False
-        pre_dir = parquet_path.with_name(parquet_path.name + ".shards")
-        pre_manifest = pre_dir / "manifest.json"
-        pre_meta = pre_dir / "meta.json"
-        if pre_manifest.is_file() and pre_meta.is_file():
-            try:
-                expected_rows = pq.ParquetFile(parquet_path).metadata.num_rows
-                if json.loads(pre_meta.read_text()).get("sourceRows") == expected_rows:
-                    for entry in json.loads(pre_manifest.read_text()):
-                        key = (entry["role"], entry["kind"], int(entry["slot"]))
-                        shard_paths[key] = pre_dir / entry["file"]
-                        rks_counts[key] = int(entry["rows"])
-                    if sum(rks_counts.values()) == expected_rows and all(
-                        p.is_file() for p in shard_paths.values()
-                    ):
-                        used_native_partition = True
-                    else:
-                        shard_paths.clear()
-                        rks_counts.clear()
-            except Exception:
-                shard_paths.clear()
-                rks_counts.clear()
+        shards = read_shards(parquet_path)
+        if shards is not None and sum(n for _, n in shards.values()) == decision_count(parquet_path):
+            for key, (file, rows) in shards.items():
+                shard_paths[key] = file
+                rks_counts[key] = rows
+            used_native_partition = True
 
         if not used_native_partition and native_bin is not None:
             proc = subprocess.run(

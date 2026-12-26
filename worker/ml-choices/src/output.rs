@@ -16,6 +16,7 @@ use arrow::buffer::OffsetBuffer;
 use arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 
 use crate::replay::Decision;
@@ -132,8 +133,7 @@ fn flat_columns(rows: &[&Decision]) -> Vec<ArrayRef> {
     ]
 }
 
-pub fn batch(rows: &[Decision]) -> Result<RecordBatch> {
-    let top: Vec<&Decision> = rows.iter().collect();
+pub fn batch(rows: &[&Decision]) -> Result<RecordBatch> {
     let mut nested: Vec<&Decision> = Vec::new();
     let mut lengths = Vec::with_capacity(rows.len());
     for r in rows {
@@ -153,7 +153,7 @@ pub fn batch(rows: &[Decision]) -> Result<RecordBatch> {
         Arc::new(structs),
         None,
     )?;
-    let mut columns = flat_columns(&top);
+    let mut columns = flat_columns(rows);
     columns.push(Arc::new(history));
     Ok(RecordBatch::try_new(schema(), columns)?)
 }
@@ -164,7 +164,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn create(path: &Path) -> Result<Writer> {
+    /// `label` is a name and value stored in the file's own metadata.
+    pub fn create(path: &Path, label: Option<(&str, String)>) -> Result<Writer> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
@@ -173,6 +174,7 @@ impl Writer {
             .set_dictionary_enabled(true)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_max_row_group_size(262144)
+            .set_key_value_metadata(label.map(|(k, v)| vec![KeyValue::new(k.to_string(), v)]))
             .build();
         Ok(Writer {
             inner: ArrowWriter::try_new(File::create(path)?, schema(), Some(props))?,
@@ -186,18 +188,19 @@ impl Writer {
         Ok(())
     }
 
-    pub fn close(self) -> Result<()> {
-        self.inner.close()?;
-        Ok(())
+    /// Write the footer and return the row count. No rows may follow.
+    pub fn finish(&mut self) -> Result<usize> {
+        self.inner.finish()?;
+        Ok(self.rows)
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use arrow::array::AsArray;
 
-    fn row(kind: &'static str, ts: i64) -> Decision {
+    pub(crate) fn row(kind: &'static str, ts: i64) -> Decision {
         Decision {
             match_id: "m".into(),
             player: "p".into(),
@@ -236,12 +239,12 @@ mod tests {
     fn history_is_a_list_of_flat_structs() {
         let mut legendary = row("legendary", 9);
         legendary.history = vec![row("component", 1), row("component", 2)];
-        let b = batch(&[row("component", 1), legendary.clone()]).unwrap();
+        let b = batch(&[&row("component", 1), &legendary]).unwrap();
         assert_eq!(b.schema(), schema());
         let history = b.column_by_name("history").unwrap().as_list::<i32>();
         assert_eq!(history.value_offsets(), &[0, 0, 2]);
         let mut nested = legendary.clone();
         nested.history[0].history = vec![row("component", 0)];
-        assert!(batch(&[nested]).is_err());
+        assert!(batch(&[&nested]).is_err());
     }
 }

@@ -8,8 +8,10 @@ from itertools import groupby, pairwise, repeat
 from math import log
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import uuid
 
 import numpy as np
 import orjson
@@ -707,6 +709,94 @@ def load_decisions(path, filters=None, *, include_history=True):
     return rows
 
 
+# Of `manifest.json` in a shards folder. The extractor binary writes a plain list there first.
+SHARDS_VERSION = 2
+# Parquet metadata of every shard: run, role, kind and slot, joined by "|". See shards.rs.
+SHARD_LABEL = b"rift.shard"
+
+
+def shards_dir(path):
+    """Where the per (role, kind, slot) files for a decisions path live."""
+    path = Path(path)
+    return path.with_name(path.name + ".shards")
+
+
+class DecisionFilesError(FileNotFoundError):
+    """The decision shards are incomplete, damaged or from different runs."""
+
+
+def _seal_shards(root, run):
+    """Turn the extractor's own two lists into the one manifest that readers accept.
+
+    ``run`` is the ID the extractor got. It stored it in every file together with the group."""
+    doc = {
+        "version": SHARDS_VERSION,
+        "run": run,
+        "sourceRows": orjson.loads((root / "meta.json").read_bytes())["sourceRows"],
+        "files": [
+            dict(entry, bytes=(root / entry["file"]).stat().st_size)
+            for entry in orjson.loads((root / "manifest.json").read_bytes())
+        ],
+    }
+    manifest = root / "manifest.json.partial"
+    manifest.write_bytes(orjson.dumps(doc, option=orjson.OPT_INDENT_2))
+    manifest.replace(root / "manifest.json")
+    (root / "meta.json").unlink()
+    _check_shards(root)
+
+
+def _check_shards(root):
+    try:
+        doc = orjson.loads((root / "manifest.json").read_bytes())
+        if not isinstance(doc, dict) or doc["version"] != SHARDS_VERSION:
+            raise ValueError("the manifest has an older format")
+        shards, names = {}, set()
+        for entry in doc["files"]:
+            key = entry["role"], entry["kind"], int(entry["slot"])
+            name, rows = entry["file"], int(entry["rows"])
+            if key in shards or name in names or Path(name).name != name:
+                raise ValueError(f"{name} or its group is listed twice")
+            file = root / name
+            try:
+                footer = pq.read_metadata(file)
+            except pa.ArrowInvalid as exc:
+                raise ValueError(f"{name} is damaged ({exc})") from exc
+            label = "|".join(map(str, (doc["run"], *key))).encode()
+            if (
+                (footer.metadata or {}).get(SHARD_LABEL) != label
+                or footer.num_rows != rows
+                or file.stat().st_size != entry["bytes"]
+            ):
+                raise ValueError(f"{name} is not the file this extraction wrote")
+            names.add(name)
+            shards[key] = file, rows
+        if sum(rows for _, rows in shards.values()) != doc["sourceRows"]:
+            raise ValueError("rows are missing")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise DecisionFilesError(f"Cannot use {root}: {exc}. Extract the decisions again.") from exc
+    return shards
+
+
+def read_shards(path):
+    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None if it has no shards.
+
+    Raises `DecisionFilesError` unless every file is the one its manifest describes. A new
+    extraction replaces the folder, so do not extract to a path that is still being read.
+    """
+    root = shards_dir(path)
+    return _check_shards(root) if root.exists() else None
+
+
+def decision_count(path):
+    """Rows in a decisions file, or in its shards when only those were written."""
+    if Path(path).is_file():
+        return pq.ParquetFile(path).metadata.num_rows
+    shards = read_shards(path)
+    if shards is None:
+        raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
+    return sum(rows for _, rows in shards.values())
+
+
 def export_catalog(ddragon, kits, out):
     """Write the rift_ml.lake.catalog_export layout for the patch dirs ``kits`` uses."""
     out = Path(out)
@@ -733,24 +823,51 @@ def export_catalog(ddragon, kits, out):
 
 
 def extract_native(
-    lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None, shards_dir=None
+    lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None, sharded=False
 ):
-    """Run rift-ml-choices and write c3_decisions.parquet to ``out``."""
+    """Run rift-ml-choices and write every decision to ``out``.
+
+    With ``sharded``, write one file per (role, kind, slot) to ``shards_dir(out)`` instead.
+    The item fits read those, so encoding the same rows again into ``out`` is wasted work.
+    Either form replaces both, and a failed run leaves neither behind.
+    """
     exe = native.binary("ml-choices")
     if exe is None:
         raise FileNotFoundError("rift-ml-choices is not built")
+    out = Path(out)
+    partial = out.with_name(out.name + ".partial")
+    shards = shards_dir(out)
+    staging = shards.with_name(shards.name + ".partial")
+    run = uuid.uuid4().hex
+    # Output left by an earlier run would describe other decisions, and readers prefer shards.
+    out.unlink(missing_ok=True)
+    (shards / "manifest.json").unlink(missing_ok=True)
+    for folder in (shards, staging):
+        if folder.exists():
+            shutil.rmtree(folder)
     with tempfile.TemporaryDirectory(prefix="c3-catalog-") as tmp:
         if catalog is None:
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
-        args = [exe, "--lake", lake, "--catalog", catalog, "--out", out]
-        if shards_dir is not None:
-            args += ["--shards-dir", shards_dir]
+        args = [exe, "--lake", lake, "--catalog", catalog]
+        if sharded:
+            args += ["--shards-dir", staging, "--run-id", run]
+        else:
+            args += ["--out", partial]
         if oof_c2:
             args += ["--oof", oof_c2]
         if threads:
             args += ["--threads", threads]
-        subprocess.run([str(a) for a in args], check=True)
-    return Path(out)
+        try:
+            subprocess.run([str(a) for a in args], check=True)
+            if sharded:
+                _seal_shards(staging, run)
+                staging.rename(shards)
+            else:
+                partial.replace(out)
+        finally:
+            partial.unlink(missing_ok=True)
+            shutil.rmtree(staging, ignore_errors=True)
+    return out
 
 
 def extract(lake, ddragon, oof_c2=None, *, decisions=None, catalog=None, workers=None):
