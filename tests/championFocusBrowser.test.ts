@@ -145,6 +145,23 @@ test('Back returns a keyboard reader to the control that opened the champion', {
     await page.close()
   })
 
+  await t.test('after a reload on the champion page', async () => {
+    const cases: [string, string][] = [
+      ['blind', '.blind-highlights button >> nth=0'], ['blind', '.blind-highlights button >> nth=1'], ['blind', 'button.blind-line >> nth=0'],
+      ['timing', '.ch-timing-card footer > button'], ['games', '.ch-table-scroll button[data-champion] >> nth=1'],
+    ]
+    for (const [view, control] of cases) for (const leave of ['page', 'browser']) {
+      const page = await open(`${list}&view=${view}`)
+      const opener = await openByKeyboard(page, page.locator(control))
+      await page.reload()
+      await back(page).waitFor()
+      if (leave === 'page') await back(page).press('Enter')
+      else await page.goBack()
+      await waitForFocus(page, opener, `${control} after a reload and ${leave} Back`)
+      await page.close()
+    }
+  })
+
   await t.test('from a list that is still loading after Back', async () => {
     for (const moves of [false, true]) {
       served = older
@@ -164,7 +181,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
       if (moves) {
         await page.waitForTimeout(200)
         assert.ok(await role.evaluate(node => node === document.activeElement), 'focus the reader moved stays where it is')
-      } else await waitForFocus(page, [opener[0], (await focused(page))[1]], 'the champion once the list is there')
+      } else await waitForFocus(page, opener, 'the opened row, once the list is there')
       hold = undefined
       served = current
       await page.close()
