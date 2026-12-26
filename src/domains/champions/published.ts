@@ -413,6 +413,8 @@ export interface PublishedDamageSummary {
 /** `winRate` is pulled toward the role average by its uncertainty. */
 type ExperienceResult = { winRate: number; games: number; players: number }
 
+export type PublishedExperienceRow = Pick<PublishedTierRow, 'role' | 'championId' | 'newcomers' | 'mains'>
+
 export interface PublishedTierRow {
   /** Standardized over a common opponent and pregame experience distribution. */
   adjustedWinRate?: number
@@ -474,6 +476,8 @@ export interface PublishedChampionsIndex {
   champions: Record<string, PublishedChampionCatalogEntry>
   roles: PublishedRoleSummary[]
   tierRows: PublishedTierRow[]
+  /** Pooled over every region, so it also lists champions without a tier row here. Older data has these results on the tier rows. */
+  experience?: PublishedExperienceRow[]
   rankTiers?: Record<string, PublishedTierRow[]>
   detailBaseUrl: string
 }

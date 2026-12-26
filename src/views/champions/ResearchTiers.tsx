@@ -4,7 +4,7 @@ import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar } from './ChampionAvatar'
 import { TierMark } from './ChampionVisuals'
 import { formatCount, formatInt, formatPct } from './format'
-import { researchRanking, tierLists, type ResearchKey, type TierList } from './ranking'
+import { researchRanking, researchRows, tierLists, type ResearchKey, type TierList } from './ranking'
 
 const sign = (value: number) => value > 0 ? '+' : value < 0 ? '−' : ''
 const signed = (value: number) => sign(value) + formatInt(Math.abs(value))
@@ -18,7 +18,8 @@ export function ResearchTiers({ search, index, role, byRank, view, onSelectChamp
   view: Exclude<TierList, 'games' | 'blind' | 'timing'>
   onSelectChampion: (role: Role, id: number) => void
 }) {
-  const rows = index.tierRows.filter(row => row.role === role)
+  const everyRole = researchRows(index, view, byRank)
+  const rows = everyRole.filter(row => row.role === role)
   const matches = (id: number) => championCatalogEntry(index.champions, id).name.toLowerCase().includes(search.trim().toLowerCase())
   const opponent = role === 'JUNGLE' ? 'each jungler against the opposing jungler, including camp income'
     : role === 'UTILITY' ? 'each bot and support pair against the opposing pair' : 'each champion against their lane opponent'
@@ -47,7 +48,7 @@ export function ResearchTiers({ search, index, role, byRank, view, onSelectChamp
     </section>
   }
   const boards: ResearchKey[] = view === 'experience' ? ['newcomers', 'mains'] : [view]
-  if (!boards.some(key => researchRanking(index.tierRows, key).length)) return <div className="ch-body ch-research">
+  if (!boards.some(key => researchRanking(everyRole, key).length)) return <div className="ch-body ch-research">
     <h2>{tierLists[view]}</h2>
     <p role="status">{view === 'practice'
       ? 'We can\'t rank this fairly yet. Players tend to drop a champion after a few losses, which skews before-and-after win rates. The list stays empty until we can correct for that.'

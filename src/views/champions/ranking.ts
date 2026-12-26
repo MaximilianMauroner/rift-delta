@@ -1,4 +1,4 @@
-import type { PublishedBlindPickMatchups, PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
+import type { PublishedBlindPickMatchups, PublishedChampionsIndex, PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
 
 export type TierSortKey = 'adjusted' | 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'banRate' | 'blindRisk' | 'name'
 
@@ -107,7 +107,14 @@ export const tierLists = {
 export type TierList = keyof typeof tierLists
 export type ResearchKey = 'lane' | 'practice' | 'newcomers' | 'mains'
 
-export function researchRanking(rows: PublishedTierRow[], key: ResearchKey) {
+type ResearchRow = Pick<PublishedTierRow, 'role' | 'championId' | 'newcomers' | 'mains'> & Partial<Pick<PublishedTierRow, 'supported' | 'lane14' | 'practice'>>
+
+/** Experience has its own list, the same for every region and period. There is none for a single rank. */
+export function researchRows(index: Pick<PublishedChampionsIndex, 'tierRows' | 'experience'>, view: TierList, byRank: boolean): ResearchRow[] {
+  return view === 'experience' && !byRank && index.experience ? index.experience : index.tierRows
+}
+
+export function researchRanking(rows: ResearchRow[], key: ResearchKey) {
   const ranked = rows.flatMap(row => {
     // Newcomer and main results pool every region, so they do not depend on this selection's games.
     if (!row.supported && key !== 'newcomers' && key !== 'mains') return []
