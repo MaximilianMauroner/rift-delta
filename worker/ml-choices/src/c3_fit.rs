@@ -1530,7 +1530,7 @@ fn qualified_options(
     out
 }
 
-const GPU_PROBS_VERSION: u32 = 2;
+pub const GPU_PROBS_VERSION: u32 = 2;
 
 /// Write deferred comparisons as row references into one table of distinct decision states.
 ///

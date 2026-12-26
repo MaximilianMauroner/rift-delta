@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import signal
@@ -31,7 +32,44 @@ if args[0] == "exec":
     entry["stdin"] = stdin.decode()
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps(entry) + "\n")
+home = Path(os.environ["HOME"])
+store = home / "sessions.json"  # endpoint -> name, "?" when `colab` does not know the name
+live = json.loads(store.read_text()) if store.exists() else {}
+rules = home / "script.json"
+script = json.loads(rules.read_text()) if rules.exists() else []
+for rule in script:
+    if rule["match"] in " ".join(args) and rule.get("times", 1) > 0:
+        rule["times"] = rule.get("times", 1) - 1
+        rules.write_text(json.dumps(script))
+        if "adds" in rule:
+            live[rule["adds"]] = "?"
+            store.write_text(json.dumps(live))
+        if rule.get("signal"):
+            os.kill(os.getppid(), signal.SIGTERM)
+            __import__("time").sleep(0.3)
+        if rule.get("hang"):
+            with open(home / "clock", "a") as clock:
+                clock.write(f"{rule['hang']}\n")
+            __import__("time").sleep(600)
+        print(rule.get("stderr", ""), end="", file=sys.stderr)
+        print(rule.get("stdout", ""), end="")
+        if "exit" in rule:
+            sys.exit(rule["exit"])
+name = args[args.index("-s") + 1] if "-s" in args else None
+if args[0] == "sessions":
+    for endpoint, known in live.items():
+        print(f"[{known}] {endpoint} | Hardware: T4 | Shape: STANDARD | Variant: GPU")
+    if not live:
+        print("[colab] No active sessions found on server.")
+if args[0] == "new" and os.environ.get("FAKE_FAIL_NEW", "0") == "0":
+    live[f"m-s-{name}"] = name
+    store.write_text(json.dumps(live))
 if args[0] == "stop":
+    mine = [e for e, known in live.items() if name in (e, known)]
+    if not mine:
+        print(f"[colab] Session '{name}' not found.", file=sys.stderr)
+        sys.exit(1)
+    store.write_text(json.dumps({e: n for e, n in live.items() if e not in mine}))
     root = Path(os.environ["FAKE_REMOTE"])
     for pid in root.glob(".runner/*.pid"):
         try:
@@ -79,6 +117,7 @@ def env(tmp_path):
         PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         FAKE_LOG=str(tmp_path / "colab.log"),
         FAKE_REMOTE=str(remote),
+        HOME=str(tmp_path),  # Also holds the runner's lock.
     )
     return {"tmp": tmp_path, "remote": remote, "bundle": bundle, "env": environ}
 
@@ -121,13 +160,16 @@ def argv(env, *extra, stages=None):
         "0.05",
         "--large-mb",
         "1",
+        "--min-free-gb",
+        "0.001",
         *extra,
     ]
 
 
-def calls(env):
+def calls(env, *, listings=False):
     path = env["tmp"] / "colab.log"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    log = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [c for c in log if listings or c["argv"][0] != "sessions"]
 
 
 def ssh_lines(env):
@@ -211,13 +253,6 @@ def test_stop_on_stage_failure(env):
     assert (env["tmp"] / "out/c1.tar.gz").exists()
     assert not (env["tmp"] / "out/c2.tar.gz").exists()
     assert not any(".runner/oof.log" in line for line in ssh_lines(env))
-
-
-def test_stop_when_session_creation_fails(env):
-    env["env"]["FAKE_FAIL_NEW"] = "1"
-    result = run(env)
-    assert result.returncode == 1
-    assert [c["argv"][0] for c in calls(env)] == ["new", "stop"]
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
@@ -336,6 +371,13 @@ def structure(ids, code=0):
     )
 
 
+FORMAT = re.search(
+    r"^_VERSION = (\d+)$",
+    (RUNNER.parents[1] / "rift_ml/choices/gpu_solve.py").read_text(),
+    re.M,
+)[1]
+
+
 def sources(tmp_path, monkeypatch):
     """Small stand-ins for everything `pipeline --colab-bundle` collects.
 
@@ -360,7 +402,7 @@ def sources(tmp_path, monkeypatch):
     np.savez(root / "c1_entities/embeddings.npz", patches=np.array(["16.1"]))
     (root / "c1_entities/manifest.json").write_text('{"slot": "c1_entities"}')
     for name in ("rift-ml-encode", "rift-ml-choices"):
-        (binaries / name).write_text("#!/bin/sh\n")
+        (binaries / name).write_text(f"#!/bin/sh\necho {FORMAT}\n")
         (binaries / name).chmod(0o755)
     monkeypatch.setattr(pipeline, "verify_manifest", lambda *a: {"slot": "c1_entities"})
     monkeypatch.setenv("RIFT_ML_NATIVE_DIR", str(binaries))
@@ -381,7 +423,11 @@ def default_run(env, bundle, *extra):
     command = argv(dict(env, bundle=bundle), *QUIET, *extra)
     at = command.index("--plan")
     del command[at : at + 2]
-    env["env"]["FAKE_FAIL_NEW"] = "1"  # Stop right after the preflight.
+    if "--attach" in extra:
+        (env["tmp"] / "sessions.json").write_text('{"m-1": "test-session"}')
+    else:  # Stop right after the preflight.
+        rule = {"match": "mkdir -p", "exit": 1}
+        (env["tmp"] / "script.json").write_text(json.dumps([rule]))
     return subprocess.run(
         command, env=env["env"], capture_output=True, text=True, timeout=60, check=False
     )
@@ -389,7 +435,8 @@ def default_run(env, bundle, *extra):
 
 def test_a_complete_bundle_reaches_session_creation(env, bundle):
     default_run(env, bundle)
-    assert [c["argv"][0] for c in calls(env)] == ["new", "stop"]
+    subs = [c["argv"][0] for c in calls(env)]
+    assert subs[0] == "new" and subs[-1] == "stop"
 
 
 def empty_files(bundle):
@@ -496,7 +543,8 @@ def test_a_file_that_did_not_arrive_stops_the_run(env, bundle):
 
 def attach(env, *extra, bundle=None):
     """The default plan on an existing session, by default without a local bundle."""
-    command = argv(dict(env, bundle=bundle), *QUIET, "--attach", "--max-poll-failures", "2", *extra)
+    (env["tmp"] / "sessions.json").write_text('{"m-1": "test-session"}')
+    command = argv(dict(env, bundle=bundle), *QUIET, "--attach", *extra)
     for flag in ("--plan", "--bundle")[: 1 if bundle else 2]:
         at = command.index(flag)
         del command[at : at + 2]
@@ -576,71 +624,38 @@ def test_a_finished_stage_is_saved_before_any_check_can_fail(env, bundle, local)
     assert len(stops(env)) == 1  # The result is safe, so nothing keeps the session.
 
 
-def test_a_running_stage_is_awaited_and_saved_before_the_checks(env, bundle):
+@pytest.mark.parametrize("extra", [(), ("--resume",)])  # Never a second copy of it.
+def test_a_running_stage_is_awaited_and_saved_before_the_checks(env, bundle, extra):
     weights = finished(env, bundle, exit_file=None)
     end = env["remote"] / ".runner/c2.exit"
     process = subprocess.Popen(["sh", "-c", f"sleep 1; echo 0 > {end}.tmp; mv {end}.tmp {end}"])
     (env["remote"] / ".runner/c2.pid").write_text(str(process.pid))
-    result = attach(env, "--resume")
+    result = attach(env, *extra)
     process.wait()
     assert result.returncode == 1 and "lake/events.parquet" in result.stderr, result.stderr
     assert weights.read_text() == "trained" and len(stops(env)) == 1
+    assert not any("setsid nohup" in line for line in ssh_lines(env))
 
 
-def kept(env, result):
-    """The session was left alone, and the output says so and how to end it."""
-    assert result.returncode == 1 and stops(env) == [], result.stderr
-    assert "still" in result.stderr and "billing" in result.stderr
-    assert "colab stop -s test-session" in result.stderr
-    assert "session stopped" not in result.stderr
-    return True
-
-
-def untouched(env):
-    """Nothing was uploaded, installed or launched, and the VM still has the finished stage."""
-    lines = ssh_lines(env)
-    assert not any(x in line for line in lines for x in ("tar -x", "pip install", "setsid nohup"))
-    assert (env["remote"] / "models/c2_world/weights").read_text() == "trained"
-    assert (env["remote"] / ".runner/c2.exit").read_text() == "0"
-    return True
-
-
-@pytest.mark.parametrize("local", ["bundle", "no bundle"])
-def test_without_resume_a_finished_stage_is_never_run_again_unsaved(env, bundle, local):
-    """Its launch would delete the only copy."""
-    finished(env, bundle)
-    shutil.copy(bundle / "lake/events.parquet", env["remote"] / "lake")
-    env["env"]["FAKE_BREAKS"] = "setsid nohup"
-    result = attach(env, "--stages", "c2", bundle=bundle if local == "bundle" else None)
-    assert kept(env, result) and untouched(env), result.stderr
-    assert "c2" in result.stderr and "--resume" in result.stderr
-    assert "new session or another --remote-root" in result.stderr
-
-
-def test_a_failed_check_leaves_a_finished_stage_nobody_asked_for(env, bundle):
-    finished(env, bundle)
-    result = attach(env, "--stages", "c3")
-    assert kept(env, result) and untouched(env)
-    assert "c2" in result.stderr and "lake/events.parquet" in result.stderr
-
-
-@pytest.mark.parametrize("fault", ["the launch fails", "the stage fails", "the launch is never sent"])
-def test_a_saved_stage_may_run_again_and_fail(env, fault):
-    assert run(env, *QUIET, stages=[stage("c1")]).returncode == 0  # Finished and saved.
-    before = (env["tmp"] / "out/c1.tar.gz").read_bytes()
-    (env["tmp"] / "colab.log").unlink()
-    again = stage("c1", "rm -r models/c1; exit 3")
+@pytest.mark.parametrize("fault", ["a check fails", "the launch fails"])
+@pytest.mark.parametrize("asked", ["c2", "c3"])
+def test_without_resume_a_finished_stage_is_saved_and_never_run_again(env, bundle, fault, asked):
+    weights = finished(env, bundle)
     if fault == "the launch fails":
+        shutil.copy(bundle / "lake/events.parquet", env["remote"] / "lake")
+        (env["tmp"] / "bin/pip").write_text("#!/bin/sh\n")
+        (env["tmp"] / "bin/python").write_text("#!/bin/sh\n")
+        (env["tmp"] / "bin/python").chmod(0o755)
         env["env"]["FAKE_BREAKS"] = "setsid nohup"
-    if fault == "the launch is never sent":  # The earlier result is still there and in --out.
-        env["env"]["FAKE_BREAKS"] = "rm -rf .runner"
-    result = run(env, *QUIET, "--attach", stages=[again])
-    if fault == "the launch is never sent":
-        assert kept(env, result)
+    result = attach(env, "--stages", asked)
+    assert result.returncode == 1 and len(stops(env)) == 1, result.stderr
+    assert weights.read_text() == "trained" and (env["tmp"] / "out/c2.tar.gz.sha256").exists()
+    launched = [line for line in ssh_lines(env) if "setsid nohup" in line]
+    assert not any("c2.log" in line for line in launched)
+    if asked == "c2":
+        assert not launched and "is saved now. Pass --resume" in result.stderr
     else:
-        assert result.returncode == 1 and len(stops(env)) == 1, result.stderr
-        assert any("setsid nohup" in line for line in ssh_lines(env))
-    assert (env["tmp"] / "out/c1.tar.gz").read_bytes() == before
+        assert fault == "a check fails" or launched
 
 
 @pytest.mark.parametrize("digest", ["", "zz", "\udcff"])
@@ -651,10 +666,8 @@ def test_a_broken_digest_never_costs_a_finished_stage(env, bundle, digest, extra
     (env["tmp"] / "out/c2.tar.gz").write_bytes(b"old")
     (env["tmp"] / "out/c2.tar.gz.sha256").write_bytes(digest.encode(errors="surrogateescape"))
     result = attach(env, "--stages", "c2", *extra, bundle=bundle)
-    if extra:
-        assert result.returncode == 0 and weights.read_text() == "trained", result.stderr
-    else:
-        assert kept(env, result) and untouched(env)
+    assert result.returncode == (0 if extra else 1), result.stderr
+    assert weights.read_text() == "trained" and len(stops(env)) == 1
 
 
 def test_a_lost_answer_does_not_launch_a_stage_twice(env):
@@ -673,9 +686,10 @@ def test_a_lost_answer_does_not_launch_a_stage_twice(env):
     assert (env["tmp"] / "out/extracted/models/c1/done").read_text() == "new\n"
 
 
-# Whether a session may be stopped. Rows: launch by this runner, copy in --out, state of the VM.
+# How a session ends. Rows: launch by this runner, copy in --out, state of the VM.
 #   none: no copy. broken: an unreadable digest. old: a verified copy of an earlier result.
 #   verified: the copy of this result.
+#   stop: at once. save: only after trying for 30 minutes to save the result or reach the VM.
 #   "-" cannot happen:
 #   (1) A launch removes the old digest first, so only a later download can make a verified copy.
 #       It needs a launch that worked and a finished stage.
@@ -685,18 +699,18 @@ def test_a_lost_answer_does_not_launch_a_stage_twice(env):
 #       the inputs could tell them apart, which this runner does not have.
 DECISIONS = """
 launch     copy      running  finished  failed  absent  no-answer
-not-tried  none      stop     keep      stop    stop    keep
-not-tried  broken    stop     keep      stop    stop    keep
-not-tried  old       stop     stop*     stop    stop    keep
-not-tried  verified  stop     stop      stop    stop    keep
-failed     none      -2       -2        -2      stop    keep
-failed     broken    -2       -2        -2      stop    keep
-failed     old       -2       -2        -2      stop    keep
+not-tried  none      stop     save      stop    stop    save
+not-tried  broken    stop     save      stop    stop    save
+not-tried  old       stop     stop*     stop    stop    save
+not-tried  verified  stop     stop      stop    stop    save
+failed     none      -2       -2        -2      stop    save
+failed     broken    -2       -2        -2      stop    save
+failed     old       -2       -2        -2      stop    save
 failed     verified  -1       -1        -1      -1      -1
-lost       none      stop     keep      stop    stop    keep
-lost       broken    stop     keep      stop    stop    keep
-lost       old       stop     keep      stop    stop    keep
-lost       verified  -1       stop      -1      -1      keep
+lost       none      stop     save      stop    stop    save
+lost       broken    stop     save      stop    stop    save
+lost       old       stop     save      stop    stop    save
+lost       verified  -1       stop      -1      -1      save
 """
 
 
@@ -708,18 +722,31 @@ def decisions():
             yield pytest.param(launch, copy, vm, cell.strip("*"), marks=marks, id=f"{launch}-{copy}-{vm}")
 
 
-@pytest.mark.parametrize(("launch", "copy", "vm", "expected"), list(decisions()))
-def test_when_a_session_may_be_stopped(tmp_path, launch, copy, vm, expected):
-    """The decision itself, on an attached session, with the VM's answers given."""
+def direct(tmp_path, *extra):
+    """A runner attached to a session, on a clock that only its own sleeps move."""
     module = load_runner()
+    path = plan(tmp_path, [stage("c1")])
     out = tmp_path / "out"
     out.mkdir()
-    path = plan(tmp_path, [stage("c1")])
     args = module.parse(
-        ["--out", str(out), "--attach", "--session", "s", "--poll-s", "0.001", "--plan", str(path)]
+        ["--out", str(out), "--attach", "--session", "s", "--plan", str(path), *extra]
     )
-    runner = module.Runner(args, module.load_plan(path))
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    runner = module.Runner(args, module.load_plan(path), clock=lambda: now[0], sleep=sleep)
     runner.start_session()
+    runner.stops = []
+    runner.sessions = lambda: {} if runner.stops else {"m-1": "s"}
+    return module, runner, out
+
+
+@pytest.mark.parametrize(("launch", "copy", "vm", "expected"), list(decisions()))
+def test_how_a_session_ends(tmp_path, capfd, launch, copy, vm, expected):
+    """The decision itself, with the VM's answers given. No download ever works here."""
+    module, runner, out = direct(tmp_path)
 
     def save():
         (out / "c1.tar.gz").write_bytes(b"archive")
@@ -729,21 +756,25 @@ def test_when_a_session_may_be_stopped(tmp_path, launch, copy, vm, expected):
         save()
     if copy == "broken":
         (out / "c1.tar.gz.sha256").write_text("")
-    answers = {"running": "RUNNING", "finished": "EXIT 0", "failed": "EXIT 3", "absent": "ABSENT"}
-    now, launches, stopped = "ABSENT", [], []
+    answers = {"running": "RUNNING 5", "finished": "EXIT 0", "failed": "EXIT 3", "absent": "ABSENT"}
+    now, launches = "ABSENT", []
 
-    def call(argv, **_):
+    def call(argv, limit, **_):
         nonlocal now
         line = argv[-1]
         code, text = 0, ""
         if argv[1] == "stop":
-            stopped.append(argv)
+            runner.stops.append(runner.clock())
         elif "setsid" in line:
             launches.append(line)
             code = 1 if launch == "failed" else 255
-            now = "ABSENT" if launch == "failed" else "RUNNING"
+            now = "ABSENT" if launch == "failed" else "RUNNING 5"
         elif "echo RUNNING" in line:
             code, text = (1, "") if now is None else (0, now + "\n")
+        elif "du -sk" in line:
+            code = 1
+        if code and _.get("check", True):
+            raise module.StageFailed("no")
         return subprocess.CompletedProcess(argv, code, text, "")
 
     runner.call = call
@@ -756,37 +787,62 @@ def test_when_a_session_may_be_stopped(tmp_path, launch, copy, vm, expected):
     if launch == "lost" and copy == "verified":
         save()  # Downloaded after it finished.
     now = answers.get(vm)
+    began = runner.clock()
     runner.stop_session()
-    assert ("stop" if stopped else "keep") == expected
-    assert runner.ending == "session stopped" if stopped else "colab stop -s s" in runner.ending
+    err = capfd.readouterr().err
+    assert len(runner.stops) == 1 and not runner.stop_failed  # Never left open.
+    if expected == "stop":
+        assert runner.stops[0] == began and "WARNING" not in err
+    else:
+        assert 1800 <= runner.stops[0] - began <= 1920
+        assert "end with the session: " + ("c1" if vm == "finished" else "unknown") in err
 
 
-@pytest.mark.parametrize("fault", ["states", "downloaded"])
-def test_an_error_in_the_check_itself_keeps_the_session(tmp_path, fault):
-    module = load_runner()
-    path = plan(tmp_path, [stage("c1")])
-    args = module.parse(["--out", str(tmp_path), "--attach", "--plan", str(path)])
-    runner = module.Runner(args, module.load_plan(path))
-    runner.start_session()
+@pytest.mark.parametrize("fault", ["states", "downloaded", "download"])
+def test_an_error_while_saving_still_ends_the_session(tmp_path, fault):
+    _, runner, _ = direct(tmp_path)
     runner.states = lambda names: {"c1": ("exit", 0)}
 
-    def broken(*_):
+    def broken(*_, **__):
         raise RuntimeError("anything")
 
     setattr(runner, fault, broken)
-    runner.call = lambda argv, **_: pytest.fail("stopped")
+
+    def call(argv, limit, **_):
+        runner.stops.append(runner.clock())
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    runner.call = call
     runner.stop_session()
+    assert len(runner.stops) == 1 and 1800 <= runner.stops[0] <= 1920
 
 
-def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env):
-    assert run(env, *QUIET, stages=[stage("c1")]).returncode == 0
-    (env["tmp"] / "colab.log").unlink()
-    again = stage("c1", "echo new > models/c1/done")
-    env["env"]["FAKE_BREAKS"] = "tar -czf"
-    assert kept(env, run(env, *QUIET, "--attach", stages=[again]))
-    del env["env"]["FAKE_BREAKS"]
-    result = run(env, *QUIET, "--attach", "--resume", stages=[again])
-    assert result.returncode == 0, result.stderr
+OPEN = {"m-1": "test-session"}
+
+
+@pytest.mark.parametrize("fault", ["the launch fails", "the stage fails", "the launch is never sent"])
+def test_a_saved_stage_may_run_again_and_fail(env, drive, fault):
+    assert drive()[0] == 0  # Finished and saved. The fake VM keeps its files.
+    before = (env["tmp"] / "out/c1.tar.gz").read_bytes()
+    match = {"the launch fails": "setsid nohup", "the launch is never sent": "rm -rf .runner"}.get(fault)
+    fails = [{"match": match, "exit": 1, "times": 9}] if match else []
+    again = [stage("c1", "rm -r models/c1; exit 3")]
+    code, err = drive("--attach", stages=again, script=fails, live=OPEN)
+    assert code == 1 and live(env) == {}, err
+    if fault == "the launch is never sent":  # Then the VM still has the earlier result: saved anew.
+        assert (env["tmp"] / "out/c1.tar.gz.sha256").exists()
+    else:
+        assert (env["tmp"] / "out/c1.tar.gz").read_bytes() == before
+
+
+def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env, drive):
+    assert drive()[0] == 0
+    again = [stage("c1", "echo new > models/c1/done")]
+    broken = [{"match": "tar -czf", "exit": 1, "times": 9999}]
+    code, err = drive("--attach", stages=again, script=broken, live=OPEN)
+    assert code == 1 and "not saved and end with the session: c1" in err and live(env) == {}
+    code, err = drive("--attach", "--resume", stages=again, live=OPEN)
+    assert code == 0, err
     assert (env["tmp"] / "out/extracted/models/c1/done").read_text() == "new\n"
 
 
@@ -796,78 +852,6 @@ def test_a_failed_vm_check_after_the_rescue_loses_nothing(env, bundle):
     result = attach(env, "--resume", bundle=bundle)
     assert result.returncode == 1 and "rift_ml/specialists.py" in result.stderr, result.stderr
     assert weights.read_text() == "trained" and len(stops(env)) == 1
-
-
-@pytest.mark.parametrize("extra", [(), ("--resume",)])
-def test_a_stage_that_finishes_just_before_a_signal_is_kept(env, extra):
-    """The last poll still said "running"."""
-    waits = (*QUIET, "--poll-s", "30")
-    if extra:  # Awaited on an attached VM instead of launched.
-        (env["remote"] / ".runner").mkdir(parents=True)
-        sleeper = subprocess.Popen(["sleep", "30"], start_new_session=True)
-        (env["remote"] / ".runner/c1.pid").write_text(str(sleeper.pid))
-        waits += ("--attach", *extra)
-    process = subprocess.Popen(
-        argv(env, *waits, stages=[stage("c1")]), env=env["env"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    deadline = time.time() + 60
-    if extra:
-        while not any("c1.exit" in line for line in ssh_lines(env)):
-            assert time.time() < deadline and process.poll() is None
-            time.sleep(0.05)
-        time.sleep(0.5)
-        (env["remote"] / ".runner/c1.exit").write_text("0")
-        sleeper.kill()
-        sleeper.wait()
-    else:
-        while not (env["remote"] / ".runner/c1.exit").exists():
-            assert time.time() < deadline and process.poll() is None
-            time.sleep(0.05)
-        time.sleep(0.2)
-    process.send_signal(signal.SIGTERM)
-    _, err = process.communicate(timeout=60)
-    assert process.returncode == 128 + signal.SIGTERM, err
-    assert stops(env) == [] and "colab stop -s test-session" in err
-
-
-def test_without_resume_a_stage_still_at_work_is_not_started_twice(env, bundle):
-    finished(env, bundle, exit_file=None)
-    process = subprocess.Popen(["sleep", "30"])
-    (env["remote"] / ".runner/c2.pid").write_text(str(process.pid))
-    result = attach(env)
-    running = process.poll() is None
-    process.kill()
-    process.wait()
-    assert kept(env, result) and "c2 still runs there; pass --resume" in result.stderr and running
-
-
-def test_lost_contact_leaves_the_session_reachable(env):
-    """The stage may finish while nobody can ask."""
-    env["env"]["FAKE_BREAKS"] = "c1.exit ]"
-    assert kept(env, run(env, *QUIET, "--max-poll-failures", "2", stages=[stage("c1")]))
-
-
-@pytest.mark.parametrize("extra", [(), ("--resume",)])
-def test_a_session_that_cannot_be_asked_is_not_stopped(env, bundle, extra):
-    finished(env, bundle)
-    env["env"]["FAKE_BREAKS"] = ".runner/"
-    assert kept(env, attach(env, *extra))
-
-
-@pytest.mark.parametrize("fault", ["FAKE_BREAKS", "FAKE_CUTS"])  # An error, a short archive.
-def test_a_failed_download_leaves_an_attached_session_reachable(env, bundle, fault):
-    finished(env, bundle)
-    env["env"][fault] = "tar -czf"
-    assert kept(env, attach(env, "--resume", "--stages", "c2"))
-
-
-def test_a_failed_download_leaves_a_new_session_reachable(env):
-    env["env"]["FAKE_BREAKS"] = "tar -czf - -- models/c2"
-    result = run(env, *QUIET, stages=[stage("c1"), stage("c2"), stage("oof")])
-    assert kept(env, result)
-    assert (env["tmp"] / "out/c1.tar.gz").exists() and (env["remote"] / "models/c2/done").exists()
-    assert not any(".runner/oof.log" in line for line in ssh_lines(env))
 
 
 def test_builder_needs_the_embeddings_not_only_a_valid_manifest(tmp_path, monkeypatch):
@@ -1035,3 +1019,671 @@ def test_the_call_check_catches_an_argument_that_was_removed():
     assert check_calls(start + "sharded=True)") == ["extract_native"]
     with pytest.raises(TypeError, match="shards_dir"):
         check_calls(start + "shards_dir=5)")
+
+
+# Paid-run limits. The runner runs in this process with an injected clock and sleep: a hanging fake
+# `colab` moves the clock forward, and a sleep only moves it. Nothing waits for real time.
+
+
+class Time:
+    def __init__(self, home):
+        self.file, self.slept, self.on_sleep = home / "clock", 0.0, None
+
+    def now(self):
+        jumps = self.file.read_text().split() if self.file.exists() else []
+        return time.monotonic() + self.slept + sum(map(float, jumps))
+
+    def sleep(self, seconds):
+        self.slept += seconds
+        time.sleep(0.01)
+        if self.on_sleep:
+            self.on_sleep()
+
+
+@pytest.fixture
+def drive(env, monkeypatch, capfd):
+    for key, value in env["env"].items():
+        monkeypatch.setenv(key, value)
+    fake_time = Time(env["tmp"])
+
+    def go(*extra, script=(), stages=None, prepare=None, live=None):
+        (env["tmp"] / "script.json").write_text(json.dumps(list(script)))
+        if live is not None:
+            (env["tmp"] / "sessions.json").write_text(json.dumps(live))
+        module = load_runner()
+        args = module.parse(argv(env, *QUIET, "--poll-s", "1", *extra, stages=stages or [stage("c1")])[2:])
+        runner = module.Runner(
+            args, module.load_plan(args.plan), clock=fake_time.now, sleep=fake_time.sleep
+        )
+        if prepare:
+            prepare(module, runner)
+        began = time.monotonic()
+        code = module.execute(runner)
+        assert time.monotonic() - began < 45, "the test waited for real time"
+        return code, capfd.readouterr().err
+
+    go.time = fake_time
+    return go
+
+
+def live(env):
+    return json.loads((env["tmp"] / "sessions.json").read_text())
+
+
+HANG = 10**6  # Seconds, far past every limit.
+SLOW_POLLS = ("--poll-s", "900")  # Few polls on the way to a limit of hours.
+
+
+@pytest.mark.parametrize(
+    "match",
+    [
+        "tar -xf -",  # upload
+        "sha256sum",
+        "&& true",  # setup
+        "setsid nohup",  # launch
+        "du -sk",
+        "tar -czf",  # download
+    ],
+)
+def test_a_hanging_call_is_cut_off_and_the_session_ends(env, drive, match):
+    code, err = drive(script=[{"match": match, "hang": HANG, "times": 99}])
+    assert code == 1, err
+    assert live(env) == {} and "no longer listed" in err
+
+
+def test_a_hanging_restore_is_cut_off(env, drive):
+    assert drive(stages=[stage("c1"), stage("c2")], script=[])[0] == 0
+    (env["tmp"] / "out/c2.tar.gz").unlink()
+    shutil.rmtree(env["remote"])
+    code, err = drive(
+        "--resume", stages=[stage("c1"), stage("c2")], script=[{"match": "tar -xzf -", "hang": HANG}]
+    )
+    assert code == 1 and "restoring c1 took longer" in err and live(env) == {}
+
+
+def test_a_stage_has_a_limit_without_any_option_and_its_whole_log_is_saved_first(env, drive):
+    hung = stage("c1", "seq 1 500; exec sleep 600")
+    code, err = drive("--keep-session", *SLOW_POLLS, stages=[hung])  # A stage limit ends it at once.
+    assert code == 1 and "c1 exceeded its limit of 2 hours" in err, err
+    lines = (env["tmp"] / "out/c1.log").read_text().split()
+    assert lines[0] == "1" and lines[-1] == "500"
+    kinds = [" ".join(c["argv"]) for c in calls(env)]
+    copied = next(i for i, k in enumerate(kinds) if "cat .runner/c1.log" in k)
+    assert copied < next(i for i, k in enumerate(kinds) if k.startswith("stop"))
+    assert live(env) == {}
+
+
+def test_a_hanging_log_copy_does_not_delay_the_end(env, drive):
+    code, _ = drive(
+        stages=[stage("c1", "exit 3")], script=[{"match": "cat .runner/c1.log", "hang": HANG}]
+    )
+    assert code == 1 and live(env) == {}
+
+
+def test_stage_and_plan_limits(env):
+    module = load_runner()
+    plan_ = module.load_plan(None)
+    assert all(s["limit_h"] <= module.TOTAL_LIMIT_H for s in plan_["stages"])
+    base = ["--out", str(env["tmp"] / "out")]
+    c3 = next(s for s in plan_["stages"] if s["name"] == "c3")
+    assert module.Runner(module.parse(base), plan_).stage_limit(c3) == 3600
+    args = module.parse([*base, "--stage-timeout-h", "0.5"])
+    assert module.Runner(args, plan_).stage_limit(c3) == 1800
+    for bad in ("0", "-1", "nan", "inf"):
+        with pytest.raises(SystemExit):
+            module.parse([*base, "--stage-timeout-h", bad])
+
+
+def test_the_whole_run_has_a_limit(env, drive):
+    code, err = drive("--total-limit-h", "1", *SLOW_POLLS, stages=[stage("c1", "exec sleep 600")])
+    assert code == 1 and "the whole run reached its limit" in err and live(env) == {}
+
+
+def test_a_resumed_stage_keeps_its_start_time(env, drive):
+    # Launched 3 hours ago by a runner that is gone, on a session that is still open.
+    folder = env["remote"] / ".runner"
+    folder.mkdir(parents=True)
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    try:
+        (folder / "c1.pid").write_text(str(process.pid))
+        (folder / "c1.start").write_text(str(int(time.time()) - 3 * 3600))
+        code, err = drive("--attach", "--resume", live={"m-1": "test-session"})
+        assert code == 1 and "c1 exceeded its limit" in err
+        assert drive.time.slept < 600  # At once, not after two more hours.
+    finally:
+        process.kill()
+        process.wait()
+
+
+def test_the_clock_also_runs_during_sleep(monkeypatch):
+    module = load_runner()
+    asked = []
+    monkeypatch.setattr(module.time, "clock_gettime", lambda c: asked.append(c) or 1.0)
+    module.awake_clock()
+    assert asked == [getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)]
+
+
+def test_the_heartbeat_ends_when_the_runner_is_stuck(tmp_path):
+    module = load_runner()
+    beats, stuck = tmp_path / "beats", []
+    heart = module.Heartbeat(
+        ["bash", "-c", f"echo x >> {beats}"], 0.01, 5, overdue=lambda: bool(stuck)
+    ).start()
+    deadline = time.time() + 20
+    while not beats.exists():
+        assert time.time() < deadline
+        time.sleep(0.01)
+    stuck.append(1)
+    heart.thread.join(20)
+    assert not heart.thread.is_alive()
+
+
+def test_a_step_past_its_limit_counts_as_stuck(env, drive):
+    seen = []
+
+    def prepare(module, runner):
+        start = runner.start_heartbeat
+
+        def started():
+            start()
+            overdue = runner.heartbeat.overdue
+            seen.append(overdue())
+            drive.time.slept += module.GRACE + module.DIGEST_LIMIT + HANG
+            seen.append(overdue())
+
+        runner.start_heartbeat = started
+
+    drive(prepare=prepare)
+    assert seen == [False, True]
+
+
+def test_every_run_gets_its_own_session_name(env):
+    module = load_runner()
+    args = module.parse(["--out", str(env["tmp"] / "out")])
+    names = {module.Runner(args, module.load_plan(None)).session for _ in range(5)}
+    assert len(names) == 5 and all(n.startswith("rift-coach-") for n in names)
+
+
+def test_no_second_session_while_one_is_open(env, drive):
+    code, err = drive(live={"m-old": "rift-coach", "m-tab": "?"})
+    assert code == 1
+    for text in ("m-old (rift-coach)", "colab stop -s m-old", "m-tab (opened elsewhere", "colab stop -s m-tab"):
+        assert text in err
+    assert "loses whatever" in err
+    assert live(env) == {"m-old": "rift-coach", "m-tab": "?"}
+    assert [c["argv"][0] for c in calls(env)] == []
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"exit": 1},
+        # What `colab sessions` does when the sign-in fails and it knows no session.
+        {"stdout": "[colab] No active sessions found on server.\n", "stderr": "sign in\n", "exit": 0},
+    ],
+)
+def test_no_session_when_the_open_ones_are_unknown(env, drive, rule):
+    code, err = drive(script=[{"match": "sessions", "times": 99} | rule])
+    assert code == 1 and "none was started" in err
+    assert calls(env) == []
+
+
+def test_two_runners_cannot_run_at_once(env, drive):
+    def prepare(module, runner):
+        other = module.Runner(runner.args, runner.plan)
+        lock = other.one_at_a_time()
+        lock.__enter__()
+        runner.other = lock
+
+    code, err = drive(prepare=prepare)
+    assert code == 1 and "another runner is active" in err and calls(env) == []
+
+
+@pytest.mark.parametrize("rule", [{"exit": 1}, {"hang": HANG}])
+def test_a_session_that_colab_new_lost_is_still_stopped(env, drive, rule):
+    code, err = drive(script=[{"match": "new -s", "adds": "m-lost"} | rule])
+    assert code == 1 and live(env) == {}, err
+    assert ["stop", "-s", "m-lost"] in [c["argv"] for c in calls(env)]
+
+
+def test_nothing_is_left_when_session_creation_fails(env, drive):
+    code, err = drive(script=[{"match": "new -s", "exit": 1}])
+    assert code == 1 and "no longer listed" in err
+    assert [c["argv"][0] for c in calls(env)] == ["new", "stop"]
+
+
+def test_a_lost_session_that_appears_late_is_stopped(env, drive):
+    late = [{"match": "new -s", "exit": 1}]
+
+    def prepare(module, runner):
+        def appear():
+            if drive.time.slept > 15 and not (env["tmp"] / "late").exists():
+                (env["tmp"] / "late").touch()
+                (env["tmp"] / "sessions.json").write_text(json.dumps({"m-late": "?"}))
+
+        drive.time.on_sleep = appear
+
+    code, err = drive(script=late, prepare=prepare)
+    assert code == 1 and (env["tmp"] / "late").exists() and live(env) == {}, err
+
+
+def test_a_signal_during_colab_new_waits_for_the_session_and_stops_it(env, drive):
+    code, err = drive(script=[{"match": "new -s", "signal": True}])
+    assert code == 128 + signal.SIGTERM, err
+    assert [c["argv"][0] for c in calls(env)] == ["new", "stop"]
+    assert live(env) == {}
+
+
+def test_a_signal_while_a_process_starts_leaves_none_behind(env, drive, monkeypatch):
+    module, started = load_runner(), []
+    args = module.parse(["--out", str(env["tmp"] / "out")])
+    runner = module.Runner(args, module.load_plan(None))
+    real = subprocess.Popen
+
+    def popen(*a, **k):
+        started.append(real(*a, **k))
+        os.kill(os.getpid(), signal.SIGTERM)  # Before the caller has the handle.
+        return started[-1]
+
+    monkeypatch.setattr(module.subprocess, "Popen", popen)
+    before = signal.signal(signal.SIGTERM, runner.on_signal)
+    try:
+        with pytest.raises(module.Interrupted):
+            runner.call(["sleep", "600"], 1000)
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert started[0].poll() is not None
+
+
+def test_a_failed_stop_is_retried_until_the_session_is_gone(env, drive):
+    code, err = drive(script=[{"match": "stop -s", "exit": 1, "times": 3}])
+    assert code == 0 and live(env) == {}, err
+
+
+@pytest.mark.parametrize("rule", [{"exit": 1}, {"exit": 0}, {"hang": HANG}])
+def test_an_unconfirmed_stop_is_an_error_that_names_the_command(env, drive, rule):
+    code, err = drive(script=[{"match": "stop -s", "times": 99} | rule])
+    assert code == 3
+    assert "MAY STILL BE RUNNING" in err and "colab stop -s m-s-test-session" in err
+    assert "session stopped" not in err and "test-session stopped" not in err
+
+
+@pytest.mark.parametrize("command", [None, "exit 3"])
+def test_a_kept_session_ends_at_the_limit_of_the_run(env, drive, command):
+    code, err = drive("--keep-session", *SLOW_POLLS, stages=[stage("c1", command)])
+    assert code == (1 if command else 0) and re.search(r"stays open and billing for up to [4-8][.]. more hours", err)
+    assert live(env) == {} and 7.9 * 3600 < drive.time.slept < 8.1 * 3600
+
+
+def test_a_signal_ends_a_kept_session(env, drive):
+    def prepare(module, runner):
+        hold = runner.hold
+
+        def held():
+            drive.time.on_sleep = lambda: os.kill(os.getpid(), signal.SIGTERM)
+            hold()
+
+        runner.hold = held
+
+    code, err = drive("--keep-session", prepare=prepare)
+    assert code == 128 + signal.SIGTERM and live(env) == {}, err
+    assert drive.time.slept < 600
+
+
+def test_a_kept_session_saves_first(env, drive):
+    """Hours of holding would be a risk for a result that is only on the VM."""
+    saves = []
+
+    def prepare(module, runner):
+        save = runner.save_the_rest
+        runner.save_the_rest = lambda: (saves.append(drive.time.slept), save())
+
+    code, _ = drive("--keep-session", *SLOW_POLLS, prepare=prepare)
+    assert code == 0 and len(saves) == 2 and saves[0] < 6 * 3600 < saves[1]
+
+
+def test_a_failed_download_is_retried_for_half_an_hour(env, drive):
+    code, err = drive(script=[{"match": "tar -czf", "exit": 1, "times": 12}])
+    assert code == 0, err
+    assert (env["tmp"] / "out/extracted/models/c1/done").exists()
+
+
+def test_download_retries_end(env, drive):
+    code, err = drive(script=[{"match": "tar -czf", "exit": 1, "times": 9999}])
+    assert code == 1 and "finished but could not be downloaded" in err
+    assert 1800 <= drive.time.slept < 2700 and live(env) == {}
+
+
+def test_a_stage_without_its_outputs_is_not_retried(env, drive):
+    code, err = drive(stages=[stage("c1", "true")])
+    assert code == 1 and "did not write ['models/c1']" in err
+    assert drive.time.slept < 300
+
+
+def test_no_session_without_free_disk(env, drive):
+    code, err = drive("--min-free-gb", "1e9")
+    assert code == 1 and "GB free" in err and calls(env) == []
+
+
+def test_a_download_waits_for_free_disk(env, drive, monkeypatch):
+    def prepare(module, runner):
+        real = module.shutil.disk_usage
+
+        class Full:
+            free = 1000
+
+        # The first look, before the session, sees space. The next two do not.
+        looks = iter([None, Full, Full])
+        monkeypatch.setattr(
+            module.shutil, "disk_usage", lambda path: next(looks, None) or real(path)
+        )
+
+    code, err = drive(prepare=prepare)
+    assert code == 0 and err.count("GB free") == 2, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
+
+
+def test_attaching_leaves_a_working_vm_alone(env, drive):
+    """A failing setup line on an attached session used to stop it, with its finished stage."""
+    (env["remote"] / ".runner").mkdir(parents=True)
+    (env["remote"] / "models/c1").mkdir(parents=True)
+    (env["remote"] / "models/c1/done").write_text("c1")
+    (env["remote"] / ".runner/c1.exit").write_text("0\n")
+    code, err = drive(
+        "--attach", "--resume", live={"m-1": "test-session"},
+        script=[{"match": "&& true", "exit": 1, "times": 99}],
+    )
+    assert code == 0, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
+    assert not any(line.endswith("tar -xf -") for line in ssh_lines(env))
+
+
+def test_a_finished_stage_is_saved_even_after_the_whole_run_limit(env, drive):
+    (env["remote"] / ".runner").mkdir(parents=True)
+    (env["remote"] / "models/c1").mkdir(parents=True)
+    (env["remote"] / "models/c1/done").write_text("c1")
+    (env["remote"] / ".runner/c1.exit").write_text("0\n")
+    (env["tmp"] / "out").mkdir()
+    (env["tmp"] / "out/session.json").write_text(
+        json.dumps({"name": "test-session", "endpoint": "m-1", "started": time.time() - 9 * 3600})
+    )
+    code, err = drive(
+        "--attach", "--resume", stages=[stage("c1"), stage("c2")], live={"m-1": "test-session"}
+    )
+    assert code == 1 and "the whole run reached its limit" in err
+    assert (env["tmp"] / "out/c1.tar.gz").exists() and live(env) == {}
+    assert not any("setsid nohup" in line for line in ssh_lines(env))
+
+
+def test_one_failed_poll_does_not_start_a_running_stage_again(env, drive):
+    (env["remote"] / ".runner").mkdir(parents=True)
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    try:
+        (env["remote"] / ".runner/c1.pid").write_text(str(process.pid))
+        drive(
+            "--attach", "--resume", *SLOW_POLLS, live={"m-1": "test-session"},
+            script=[{"match": "RUNNING", "exit": 1, "times": 2}],
+        )
+        assert not any("setsid nohup" in line for line in ssh_lines(env))
+    finally:
+        process.kill()
+        process.wait()
+
+
+OLD_BINARIES = {
+    "no such flag": "echo 'Error: unknown flag --format-version' >&2; exit 1",
+    "another format": "echo 999",
+}
+
+
+@pytest.mark.parametrize("body", OLD_BINARIES.values(), ids=OLD_BINARIES)
+def test_a_binary_from_other_code_is_refused(tmp_path, monkeypatch, body):
+    from rift_ml import pipeline
+
+    lake, root, dd, binaries = sources(tmp_path, monkeypatch)
+    old = binaries / "rift-ml-choices"
+    old.write_text(f"#!/bin/sh\n{body}\n")
+    with pytest.raises(RuntimeError, match="does not match this code"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    assert not (tmp_path / "built").exists()
+    # The setup line of the default plan, as it runs on the VM.
+    line = next(x for x in load_runner().DEFAULT_PLAN["setup"] if "check_choices" in x)
+    (tmp_path / "vm").mkdir()
+    (tmp_path / "vm/rift_ml").symlink_to(RUNNER.parents[1] / "rift_ml")
+    (tmp_path / "vm/bin").symlink_to(binaries)
+    line = line.replace("python -c", f"{shlex.quote(sys.executable)} -c", 1)
+    assert subprocess.run(line, shell=True, cwd=tmp_path / "vm", capture_output=True).returncode
+    old.write_text(f"#!/bin/sh\necho {FORMAT}\n")
+    assert not subprocess.run(line, shell=True, cwd=tmp_path / "vm").returncode
+
+
+@pytest.mark.parametrize("body", OLD_BINARIES.values(), ids=OLD_BINARIES)
+def test_a_bundled_binary_from_other_code_fails_before_a_session_opens(env, bundle, body):
+    path = bundle / "bin/rift-ml-choices"
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    edit_record(bundle, lambda spec: spec["files"].update({"bin/rift-ml-choices": digest}))
+    result = default_run(env, bundle)
+    assert result.returncode == 1 and "does not match this code" in result.stderr, result.stderr
+    assert calls(env) == [] and not list(bundle.rglob("__pycache__"))
+
+
+def test_the_binary_and_the_python_code_name_the_same_format():
+    source = (RUNNER.parents[3] / "worker/ml-choices/src/c3_fit.rs").read_text()
+    assert re.search(r"GPU_PROBS_VERSION: u32 = (\d+);", source)[1] == FORMAT
+
+
+def test_after_a_signal_a_finished_stage_is_saved_and_the_session_ends(env, drive):
+    code, err = drive(script=[{"match": "tar -czf", "signal": True, "exit": 1}])
+    assert code == 128 + signal.SIGTERM and live(env) == {}, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
+
+
+@pytest.mark.parametrize(("gap", "saved"), [(60, False), (1, True)])
+def test_a_second_signal_skips_the_saving(env, drive, gap, saved):
+    """Unless it belongs to the first: a shutdown sends SIGTERM and SIGHUP together."""
+
+    def prepare(module, runner):
+        save = runner.save_the_rest
+
+        def second():
+            drive.time.slept += gap
+            os.kill(os.getpid(), signal.SIGHUP)
+            save()
+
+        runner.save_the_rest = second
+
+    code, err = drive(
+        script=[{"match": "tar -czf", "signal": True, "exit": 1}],
+        prepare=prepare,
+    )
+    assert code == 128 + signal.SIGTERM and live(env) == {}, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists() == saved
+    assert ("without saving more" in err) != saved
+
+
+SIGNAL_POINTS = [
+    "new -s", "mkdir -p", "tar -xf -", "&& true", "rm -rf .runner", "setsid nohup",
+    "echo RUNNING", "du -sk", "tar -czf", "stop -s",
+]
+
+
+@pytest.mark.parametrize("match", SIGNAL_POINTS)
+def test_no_signal_leaves_a_session_open(env, drive, match):
+    code, err = drive(script=[{"match": match, "signal": True}])
+    assert live(env) == {} and code in (0, 128 + signal.SIGTERM), err
+    assert code == 0 or match != "stop -s"
+    subs = [c["argv"][0] for c in calls(env)]
+    assert subs[0] == "new" and subs[-1] == "stop"
+
+
+@pytest.mark.parametrize("line", ["finally", "close"])
+def test_a_signal_between_the_run_and_its_closing_changes_nothing(env, drive, line):
+    def prepare(module, runner):
+        if line == "finally":  # The last moment at which a signal still raises.
+            work = runner.work
+
+            def then_signal():
+                work()
+                os.kill(os.getpid(), signal.SIGTERM)
+
+            runner.work = then_signal
+        else:
+            stop = runner.stop_session
+
+            def stopping():
+                os.kill(os.getpid(), signal.SIGTERM)
+                stop()
+
+            runner.stop_session = stopping
+
+    code, err = drive(prepare=prepare)
+    assert live(env) == {} and code == (128 + signal.SIGTERM if line == "finally" else 0), err
+
+
+def test_a_broken_heartbeat_does_not_keep_the_session(env, drive):
+    def prepare(module, runner):
+        start = runner.start_heartbeat
+
+        def started():
+            start()
+            stop = runner.heartbeat.stop
+
+            def broken():
+                stop()
+                raise OSError("anything")
+
+            runner.heartbeat.stop = broken
+
+        runner.start_heartbeat = started
+
+    assert drive(prepare=prepare)[0] == 1 and live(env) == {}
+
+
+@pytest.mark.parametrize("signum", [None, signal.SIGTERM])
+def test_a_stage_that_finishes_after_the_last_poll_is_not_lost(env, drive, signum):
+    """The last poll still said "running". Then the limit passes, or a signal arrives."""
+    folder = env["remote"] / ".runner"
+    folder.mkdir(parents=True)
+    process = subprocess.Popen(["sleep", "600"], start_new_session=True)
+    (folder / "c1.pid").write_text(str(process.pid))
+    (env["remote"] / "models/c1").mkdir(parents=True)
+
+    def prepare(module, runner):
+        nap = runner.nap
+
+        def finishes(seconds):
+            if not (folder / "c1.exit").exists():
+                (folder / "c1.exit").write_text("0")
+                if signum:
+                    os.kill(os.getpid(), signum)
+                raise module.LimitReached("the whole run reached its limit")
+            nap(seconds)
+
+        runner.nap = finishes
+
+    try:
+        code, err = drive("--attach", "--resume", live=OPEN, prepare=prepare)
+    finally:
+        process.kill()
+        process.wait()
+    assert code == (128 + signum if signum else 1) and live(env) == {}, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
+
+
+def test_a_cut_off_archive_is_a_failed_download(env, drive, monkeypatch):
+    monkeypatch.setenv("FAKE_CUTS", "1")
+    code, err = drive()
+    assert code == 1 and "finished but could not be downloaded" in err and live(env) == {}
+
+
+def test_when_one_download_fails_for_good_the_others_are_still_saved(env, drive):
+    for name in ("c1", "c2"):
+        (env["remote"] / f"models/{name}").mkdir(parents=True)
+        (env["remote"] / f"models/{name}/done").write_text(name)
+        (env["remote"] / ".runner").mkdir(exist_ok=True)
+        (env["remote"] / f".runner/{name}.exit").write_text("0")
+    code, err = drive(
+        "--attach", "--resume", stages=[stage("c1"), stage("c2")], live={"m-1": "test-session"},
+        script=[{"match": "tar -czf - -- models/c1", "exit": 1, "times": 999}],
+    )
+    assert code == 1 and "c1 finished but could not be downloaded" in err and live(env) == {}
+    assert (env["tmp"] / "out/c2.tar.gz").exists()
+
+
+POLL = "echo RUNNING"
+
+
+def test_a_healthy_stage_survives_a_long_silence(env, drive):
+    # 20 polls in a row fail, for 20 minutes. Ten used to end the stage.
+    code, err = drive("--poll-s", "60", script=[{"match": POLL, "exit": 1, "times": 20}])
+    assert code == 0 and (env["tmp"] / "out/c1.tar.gz").exists(), err
+
+
+@pytest.mark.parametrize("poll_s", ["60", "600"])
+def test_silence_ends_the_run_after_half_an_hour(env, drive, poll_s):
+    code, err = drive("--poll-s", poll_s, script=[{"match": POLL, "exit": 1, "times": 9999}])
+    assert code == 1 and "lost contact: no answer for" in err and live(env) == {}, err
+    assert 1800 <= drive.time.slept < 3300  # Not another 30 minutes for the closing.
+
+
+def test_silence_is_counted_from_the_last_answer(env, drive):
+    """Two silences of 20 minutes with one answer between them are not one of 40."""
+    code, err = drive(
+        "--poll-s", "60",
+        stages=[stage("c1", "until [ -f go ]; do sleep 0.05; done; mkdir -p models/c1; echo > models/c1/done")],
+        script=[
+            {"match": POLL, "exit": 1, "times": 20},
+            {"match": POLL, "stdout": "RUNNING 1", "exit": 0},
+            {"match": POLL, "exit": 1, "times": 20},
+            {"match": POLL, "stdout": "RUNNING 1; ", "exit": 0},
+        ],
+        prepare=lambda module, runner: (env["remote"].mkdir(), (env["remote"] / "go").touch()),
+    )
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        (("--stage-timeout-h", "0.2"), "c1 exceeded its limit"),
+        (("--total-limit-h", "0.2"), "the whole run reached its limit"),
+    ],
+)
+def test_the_limits_also_hold_during_silence(env, drive, extra, said):
+    code, err = drive("--poll-s", "60", *extra, script=[{"match": POLL, "exit": 1, "times": 9999}])
+    assert code == 1 and said in err and live(env) == {}
+    assert drive.time.slept < 2100  # 30 minutes of silence in all, the closing included.
+
+
+def test_an_attached_vm_gets_the_same_patience(env, drive):
+    (env["remote"] / ".runner").mkdir(parents=True)
+    (env["remote"] / "models/c1").mkdir(parents=True)
+    (env["remote"] / "models/c1/done").write_text("c1")
+    (env["remote"] / ".runner/c1.exit").write_text("0")
+    code, err = drive(
+        "--attach", "--resume", "--poll-s", "60", live={"m-1": "test-session"},
+        script=[{"match": POLL, "exit": 1, "times": 20}],
+    )
+    assert code == 0 and (env["tmp"] / "out/c1.tar.gz").exists(), err
+
+
+def test_saving_has_an_upper_limit_too(env, drive):
+    """Each of three downloads may retry for 30 minutes. Together they may not."""
+    names = ("c1", "c2", "c4", "c5")
+    (env["remote"] / ".runner").mkdir(parents=True)
+    for name in names:
+        (env["remote"] / f"models/{name}").mkdir(parents=True)
+        (env["remote"] / f".runner/{name}.exit").write_text("0")
+    (env["tmp"] / "out").mkdir()
+    (env["tmp"] / "out/session.json").write_text(
+        json.dumps({"name": "test-session", "endpoint": "m-1", "started": time.time() - 9 * 3600})
+    )
+    spent = [{"match": "tar -czf", "hang": 1700, "times": 99}]  # Slow, not over its own limit yet.
+    code, err = drive(
+        "--attach", "--resume", stages=[stage(n) for n in names], live={"m-1": "test-session"},
+        script=spent,
+    )
+    assert code == 1 and live(env) == {}, err
+    jumps = sum(map(float, (env["tmp"] / "clock").read_text().split()))
+    assert drive.time.slept + jumps < 3600 + 1700 + 900  # One hour, the hang that crosses it, the stop.

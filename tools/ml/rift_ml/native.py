@@ -5,7 +5,9 @@ falling back to slow Python when a binary is missing. RIFT_ML_NATIVE_DIR overrid
 directory; otherwise worker/target/release is used when it exists.
 """
 
+import errno
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,6 +33,32 @@ def binary(name):
             + ", ".join(map(str, candidates))
         )
     return Path(found) if found else None
+
+
+def check_choices(path):
+    """Refuse a rift-ml-choices that was built from other code than this package.
+
+    Older binaries do not know --format-version, so they fail here too. Returns False where the
+    binary cannot run at all, such as a Linux build on macOS.
+    """
+    # Read, not imported: gpu_solve needs torch.
+    source = (Path(__file__).parent / "choices/gpu_solve.py").read_text()
+    expected = re.search(r"^_VERSION = (\d+)$", source, re.M)[1]
+    try:
+        result = subprocess.run(
+            [str(path), "--format-version"], capture_output=True, text=True, timeout=60, check=False
+        )
+    except OSError as error:
+        if error.errno == errno.ENOEXEC:
+            return False
+        raise
+    printed = result.stdout.strip()
+    if result.returncode or printed != expected:
+        raise RuntimeError(
+            f"{path} does not match this code: format {printed or 'unknown'}, expected {expected}. "
+            "Build worker/ again from the same commit"
+        )
+    return True
 
 
 def run(name, *args):

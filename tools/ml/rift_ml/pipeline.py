@@ -104,6 +104,9 @@ def bundle(lake, root, target, ddragon):
             binaries.append(path)
     if missing:
         raise FileNotFoundError("Bundle inputs missing: " + ", ".join(missing))
+    choices = binaries[BUNDLE_BINARIES.index("ml-choices")]
+    if not native.check_choices(choices):
+        print(f"{choices} cannot run on this machine; the Colab setup checks its version", flush=True)
     if problem := _unknown_patches(lake, root / "c1_entities/embeddings.npz"):
         raise FileNotFoundError(f"Bundle input unusable: {problem}")
     with TemporaryDirectory() as scratch:
