@@ -3,6 +3,7 @@ import { ChampionAvatar } from './champions/ChampionAvatar'
 import { Search, X } from 'lucide-react'
 import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { readChampionsRouteState } from '../browser/champions/navigation'
+import { sheetIsOpen } from '../browser/openSheet'
 import { searchChampions } from '../browser/champions/search'
 import { CurrentChampionsIndex, useChampionsIndex } from '../browser/champions/useChampionsData'
 import { Button } from '../components/ui/button'
@@ -30,7 +31,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
