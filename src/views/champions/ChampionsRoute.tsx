@@ -1,4 +1,4 @@
-import { openedControl, useChampionFocus, type FocusedState } from './useChampionFocus'
+import { noteOpener, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -206,7 +206,7 @@ export function ChampionsRoute() {
   }
 
   function selectChampion(role: Role, championId: number) {
-    if (routeState.championId === null) focusedState.current = { ...focusedState.current, nth: openedControl() }
+    if (routeState.championId === null) noteOpener(role, championId)
     navigateChampions({ role, championId, rank }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }

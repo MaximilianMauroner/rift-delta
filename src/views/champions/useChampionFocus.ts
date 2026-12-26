@@ -3,18 +3,25 @@ import type { ChampionsRouteState } from '../../browser/champions/navigation'
 
 export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
 
-/**
- * What the reader last opened. `nth` tells the control apart when several on one page open the same champion.
- * `loading` is set until the champion's page has arrived and taken focus.
- */
-export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { nth?: number; loading?: boolean }
+/** What the reader last opened. `loading` is set until the champion's page has arrived and taken focus. */
+export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { loading?: boolean }
 
-const championControls = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
+/** `name` is the control's `data-opener`, which tells it apart when several on one page open the same champion. */
+type Opener = { role: string; championId: number; name: string }
 
-/** Which of the champion's controls holds focus. Read it before the list leaves. */
-export function openedControl() {
-  const control = document.activeElement?.closest<HTMLElement>('[data-champion]')
-  return control ? championControls(control.dataset.champion!).indexOf(control) : 0
+/** Notes the control that opens a champion in the list's own history entry, where it survives a reload. Call it before leaving the list. */
+export function noteOpener(role: string, championId: number) {
+  const name = document.activeElement?.closest<HTMLElement>('[data-champion]')?.dataset.opener ?? ''
+  window.history.replaceState({ ...window.history.state, championOpener: { role, championId, name } satisfies Opener }, '')
+}
+
+/** The control in the current list that opened the champion, or else another one that opens it. */
+function findOpener(from: FocusedState) {
+  const noted = window.history.state?.championOpener as Opener | undefined
+  const { role, name } = noted && noted.championId === from.championId ? noted : { role: from.role, name: '' }
+  const controls = [...document.querySelectorAll<HTMLElement>(`[data-champion="${championFocusKey(role, from.championId!)}"]`)]
+  const named = (wanted: string) => controls.find(control => (control.dataset.opener ?? '') === wanted)
+  return named(name) ?? named('') ?? controls[0]
 }
 
 const focusIsFree = () => !document.activeElement || document.activeElement === document.body
@@ -34,14 +41,13 @@ export function useChampionFocus(
     const from = previousRef.current
     if (from.championId === championId && !from.loading) return
     // Noted before the page arrives, so going back early still finds the way.
-    if (championId !== null) previousRef.current = { role, championId, nth: from.nth, loading: true }
+    if (championId !== null) previousRef.current = { role, championId, loading: true }
     if (!ready) return
     let stopWaiting: (() => void) | undefined
 
     /** Returns false while the list that should hold the control is still loading. */
     function focusOpener() {
-      const controls = from.championId === null ? [] : championControls(championFocusKey(from.role, from.championId))
-      const opener = controls[from.nth ?? 0] ?? controls[0]
+      const opener = from.championId === null ? undefined : findOpener(from)
       if (!opener && document.querySelector('[data-list-loading]')) return false
       ;(opener ?? listHeading.current)?.focus()
       return true
@@ -49,7 +55,7 @@ export function useChampionFocus(
 
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
-      previousRef.current = { role, championId, nth: from.nth }
+      previousRef.current = { role, championId }
       if (!focusIsFree()) return
       if (championId !== null) {
         // Without data the message takes the place of the champion's name.
