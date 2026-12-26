@@ -119,8 +119,26 @@ def p1_gate(games):
         for year in years
     }
     passed = all(value > 0 for value in lift.values())
-    chosen = rapm_fit if passed else plain
-    return chosen, {
+    # Deployment can use all results. Historical forecasts can only use
+    # annual comparisons complete before the first game of that year.
+    starts, ends = {}, {}
+    for game in games:
+        year = str(game["year"])
+        starts[year] = min(starts.get(year, game["creation_ms"]), game["creation_ms"])
+        ends[year] = max(ends.get(year, game["end_ms"]), game["end_ms"])
+    selections = {}
+    report = {}
+    for year in years:
+        prior = [lift[y] for y in years if y < year and ends[y] < starts[year]]
+        selections[year] = bool(prior) and all(value > 0 for value in prior)
+        report[year] = (rapm_fit if selections[year] else plain)[2][year]
+    rows = [
+        (rapm_fit if selections[str(game["year"])] else plain)[1][i]
+        for i, game in enumerate(games)
+    ]
+    model = (rapm_fit if passed else plain)[0]
+    return (model, rows, report), {
+        "rapmDeltaByYear": selections,
         "rule": "Use the online P2 roster delta only if P1 game log loss falls in every year",
         "rapmDeltaLift": lift,
         "rapmDeltaSeries": {
