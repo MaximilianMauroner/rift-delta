@@ -6,8 +6,10 @@ import queue
 import tempfile
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from pathlib import Path
 
 import lightgbm as lgb
 import numpy as np
@@ -45,6 +47,9 @@ from .model import AUX, World
 from .runtime import Runtime, _ml_threads, calibrate, calibrate_pregame, fit_blend
 
 log = logging.getLogger(__name__)
+
+# From this many training games on, a GPU fit boosts the trees beside the Transformer.
+OVERLAP_GAMES = 5_000
 
 # Contiguous column blocks for compact GPU-resident packing (exact partition of FIELDS).
 _N_FIELDS = len(FIELDS)
@@ -145,6 +150,48 @@ def _mem_available_bytes():
     return None
 
 
+def _cgroup_headroom(root="/sys/fs/cgroup", membership="/proc/self/cgroup"):
+    """Bytes this process may still use under its container limits, or None without a limit.
+
+    Unused file pages count as free, as they do in MemAvailable.
+    """
+    try:
+        entries = [line.split(":", 2) for line in Path(membership).read_text().splitlines()]
+    except OSError:
+        return None
+    room = []
+    for _, controllers, path in (e for e in entries if len(e) == 3):
+        if controllers == "":
+            top, names = Path(root), ("memory.max", "memory.current", "inactive_file")
+        elif "memory" in controllers.split(","):
+            top = Path(root) / "memory"
+            names = ("memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file")
+        else:
+            continue
+        # A parent's limit binds too. Inside a container the listed path may not exist: use the top.
+        here = top / path.lstrip("/")
+        for folder in (here, *here.parents):
+            if not folder.is_relative_to(top):
+                break
+            try:
+                limit = (folder / names[0]).read_text().strip()
+                if limit == "max":
+                    continue
+                used = int((folder / names[1]).read_text())
+                stat = dict(line.split() for line in (folder / "memory.stat").read_text().splitlines())
+                room.append(max(0, int(limit) - used + int(stat.get(names[2], 0))))
+            except (OSError, ValueError):
+                continue
+    return min(room, default=None)
+
+
+def _memory_headroom():
+    """What the machine and this process's container both still allow, or None if unknown."""
+    host = _mem_available_bytes()
+    limit = _cgroup_headroom()
+    return host if host is None or limit is None else min(host, limit)
+
+
 def _workspace(shape, dtype):
     """Keep large training arrays in RAM when ample MemAvailable exists, else disk memmap."""
     directory = os.getenv("RIFT_ML_MMAP_DIR")
@@ -159,6 +206,161 @@ def _workspace(shape, dtype):
         return np.memmap(stream, dtype=dtype, shape=shape, mode="w+")
 
 
+class _RowWarmer:
+    """Read file-backed rows into the page cache from background threads.
+
+    Scoring faults cold pages one small readahead at a time. Reading the same byte range in large
+    blocks beforehand changes no value, only when the disk is read.
+    """
+
+    BLOCK = 8 * 1024 * 1024
+
+    def __init__(self, arrays, ranges, *, workers=4):
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._threads = []
+        spans = []
+        for arr in arrays:
+            path = getattr(arr, "filename", None)
+            if not isinstance(arr, np.memmap) or path is None or not len(arr):
+                continue
+            row = arr.nbytes // len(arr)
+            spans += [(path, arr.offset + int(lo) * row, arr.offset + int(hi) * row) for lo, hi in ranges]
+        total = sum(max(0, stop - start) for _, start, stop in spans)
+        room = _memory_headroom()
+        # Without room to keep the pages this would only read them twice.
+        if not total or room is None or 2 * total > room:
+            return
+        self._blocks = (
+            (path, k, min(self.BLOCK, stop - k))
+            for path, start, stop in spans for k in range(start, stop, self.BLOCK)
+        )
+        # Each thread takes one block at a time and ends with the last one, so nothing queues up.
+        # Daemons, because a stuck disk must not keep the process alive.
+        self._threads = [
+            threading.Thread(target=self._work, name=f"warm_{k}", daemon=True) for k in range(workers)
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def _work(self):
+        while not self._stop.is_set():
+            with self._lock:
+                block = next(self._blocks, None)
+            if block is None:
+                return
+            self._read(*block)
+
+    def _read(self, path, offset, size):
+        try:
+            with open(path, "rb", buffering=0) as stream:
+                os.preadv(stream.fileno(), [bytearray(size)], offset)
+        except OSError as exc:
+            # The mapped read that follows reports any real fault.
+            log.debug("page warm-up skipped: %s", exc)
+            self._stop.set()
+
+    def join(self, timeout=None):
+        """Wait until every block is read. False if that takes longer than `timeout` seconds."""
+        end = None if timeout is None else time.monotonic() + timeout
+        for thread in self._threads:
+            thread.join(None if end is None else max(0.0, end - time.monotonic()))
+        return not any(thread.is_alive() for thread in self._threads)
+
+    def close(self):
+        """Stop after the blocks being read right now. Safe to call more than once."""
+        self._stop.set()
+        if not self.join(timeout=10.0):
+            log.warning("a page warm-up read is stuck; leaving it behind")
+        self._threads = []
+
+
+class _Cancelled(Exception):
+    """Ends background work whose result is no longer wanted."""
+
+
+class _Beside:
+    """Run `work(self)` on a background thread next to the `with` body; either failure ends both.
+
+    The work calls `tick()` regularly, which raises once the body has failed. The body calls
+    `check()` regularly, which raises the work's error. Whichever side fails first is the error the
+    caller sees. After a failure, a thread stuck in native code is left behind rather than waited
+    for. A side that hangs without failing is not detected.
+    """
+
+    GRACE = 30.0
+
+    def __init__(self, work):
+        self._ready, self._done, self._stop = (threading.Event() for _ in range(3))
+        self._error = self._value = None
+        self._thread = threading.Thread(target=self._run, args=(work,), name="beside", daemon=True)
+
+    def _run(self, work):
+        try:
+            self._value = work(self)
+        except _Cancelled:
+            pass
+        except BaseException as exc:
+            self._error = exc
+            if self._stop.is_set():
+                log.warning("background work also failed: %r", exc)
+        finally:
+            self._done.set()
+            self._ready.set()
+
+    def tick(self):
+        if self._stop.is_set():
+            raise _Cancelled
+
+    def ready(self):
+        """The work says that the body may start."""
+        self.tick()
+        self._ready.set()
+
+    def check(self):
+        if self._error is not None:
+            raise self._error
+
+    def wait_ready(self):
+        self._ready.wait()
+        self.check()
+
+    def result(self):
+        self._done.wait()
+        self.check()
+        return self._value
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, kind, exc, trace):
+        first = self._error
+        self._stop.set()
+        if exc is None:
+            return
+        if not self._done.wait(self.GRACE):
+            log.warning("background work did not stop within %.0f s; leaving it behind", self.GRACE)
+        if first is not None and first is not exc and isinstance(exc, Exception):
+            raise first from exc
+
+
+class _ScoredLogits:
+    """Transformer logits, usable only for the model, store, roles and ordered games they came from."""
+
+    def __init__(self, store, model, indices, values):
+        self.values = values
+        self._store, self._roles = weakref.ref(store), store.roles_version
+        self._model = model
+        self._indices = np.array(indices, dtype=np.int64)
+
+    def matches(self, store, model, indices):
+        return (
+            self._store() is store and self._model is model and self._roles == store.roles_version
+            and np.array_equal(self._indices, indices)
+        )
+
+
 class _PackedGames:
     """Compact length-sorted tensor store that deduplicates static and team-level columns.
 
@@ -166,6 +368,9 @@ class _PackedGames:
     corpus stays resident in GPU VRAM (or pinned CPU RAM if VRAM is smaller), eliminating
     per-game Python loops, disk page faults, and PCIe bottlenecks.
     """
+
+    # Counts role changes: roles are model inputs, so earlier scores stop being valid.
+    roles_version = 0
 
     def __init__(self, games, device="cpu", *, include_targets=False, compact_fp16=False):
         gpu = device == "cuda" and torch.cuda.is_available()
@@ -376,6 +581,7 @@ class _PackedGames:
         """Vectorized float32 equivalent of `assign_roles` on one row per game."""
         if self.on_gpu or self.static_cont_np is None:
             raise RuntimeError("apply_roles requires a CPU _PackedGames store")
+        self.roles_version += 1
         from .features import ASSIGNMENTS, ROLE_PRIOR_FORMAT, role_prior_counts
 
         idxs = range(self.n_games) if indices is None else indices
@@ -479,18 +685,24 @@ class _PackedGames:
             + total_rows * 10 * _N_PLAYER_DYN * elem
             + total_rows * 2 * _N_SIDE_DYN * elem
             + (total_rows * len(AUX) * elem if self.aux_np is not None else 0)
+            + total_rows * 2 * 4
         )
         free_vram, _ = torch.cuda.mem_get_info()
         if est_bytes >= int(0.65 * free_vram):
             return None
 
-        def _upload_chunked(src_np, dst_dtype):
+        times = torch.empty((total_rows, 2), dtype=torch.float32, device="cuda")
+
+        def _upload_chunked(src_np, dst_dtype, times=None):
             dst = torch.empty(src_np.shape, dtype=dst_dtype, device="cuda")
             row_bytes = max(1, int(np.prod(src_np.shape[1:])) * src_np.dtype.itemsize)
             step = max(1, (128 * 1024 * 1024) // row_bytes)
             for lo in range(0, src_np.shape[0], step):
                 hi = min(src_np.shape[0], lo + step)
-                dst[lo:hi].copy_(torch.from_numpy(np.asarray(src_np[lo:hi])).to("cuda"))
+                part = torch.from_numpy(np.asarray(src_np[lo:hi])).to("cuda")
+                dst[lo:hi].copy_(part)
+                if times is not None:
+                    times[lo:hi].copy_(part[:, 0, :2])
             return dst
 
         max_len = int(self.lengths_np.max()) if len(self.lengths_np) else 1
@@ -501,7 +713,8 @@ class _PackedGames:
             "ys": torch.from_numpy(np.ascontiguousarray(self.ys_np)).to("cuda"),
             "champ": torch.from_numpy(np.ascontiguousarray(self.champ_np)).to("cuda"),
             "items": _upload_chunked(self.items_np, torch.int16),
-            "player_dyn": _upload_chunked(self.player_dyn_np, cont_dtype),
+            "player_dyn": _upload_chunked(self.player_dyn_np, cont_dtype, times),
+            "times": times,
             "side_dyn": _upload_chunked(self.side_dyn_np, cont_dtype),
             "aux": _upload_chunked(self.aux_np, cont_dtype) if self.aux_np is not None else None,
             "t_grid": torch.arange(max_len + 32, device="cuda"),
@@ -515,6 +728,32 @@ class _PackedGames:
             str(cont_dtype).removeprefix("torch."),
         )
         return mirror
+
+    def warm(self, *groups):
+        """Start reading the float32 rows of each index group in the background, in this order."""
+        self.stop_warming()
+        ranges = []
+        for group in groups:
+            idx = np.asarray([] if group is None else group, dtype=np.int64)
+            if len(idx):
+                ends = self.offsets_np[idx] + self.lengths_np[idx]
+                ranges.append((int(self.offsets_np[idx].min()), int(ends.max())))
+        self._warmer = _RowWarmer(
+            [a for a in (self.player_dyn_np, self.side_dyn_np, self.items_np) if a is not None], ranges
+        )
+
+    def stop_warming(self):
+        if getattr(self, "_warmer", None) is not None:
+            self._warmer.close()
+            self._warmer = None
+
+    def _rows(self, idx):
+        """Row numbers of every frame of `idx`, game by game."""
+        lens = self.lengths_np[idx]
+        ends = np.cumsum(lens)
+        return np.repeat(self.offsets_np[idx] - (ends - lens), lens) + np.arange(
+            int(ends[-1]) if len(ends) else 0, dtype=np.int64
+        )
 
     def slice(self, indices, device="cpu", *, include_targets=True):
         """Snapshot per-game values and share immutable frame storage on CPU."""
@@ -732,113 +971,168 @@ class _PackedGames:
         x[:, :, HISTORY:] = sc[:, :, _N_ROLES:]
         return x
 
-    @torch.no_grad()
-    def neutral_parts_packed(self, indices, runtime, *, device=None, batch=None):
-        """Fast equivalent of `predict_many(indices, runtime.neutral_parts_many)` using `forward_packed`.
+    def _score_batches(self, idx, batch):
+        """Positions of `idx`, sorted by length inside sequential windows to keep reads local."""
+        win = max(batch * 8, 4096)
+        lens = self.lengths_np[idx]
+        order = np.concatenate([
+            np.argsort(lens[w : w + win], kind="stable") + w for w in range(0, len(idx), win)
+        ])
+        return [order[k : k + batch] for k in range(0, len(order), batch)]
 
-        Evaluates both the Transformer (`forward_packed`) and the 60 LightGBM trees (`_FastTreeEval`)
-        directly on the same GPU packed tensors — zero dense `(M, 10, F)` reconstruction or CPU tree
-        prediction overhead, while producing identical `(neural, tree)` outputs.
+    def _gather_scoring(self, gids, target, pad_multiple, max_t):
+        """Model inputs for scoring, from GPU rows when the store has them there.
+
+        Those rows went through the cast autocast applies before each projection, so widening them
+        again loses nothing. Handing them over in half precision would: the projections then skip
+        that cast and its copy, and round differently. The time encoding reads its two columns in
+        full precision, so they are kept apart. Roles belong to the current fit and always come from
+        this store, never from the shared rows.
         """
+        mirror = self._gpu_mirror if target.type == "cuda" else None
+        if mirror is None or self.cont_dtype != torch.float32:
+            return self.gather_packed(gids, str(target), pad_multiple=pad_multiple, max_t=max_t)[0]
+        pad_t = (max_t + pad_multiple - 1) // pad_multiple * pad_multiple
+        lens, offs = self.lengths_np[gids], self.offsets_np[gids]
+        rows = np.minimum(offs[:, None] + np.arange(pad_t), (offs + lens - 1)[:, None])
+        row_t = torch.from_numpy(rows).to(target)
+        player = mirror["player_dyn"][row_t].float()
+        player[..., :2] = mirror["times"][row_t].unsqueeze(2)
+        return (
+            torch.from_numpy(self.champ_np[gids]).to(target),
+            torch.from_numpy(self.static_cont_np[gids]).to(target),
+            mirror["items"][row_t], player, mirror["side_dyn"][row_t].float(),
+        )
+
+    @torch.no_grad()
+    def neural_neutral_packed(self, indices, model, *, device=None, batch=None, check=None):
+        """Side-neutral Transformer logits of every frame of `indices`, game by game (float32).
+
+        `check` runs before every batch and may raise to stop early."""
+        idx = np.asarray(indices, dtype=np.int64)
+        origin = next(model.parameters()).device
+        target = torch.device(device) if device is not None else origin
+        if origin != target:
+            model.to(target)
+        model.eval()
+        use_cuda = target.type == "cuda" and torch.cuda.is_available()
+        amp_dtype = torch.bfloat16 if _use_bf16(use_cuda) else torch.float16
+        batch = batch or (512 if use_cuda else 64)
+        lens = self.lengths_np[idx]
+        ends = np.cumsum(lens)
+        out = np.empty(int(ends[-1]) if len(ends) else 0, dtype=np.float32)
+        try:
+            for chunk in self._score_batches(idx, batch):
+                if check is not None:
+                    check()
+                n = len(chunk)
+                c, sc, it, pd, sd = self._gather_scoring(
+                    idx[chunk], target, 8 if use_cuda else 1, int(lens[chunk[-1]])
+                )
+                # Blue and side-flipped views share one forward pass.
+                both = (
+                    torch.cat((c, torch.roll(c, 5, dims=-1)), dim=0),
+                    torch.cat((sc, torch.roll(sc, 5, dims=-2)), dim=0),
+                    torch.cat((it, torch.roll(it, 5, dims=-2)), dim=0),
+                    torch.cat((pd, torch.roll(pd, 5, dims=-2)), dim=0),
+                    torch.cat((sd, torch.flip(sd, dims=(-2,))), dim=0),
+                )
+                with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+                    z = model.forward_packed(*both).float()[..., 0].cpu().numpy()
+                z = (z[:n] - z[n:]) * 0.5
+                valid = np.arange(z.shape[1]) < lens[chunk][:, None]
+                rows = (ends[chunk] - lens[chunk])[:, None] + np.arange(z.shape[1])
+                out[rows[valid]] = z[valid]
+        finally:
+            if origin != target:
+                model.to(origin)
+        return out
+
+    @torch.no_grad()
+    def tree_neutral_packed(self, indices, runtime, *, device=None):
+        """Side-neutral LightGBM logits of every frame of `indices`, game by game (float64)."""
+        idx = np.asarray(indices, dtype=np.int64)
+        target = torch.device(device or "cpu")
+        fast = (
+            _get_fast_tree_eval(runtime, target)
+            if target.type == "cuda" and torch.cuda.is_available() and self.cont_dtype == torch.float32
+            else None
+        )
+        lens = self.lengths_np[idx]
+        ends = np.cumsum(lens)
+        out = np.empty(int(ends[-1]) if len(ends) else 0, dtype=np.float64)
+        lo = 0
+        while lo < len(idx):
+            done = int(ends[lo] - lens[lo])
+            hi = max(lo + 1, int(np.searchsorted(ends, done + (65_536 if fast else 16_384), side="right")))
+            gids, n = idx[lo:hi], lens[lo:hi]
+            rows = self._rows(gids)
+            if fast is not None:
+                # Only games stored back to back in this order can be read as one slice.
+                offs = self.offsets_np[gids]
+                span = (
+                    slice(int(offs[0]), int(offs[0]) + len(rows))
+                    if np.array_equal(offs[1:], offs[:-1] + n[:-1])
+                    else rows
+                )
+
+                def up(a):
+                    return torch.from_numpy(np.asarray(a[span])).to(target)
+
+                game = torch.from_numpy(np.repeat(np.arange(len(gids)), n)).to(target)
+                blue, red = fast.predict_rows_both(
+                    game, torch.from_numpy(self.champ_np[gids]).to(target),
+                    torch.from_numpy(self.static_cont_np[gids]).to(target),
+                    up(self.items_np), up(self.player_dyn_np), up(self.side_dyn_np),
+                )
+            else:
+                x = self.reconstruct_rows_bulk(np.repeat(gids, n), rows)
+                pred = runtime.trees.predict(
+                    tree_features(np.concatenate((x, swap(x)))), raw_score=True, num_threads=_ml_threads()
+                )
+                blue, red = pred[: len(x)], pred[len(x) :]
+            out[done : done + len(rows)] = (blue - red) * 0.5
+            lo = hi
+        return out
+
+    def neutral_columns_packed(self, indices, runtime, *, device=None, batch=None, neural=None):
+        """Flat (neural, tree) side-neutral logits of `indices`.
+
+        `neural` may hold `_ScoredLogits`; they are scored again unless they belong to exactly this
+        model, store and list of games."""
+        idx = np.asarray(indices, dtype=np.int64)
+        if self.on_gpu or self.items_np is None or not isinstance(runtime.neural, torch.nn.Module):
+            parts = self.predict_many(idx, runtime.neutral_parts_many, device=device, derived=True)
+            return tuple(np.concatenate([p[k] for p in parts]) for k in range(2))
+        device = device or next(runtime.neural.parameters()).device
+        if neural is not None and neural.matches(self, runtime.neural, idx):
+            logits = neural.values
+        else:
+            if neural is not None:
+                log.warning("kept Transformer logits belong to other games or another fit; scoring again")
+            logits = self.neural_neutral_packed(idx, runtime.neural, device=device, batch=batch)
+        return logits, self.tree_neutral_packed(idx, runtime, device=device)
+
+    def _per_game(self, idx, flat):
+        return np.split(flat, np.cumsum(self.lengths_np[idx])[:-1])
+
+    def neutral_parts_packed(self, indices, runtime, *, device=None, batch=None):
+        """Per game (neural, tree) side-neutral logits without dense `(M, 10, F)` rows."""
         idx = np.asarray(indices, dtype=np.int64)
         if not len(idx):
             return []
-        if self.on_gpu or self.items_np is None or not isinstance(runtime.neural, torch.nn.Module):
-            return self.predict_many(idx, runtime.neutral_parts_many, device=device, derived=True)
+        neural, tree = self.neutral_columns_packed(idx, runtime, device=device, batch=batch)
+        return list(zip(self._per_game(idx, neural), self._per_game(idx, tree), strict=True))
 
-        target = torch.device(device) if device is not None else next(runtime.neural.parameters()).device
-        orig_device = next(runtime.neural.parameters()).device
-        if orig_device != target:
-            runtime.neural.to(target)
-        runtime.neural.eval()
-        use_cuda = target.type == "cuda" and torch.cuda.is_available()
-        amp_dtype = torch.bfloat16 if _use_bf16(use_cuda) else torch.float16
-        if batch is None:
-            batch = 512 if use_cuda else 64
-        threads = _ml_threads()
-        fast_trees = (
-            _get_fast_tree_eval(runtime, target)
-            if (use_cuda and self.cont_dtype == torch.float32)
-            else None
+    def _neutral_flat(self, idx, runtime, device, batch, neural=None):
+        neural, tree = self.neutral_columns_packed(
+            idx, runtime, device=device, batch=batch, neural=neural
         )
-
-        # Sort by length inside sequential 4096-game windows to preserve sequential mmap locality.
-        win = max(batch * 8, 4096)
-        order_parts = []
-        lens_all = self.lengths_np[idx]
-        for w0 in range(0, len(idx), win):
-            w1 = min(len(idx), w0 + win)
-            sub_ord = np.argsort(lens_all[w0:w1], kind="stable") + w0
-            order_parts.append(sub_ord)
-        order = np.concatenate(order_parts)
-        out = [None] * len(idx)
-        try:
-            for start in range(0, len(order), batch):
-                chunk = order[start : start + batch]
-                gids = idx[chunk]
-                lens = self.lengths_np[gids]
-                offs = self.offsets_np[gids]
-                bsz = len(gids)
-                max_t = int(lens[-1])
-
-                # 1. Compact packed forward on GPU/target for blue and side-flipped views together.
-                (c, sc, it, pd, sd), _, _, vm, _ = self.gather_packed(
-                    gids, str(target), pad_multiple=8 if use_cuda else 1, max_t=max_t
-                )
-                c_both = torch.cat((c, torch.roll(c, 5, dims=-1)), dim=0)
-                sc_both = torch.cat((sc, torch.roll(sc, 5, dims=-2)), dim=0)
-                it_both = torch.cat((it, torch.roll(it, 5, dims=-2)), dim=0)
-                pd_both = torch.cat((pd, torch.roll(pd, 5, dims=-2)), dim=0)
-                sd_both = torch.cat((sd, torch.flip(sd, dims=(-2,))), dim=0)
-                with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
-                    heads_both = runtime.neural.forward_packed(
-                        c_both, sc_both, it_both, pd_both, sd_both
-                    ).float()
-                neural_both = heads_both[..., 0].cpu().numpy()  # (2*bsz, pad_t)
-                neural_b = neural_both[:bsz]
-                neural_r = neural_both[bsz:]
-
-                # 2. Exact tree evaluation directly from the GPU packed tensors when available.
-                total_rows = int(lens.sum())
-                if fast_trees is not None:
-                    t_blue, t_red = fast_trees.predict_packed_both(c, sc, it, pd, sd, vm)
-                else:
-                    game_rep = np.repeat(gids, lens)
-                    row_starts = np.empty(bsz, dtype=np.int64)
-                    row_starts[0] = 0
-                    if bsz > 1:
-                        np.cumsum(lens[:-1], out=row_starts[1:])
-                    row_ids = np.repeat(offs - row_starts, lens) + np.arange(total_rows, dtype=np.int64)
-                    x_blue = self.reconstruct_rows_bulk(game_rep, row_ids)
-                    x_both = np.concatenate((x_blue, swap(x_blue)), axis=0)
-                    t_feats = tree_features(x_both)
-                    t_preds = runtime.trees.predict(t_feats, raw_score=True, num_threads=threads)
-                    t_blue = t_preds[:total_rows]
-                    t_red = t_preds[total_rows:]
-
-                cursor = 0
-                for j, (pos, n_len) in enumerate(zip(chunk, lens, strict=True)):
-                    n_len = int(n_len)
-                    n_neut = (neural_b[j, :n_len] - neural_r[j, :n_len]) * 0.5
-                    t_neut = (t_blue[cursor : cursor + n_len] - t_red[cursor : cursor + n_len]) * 0.5
-                    out[int(pos)] = (n_neut, t_neut)
-                    cursor += n_len
-        finally:
-            if orig_device != target:
-                runtime.neural.to(orig_device)
-        return out
+        return runtime.combine(neural, tree, in_game=self.time_column(idx, 1))
 
     def neutral_packed(self, indices, runtime, *, device=None, batch=None):
         idx = np.asarray(indices, dtype=np.int64)
-        parts = self.neutral_parts_packed(idx, runtime, device=device, batch=batch)
-        return [
-            runtime.combine(
-                n_val, t_val, in_game=self.player_dyn_np[o : o + n, 0, 1]
-            )
-            for (n_val, t_val), o, n in zip(
-                parts, self.offsets_np[idx], self.lengths_np[idx], strict=True
-            )
-        ]
+        return self._per_game(idx, self._neutral_flat(idx, runtime, device, batch)) if len(idx) else []
 
     @torch.no_grad()
     def probability_packed_champ_only(self, indices, runtime, *, blue=True, device=None, batch=None):
@@ -918,18 +1212,15 @@ class _PackedGames:
                 runtime.neural.to(orig_device)
         return out
 
-    def probability_packed(self, indices, runtime, *, blue=True, device=None, batch=None):
+    def probability_packed(self, indices, runtime, *, blue=True, device=None, batch=None, neural=None):
         idx = np.asarray(indices, dtype=np.int64)
-        neutrals = self.neutral_packed(idx, runtime, device=device, batch=batch)
-        return [
-            runtime._apply_calibrator(
-                self.player_dyn_np[o : o + n, 0, 0],
-                self.player_dyn_np[o : o + n, 0, 1],
-                z,
-                blue=blue,
-            )
-            for z, o, n in zip(neutrals, self.offsets_np[idx], self.lengths_np[idx], strict=True)
-        ]
+        if not len(idx):
+            return []
+        z = self._neutral_flat(idx, runtime, device, batch, neural)
+        return self._per_game(idx, runtime._apply_calibrator(
+            self.time_column(idx, 0), self.time_column(idx, 1), z, blue=blue
+        ))
+
     def predict_many(self, indices, predict, *, device=None, derived=True):
         """Reconstruct bounded batches in the runtime's stable length order.
 
@@ -947,10 +1238,7 @@ class _PackedGames:
         return result
 
     def time_column(self, indices, column):
-        return np.concatenate([
-            self.player_dyn_np[o : o + n, 0, column]
-            for o, n in zip(self.offsets_np[indices], self.lengths_np[indices], strict=True)
-        ])
+        return self.player_dyn_np[self._rows(np.asarray(indices, dtype=np.int64)), 0, column]
 
     def gather_batch(self, idx_np, target_device, *, pad_multiple=1, gen=None):
         """Reconstruct a `(B, T, 10, F)` float32 batch on `target_device`, optionally augmented."""
@@ -1272,7 +1560,11 @@ class _FastTreeEval:
     @torch.no_grad()
     def predict_packed_both(self, c, sc, it, pd, sd, vm):
         """Return `(t_blue, t_red)` float64 NumPy arrays of length `vm.sum()`."""
-        g_idx = vm.nonzero(as_tuple=False)[:, 0]
+        return self.predict_rows_both(vm.nonzero(as_tuple=False)[:, 0], c, sc, it[vm], pd[vm], sd[vm])
+
+    @torch.no_grad()
+    def predict_rows_both(self, g_idx, c, sc, it, pd, sd):
+        """The same for flat rows. `g_idx` maps each row to its game in `c` and `sc`."""
         m = int(g_idx.shape[0])
         if self.n_used == 0:
             base = float(self.leaf_val[:, 0].sum().item())
@@ -1281,8 +1573,8 @@ class _FastTreeEval:
 
         f_b = torch.empty((m, self.n_used), dtype=torch.float32, device=self.device)
         f_r = torch.empty((m, self.n_used), dtype=torch.float32, device=self.device)
-        pd_m = pd[vm].float() if (self.pd_plan or self.dpd_plan) else None
-        sd_m = sd[vm].float() if (self.sd_plan or self.dsd_plan) else None
+        pd_m = pd.float() if (self.pd_plan or self.dpd_plan) else None
+        sd_m = sd.float() if (self.sd_plan or self.dsd_plan) else None
         sc_m = sc[g_idx].float() if (self.sc_plan or self.dsc_plan) else None
 
         if self.pd_plan is not None:
@@ -1304,7 +1596,7 @@ class _FastTreeEval:
             f_r[:, u] = c_m[:, pr]
         if self.it_plan is not None:
             u, pb, pr, s = self.it_plan
-            it_m = it[vm].float()
+            it_m = it.float()
             f_b[:, u] = it_m[:, pb, s]
             f_r[:, u] = it_m[:, pr, s]
         if self.dpd_plan is not None:
@@ -1428,8 +1720,9 @@ def _length_bucket_batches(lengths_np, batch_size, rng):
 
 def train_neural(
     train, valid, data, rng, d, layers, epochs, batch_size, device, aux_weight=AUX_WEIGHT,
-    *, packed_train=None, packed_valid=None,
+    *, packed_train=None, packed_valid=None, check=None,
 ):
+    """Fit the Transformer. `check` runs before every step and may raise to stop early."""
     t0 = time.monotonic()
     gpu = device == "cuda" and torch.cuda.is_available()
     n_train = packed_train.n_games if packed_train is not None else len(train)
@@ -1523,6 +1816,8 @@ def train_neural(
                             if err_box[0] is not None:
                                 raise err_box[0]
                             break
+                        if check is not None:
+                            check()
                         step += 1
                         (c, sc, it, pd, sd), y, aux, valid_rows, _ = item
                         # Apply stochastic augmentation on main CUDA stream for exact determinism.
@@ -1605,6 +1900,8 @@ def train_neural(
             else:
                 cursor = 0
                 for bsz, max_t in zip(batch_sizes, batch_max_ts, strict=True):
+                    if check is not None:
+                        check()
                     step += 1
                     inputs, y, aux, valid_rows, _ = packed_train.gather_packed(
                         None,
@@ -1878,14 +2175,34 @@ def tree_dataset_from_packed(
     return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
 
 
-def train_trees(
-    train, valid, rng, trees, *, packed_all=None, train_idx=None, valid_idx=None
-):
-    """Independent LightGBM on the rows alone, early stopped on later games.
+def trees_accepted(started, finished):
+    """Called on the main thread once a fit keeps its trees, with `time.monotonic()` bounds of
+    building the rows and boosting. Trees dropped after a failure never get here."""
+    log.info("tree fit took %.1fs", finished - started)
 
-    The v0.2 residual variant boosted the Transformer logit on the games it had just fit, so the
-    in-sample residual was near zero and early stopping kept about ten trees.
-    """
+
+def _timed_trees(*args, **kwargs):
+    started = time.monotonic()
+    booster = train_trees(*args, **kwargs)
+    return booster, started, time.monotonic()
+
+
+def train_trees(
+    train, valid, rng, trees, *, packed_all=None, train_idx=None, valid_idx=None, beside=None
+):
+    """Draw the augmented rows and boost on them. `beside` is set when a neural fit waits for the
+    rows and then runs at the same time."""
+    sets = tree_sets(
+        train, valid, rng, packed_all=packed_all, train_idx=train_idx, valid_idx=valid_idx
+    )
+    if beside is None:
+        return boost_trees(*sets, trees)
+    beside.ready()
+    return boost_trees(*sets, trees, spare=1, tick=beside.tick)
+
+
+def tree_sets(train, valid, rng, *, packed_all=None, train_idx=None, valid_idx=None):
+    """Draw the augmented rows. Returns both datasets, still unbinned, and the training size."""
     t0 = time.monotonic()
     max_games = int(os.getenv("RIFT_ML_MAX_TREE_GAMES", "0"))
     if packed_all is not None:
@@ -1931,9 +2248,25 @@ def train_trees(
         valid_set = tree_dataset(
             valid, rng, False, reference=train_set, stride=valid_stride, single_flip=single_flip
         )
-    t_mat = time.monotonic() - t0
+    log.info("tree rows built in %.1fs", time.monotonic() - t0)
+    return train_set, valid_set, n_train
+
+
+def boost_trees(train_set, valid_set, n_train, trees, *, spare=0, tick=None):
+    """Independent LightGBM on the rows alone, early stopped on later games.
+
+    The v0.2 residual variant boosted the Transformer logit on the games it had just fit, so the
+    in-sample residual was near zero and early stopping kept about ten trees. `spare` leaves that
+    many CPUs to a neural fit running beside it: one displaced OpenMP thread stalls all the others.
+    `tick` runs after every tree and may raise to stop early.
+    """
+    t0 = time.monotonic()
+    medium, large = n_train >= 20_000, n_train >= 80_000
+    max_bin = 63 if medium else 255
     tree_threads_env = os.getenv("RIFT_ML_TREE_THREADS", "").strip()
-    tree_threads = max(1, int(tree_threads_env)) if tree_threads_env else max(_ml_threads(), os.cpu_count() or 1)
+    tree_threads = max(1, int(tree_threads_env)) if tree_threads_env else (
+        max(1, max(_ml_threads(), os.cpu_count() or 1) - spare)
+    )
     booster = lgb.train(
         {
             "objective": "binary",
@@ -1952,12 +2285,15 @@ def train_trees(
         train_set,
         num_boost_round=trees,
         valid_sets=[valid_set],
-        callbacks=[lgb.early_stopping(20 if large else 25, verbose=False)],
+        callbacks=[
+            *([] if tick is None else [lambda _env: tick()]),
+            lgb.early_stopping(20 if large else 25, verbose=False),
+        ],
     )
     log.info(
-        "train_trees done: num_trees=%d (build=%.1fs total=%.1fs)",
+        "train_trees done: num_trees=%d threads=%d (%.1fs)",
         booster.num_trees(),
-        t_mat,
+        tree_threads,
         time.monotonic() - t0,
     )
     return booster
@@ -1974,8 +2310,11 @@ def blend_rows(runtime, games, device=None, *, xs=None, ys=None):
 
 def fit(
     games, data, *, d=128, layers=4, epochs=20, batch_size=32, trees=1000, device="cpu", seed=42,
-    packed_all=None, game_indices=None,
+    packed_all=None, game_indices=None, held_out=None,
 ):
+    """Fit C2. `held_out` games are only scored: they get this fit's roles and their Transformer
+    logits land in `runtime.held_out_neural`, computed while the trees are still boosting. Their rows
+    may still be read ahead on return, so call `packed_all.stop_warming()` once they are scored."""
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     tree_rng = np.random.default_rng(int(rng.integers(0, 2**31 - 1)))
@@ -1999,86 +2338,80 @@ def fit(
             [games[int(k)] for k in train_idx], votes=packed_all.role_votes[train_idx]
         )
         packed_all.apply_roles(games, prior, base_idx)
+        if held_out is not None:
+            held_out = np.asarray(held_out, dtype=np.int64)
+            packed_all.apply_roles(games, prior, held_out)
         # Keep train/valid slices on GPU using chunked GPU-side fp32->fp16/bf16 cast
         # (~1.5s) so train_neural uses zero CPU/mmap bandwidth while train_trees runs on CPU.
         packed_train = packed_all.slice(train_idx, device, include_targets=True)
         packed_valid = packed_all.slice(valid_idx, device, include_targets=False)
 
-        overlap = device == "cuda" and torch.cuda.is_available() and len(train_idx) >= 5_000
-        try:
-            if overlap:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    tree_fut = pool.submit(
-                        train_trees,
-                        None,
-                        None,
-                        tree_rng,
-                        trees,
-                        packed_all=packed_all,
-                        train_idx=train_idx,
-                        valid_idx=valid_idx,
-                    )
-                    neural = train_neural(
-                        None,
-                        None,
-                        data,
-                        rng,
-                        d,
-                        layers,
-                        epochs,
-                        batch_size,
-                        device,
-                        packed_train=packed_train,
-                        packed_valid=packed_valid,
-                    )
-                    booster = tree_fut.result()
-            else:
-                neural = train_neural(
-                    None,
-                    None,
-                    data,
-                    rng,
-                    d,
-                    layers,
-                    epochs,
-                    batch_size,
-                    device,
-                    packed_train=packed_train,
-                    packed_valid=packed_valid,
-                )
-                booster = train_trees(
-                    None,
-                    None,
-                    tree_rng,
-                    trees,
-                    packed_all=packed_all,
-                    train_idx=train_idx,
-                    valid_idx=valid_idx,
-                )
-        finally:
-            del packed_train, packed_valid
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train_idx) >= OVERLAP_GAMES
 
-        runtime = Runtime(neural, booster)
-        runtime.role_prior = prior
-        predictions = packed_all.neutral_parts_packed(valid_idx, runtime, device=device)
-        parts = np.concatenate([np.stack(pair, -1) for pair in predictions])
-        if not np.isfinite(parts).all():
-            raise ValueError("Non-finite validation predictions")
-        valid_y = np.repeat(packed_all.ys_np[valid_idx].astype(float), packed_all.lengths_np[valid_idx])
-        valid_live = packed_all.time_column(valid_idx, 1) > 0.5
-        del predictions
-        blend = fit_blend(parts[valid_live], valid_y[valid_live])
-        pregame_blend = fit_blend(
-            parts[~valid_live],
-            valid_y[~valid_live],
-            ridge=5e-2,
-            prior=(blend["neural"], blend["tree"]),
-        )
-        runtime.calibrator = {"blend": blend, "pregame_blend": pregame_blend}
-        z = np.concatenate(packed_all.neutral_packed(cal_idx, runtime, device=device))
+        def neural_side(check=None):
+            model = train_neural(
+                None, None, data, rng, d, layers, epochs, batch_size, device,
+                packed_train=packed_train, packed_valid=packed_valid, check=check,
+            )
+            return model, [
+                None if idx is None else _ScoredLogits(
+                    packed_all, model, idx,
+                    packed_all.neural_neutral_packed(idx, model, device=device, check=check),
+                )
+                for idx in (valid_idx, cal_idx, held_out)
+            ]
+
+        def tree_side(beside=None):
+            return _timed_trees(
+                None, None, tree_rng, trees,
+                packed_all=packed_all, train_idx=train_idx, valid_idx=valid_idx, beside=beside,
+            )
+
+        scored = False
+        try:
+            try:
+                # Every scored row is needed in float32 by the trees. Read those pages during the fit.
+                packed_all.warm(cal_idx, held_out)
+                if overlap:
+                    with _Beside(tree_side) as side:
+                        # Building rows and the training loop would fight over the interpreter lock.
+                        side.wait_ready()
+                        neural, neural_z = neural_side(side.check)
+                        booster, *took = side.result()
+                else:
+                    neural, neural_z = neural_side()
+                    booster, *took = tree_side()
+                trees_accepted(*took)
+            finally:
+                del packed_train, packed_valid
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+
+            runtime = Runtime(neural, booster)
+            runtime.role_prior = prior
+            runtime.held_out_neural = neural_z[2]
+            parts = np.stack(
+                packed_all.neutral_columns_packed(valid_idx, runtime, device=device, neural=neural_z[0]), -1
+            )
+            if not np.isfinite(parts).all():
+                raise ValueError("Non-finite validation predictions")
+            valid_y = np.repeat(packed_all.ys_np[valid_idx].astype(float), packed_all.lengths_np[valid_idx])
+            valid_live = packed_all.time_column(valid_idx, 1) > 0.5
+            blend = fit_blend(parts[valid_live], valid_y[valid_live])
+            pregame_blend = fit_blend(
+                parts[~valid_live],
+                valid_y[~valid_live],
+                ridge=5e-2,
+                prior=(blend["neural"], blend["tree"]),
+            )
+            runtime.calibrator = {"blend": blend, "pregame_blend": pregame_blend}
+            z = packed_all._neutral_flat(cal_idx, runtime, device, None, neural_z[1])
+            scored = held_out is not None
+        finally:
+            # The caller still scores the held-out games, and stops the reading after that.
+            if not scored:
+                packed_all.stop_warming()
         minute = packed_all.time_column(cal_idx, 0)
         cal_live = packed_all.time_column(cal_idx, 1) > 0.5
         cal_y = np.repeat(packed_all.ys_np[cal_idx].astype(float), packed_all.lengths_np[cal_idx])
@@ -2090,18 +2423,19 @@ def fit(
         prior = fit_role_prior(train)
         for game in games:
             assign_roles(game, prior)
-        overlap = device == "cuda" and torch.cuda.is_available() and len(train) >= 5_000
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train) >= OVERLAP_GAMES
         if overlap:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                tree_fut = pool.submit(train_trees, train, valid, tree_rng, trees)
+                tree_fut = pool.submit(_timed_trees, train, valid, tree_rng, trees)
                 neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
-                booster = tree_fut.result()
+                booster, *took = tree_fut.result()
         else:
             neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            booster = train_trees(train, valid, tree_rng, trees)
+            booster, *took = _timed_trees(train, valid, tree_rng, trees)
+        trees_accepted(*took)
         runtime = Runtime(neural, booster)
         runtime.role_prior = prior
         parts, valid_y, valid_live = blend_rows(runtime, valid, device)

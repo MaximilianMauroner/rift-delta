@@ -201,13 +201,26 @@ class Clock:
         start = time.monotonic()
         print(f"Starting {name}", flush=True)
         yield
+        self.add_detail(name, start, time.monotonic())
+
+    def add_detail(self, name, started, finished):
         record = {
             "name": name,
-            "startSec": start - self.start,
-            "wallSec": time.monotonic() - start,
+            "startSec": started - self.start,
+            "wallSec": finished - started,
         }
         self.report["details"].append(record)
         print(json.dumps(record), flush=True)
+
+    def measure_accepted(self, module, hook, name):
+        """Record what `hook(started, finished)` reports, for work timed on another thread."""
+        original = getattr(module, hook)
+
+        def record(started, finished):
+            original(started, finished)
+            self.add_detail(name, started, finished)
+
+        return patch.object(module, hook, record)
 
     def measure(self, module, method, name):
         original = getattr(module, method)

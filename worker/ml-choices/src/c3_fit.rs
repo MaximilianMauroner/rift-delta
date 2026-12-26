@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
@@ -24,6 +25,36 @@ use crate::pcg::grouped_folds_sorted_keys;
 use crate::solve::{Problem, SolveResult, solve_one};
 
 const CTRL_LEN: usize = 19;
+
+/// Cheap hasher for maps keyed by small integer codes, where SipHash dominated the grouping.
+/// Nothing may depend on these maps' iteration order.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(u64::from(v));
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn write_i64(&mut self, v: i64) {
+        self.write_u64(v as u64);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0.rotate_left(26)
+    }
+}
+
+type IdMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
 
 #[derive(Deserialize)]
 struct MetaInput {
@@ -1232,9 +1263,90 @@ fn interleave_options(
     (out, min_g, max_g)
 }
 
-/// Build a direct overlap-AIPW `Problem` for a pair of actions `(a_opt, b_opt)`.
+/// One comparison's rows, folds and cluster codes, before any `(n, p)` matrix exists.
+struct DirectPlan {
+    kept: Vec<(usize, f64, usize, DecisionPoint)>,
+    a_opt: usize,
+    inv_items: Vec<i64>,
+    folds: Vec<i32>,
+    match_codes: Vec<u32>,
+    player_codes: Vec<u32>,
+    pair_codes: Vec<u32>,
+}
+
+fn point_inventory<'a>(row: &'a ShardRow, dp: &'a DecisionPoint) -> &'a [i64] {
+    match dp {
+        DecisionPoint::Same => &row.inventory,
+        DecisionPoint::Fork { fork_bag, .. } => fork_bag,
+    }
+}
+
+fn point_z0(row: &ShardRow, dp: &DecisionPoint) -> f64 {
+    match dp {
+        DecisionPoint::Same => row.z0,
+        DecisionPoint::Fork { hist_idx, .. } => row.history[*hist_idx].z0,
+    }
+}
+
+impl DirectPlan {
+    fn n(&self) -> usize {
+        self.kept.len()
+    }
+
+    fn p(&self) -> usize {
+        CTRL_LEN + self.inv_items.len()
+    }
+
+    fn treated(&self, pos: usize) -> bool {
+        self.kept[pos].2 == self.a_opt
+    }
+
+    /// The dense FP64 problem for the native solver.
+    fn materialize(self, rows: &[ShardRow]) -> Problem {
+        let (n, p) = (self.n(), self.p());
+        let mut x = vec![0.0f64; n * p];
+        let mut t = Vec::with_capacity(n);
+        let mut y = Vec::with_capacity(n);
+        let mut z0 = Vec::with_capacity(n);
+        let mut w = Vec::with_capacity(n);
+        for (pos, (ri, wi, oi, dp)) in self.kept.iter().enumerate() {
+            let r = &rows[*ri];
+            x[pos * p..pos * p + CTRL_LEN].copy_from_slice(&row_controls(r, dp));
+            for item in point_inventory(r, dp) {
+                if let Ok(col) = self.inv_items.binary_search(item) {
+                    x[pos * p + CTRL_LEN + col] += 1.0;
+                }
+            }
+            t.push(if *oi == self.a_opt { 1.0 } else { 0.0 });
+            y.push(r.win as f64);
+            z0.push(point_z0(r, dp));
+            w.push(*wi);
+        }
+        Problem {
+            n,
+            p,
+            x,
+            t,
+            y,
+            z0,
+            w,
+            folds: self.folds,
+            match_codes: self.match_codes,
+            player_codes: self.player_codes,
+            pair_codes: self.pair_codes,
+        }
+    }
+}
+
+/// A comparison routed to the native solver (dense) or deferred to the GPU (row references).
+enum DirectWork {
+    Dense(Problem),
+    Deferred(DirectPlan),
+}
+
+/// Select and check the rows comparing a pair of actions `(a_opt, b_opt)`.
 #[allow(clippy::too_many_arguments)]
-fn build_direct_problem(
+fn plan_direct_problem(
     rows: &[ShardRow],
     subset: &[(usize, f64, usize)], // (row_idx, weight, opt_idx)
     a_opt: usize,
@@ -1244,8 +1356,8 @@ fn build_direct_problem(
     kit: &KitTable,
     match_rank: &[u32],
     player_code: &[u32],
-    traces: Option<&HashMap<usize, Vec<TraceStep>>>,
-) -> Option<Problem> {
+    traces: Option<&IdMap<usize, Vec<TraceStep>>>,
+) -> Option<DirectPlan> {
     let mut na = 0usize;
     let mut nb = 0usize;
     for &(_, _, oi) in subset {
@@ -1344,77 +1456,54 @@ fn build_direct_problem(
     // Collect sorted unique inventory item IDs.
     let mut inv_items: Vec<i64> = Vec::new();
     for (ri, _, _, dp) in &kept {
-        let inv: &[i64] = match dp {
-            DecisionPoint::Same => &rows[*ri].inventory,
-            DecisionPoint::Fork { fork_bag, .. } => fork_bag,
-        };
-        inv_items.extend_from_slice(inv);
-    }
-    inv_items.sort_unstable();
-    inv_items.dedup();
-    let n_inv = inv_items.len();
-    let p = CTRL_LEN + n_inv;
-
-    let mut x = vec![0.0f64; n * p];
-    let mut t = Vec::with_capacity(n);
-    let mut y = Vec::with_capacity(n);
-    let mut z0 = Vec::with_capacity(n);
-    let mut w = Vec::with_capacity(n);
-    let mut p_raw = Vec::with_capacity(n);
-
-    for (pos, (ri, wi, oi, dp)) in kept.iter().enumerate() {
-        let r = &rows[*ri];
-        let ctrl = row_controls(r, dp);
-        x[pos * p..pos * p + CTRL_LEN].copy_from_slice(&ctrl);
-        if n_inv > 0 {
-            let inv: &[i64] = match dp {
-                DecisionPoint::Same => &r.inventory,
-                DecisionPoint::Fork { fork_bag, .. } => fork_bag,
-            };
-            for &item in inv {
-                if let Ok(col) = inv_items.binary_search(&item) {
-                    x[pos * p + CTRL_LEN + col] += 1.0;
-                }
+        for &item in point_inventory(&rows[*ri], dp) {
+            if let Err(at) = inv_items.binary_search(&item) {
+                inv_items.insert(at, item);
             }
         }
-        t.push(if *oi == a_opt { 1.0 } else { 0.0 });
-        y.push(r.win as f64);
-        let z0_val = match dp {
-            DecisionPoint::Same => r.z0,
-            DecisionPoint::Fork { hist_idx, .. } => r.history[*hist_idx].z0,
-        };
-        z0.push(z0_val);
-        w.push(*wi);
-        p_raw.push(player_code[*ri]);
     }
 
     // Dense player_codes and pair_codes.
-    let mut p_map: HashMap<u32, u32> = HashMap::new();
+    let mut p_map: IdMap<u32, u32> = IdMap::default();
     let mut p_codes = Vec::with_capacity(n);
-    for pr in p_raw {
+    for (ri, _, _, _) in &kept {
         let next = p_map.len() as u32;
-        p_codes.push(*p_map.entry(pr).or_insert(next));
+        p_codes.push(*p_map.entry(player_code[*ri]).or_insert(next));
     }
-    let mut pair_map: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut pair_map: IdMap<(u32, u32), u32> = IdMap::default();
     let mut pair_codes = Vec::with_capacity(n);
     for (&mc, &pc) in m_codes.iter().zip(p_codes.iter()) {
         let next = pair_map.len() as u32;
         pair_codes.push(*pair_map.entry((mc, pc)).or_insert(next));
     }
 
-    Some(Problem {
-        n,
-        p,
-        x,
-        t,
-        y,
-        z0,
-        w,
+    Some(DirectPlan {
+        kept,
+        a_opt,
+        inv_items,
         folds,
         match_codes: m_codes,
         player_codes: p_codes,
         pair_codes,
     })
+}
+
+/// Each string's position among the sorted distinct strings.
+fn string_ranks<'a>(values: impl Iterator<Item = &'a str>) -> Vec<u32> {
+    let mut seen: HashMap<&str, u32> = HashMap::new();
+    let first: Vec<u32> = values
+        .map(|s| {
+            let next = seen.len() as u32;
+            *seen.entry(s).or_insert(next)
+        })
+        .collect();
+    let mut distinct: Vec<(&str, u32)> = seen.into_iter().collect();
+    distinct.sort_unstable();
+    let mut rank = vec![0u32; distinct.len()];
+    for (i, &(_, id)) in distinct.iter().enumerate() {
+        rank[id as usize] = i as u32;
+    }
+    first.into_iter().map(|id| rank[id as usize]).collect()
 }
 
 /// Qualified options in `subset`: distinct players (max weight per player) >= 40.
@@ -1423,7 +1512,7 @@ fn qualified_options(
     player_code: &[u32],
     n_options: usize,
 ) -> Vec<usize> {
-    let mut by_opt: Vec<HashMap<u32, f64>> = vec![HashMap::new(); n_options];
+    let mut by_opt: Vec<IdMap<u32, f64>> = vec![IdMap::default(); n_options];
     for &(ri, w, oi) in subset {
         let pc = player_code[ri];
         let entry = by_opt[oi].entry(pc).or_insert(0.0);
@@ -1441,94 +1530,123 @@ fn qualified_options(
     out
 }
 
-fn has_fold_support(prob: &Problem) -> bool {
-    let n = prob.n;
-    if n < 2 {
-        return false;
-    }
-    let mut max_fold = 0i32;
-    for i in 0..n {
-        if (prob.t[i] != 0.0 && prob.t[i] != 1.0)
-            || (prob.y[i] != 0.0 && prob.y[i] != 1.0)
-            || prob.folds[i] < 0
-        {
-            return false;
-        }
-        if prob.folds[i] > max_fold {
-            max_fold = prob.folds[i];
-        }
-    }
-    let n_folds = (max_fold as usize) + 1;
-    let mut cell_counts = vec![0u32; n_folds * 4];
-    for i in 0..n {
-        let f = prob.folds[i] as usize;
-        let c = (prob.t[i] as usize) * 2 + (prob.y[i] as usize);
-        cell_counts[f * 4 + c] += 1;
-    }
-    for c in 0..4 {
-        let mut distinct = 0usize;
-        for f in 0..n_folds {
-            if cell_counts[f * 4 + c] > 0 {
-                distinct += 1;
-            }
-        }
-        if distinct < 2 {
-            return false;
-        }
-    }
-    true
-}
+const GPU_PROBS_VERSION: u32 = 2;
 
-fn write_gpu_probs(path: &Path, probs: &[(u32, i64, usize, Problem)]) -> Result<()> {
-    let mut w = BufWriter::with_capacity(4 << 20, File::create(path)?);
+/// Write deferred comparisons as row references into one table of distinct decision states.
+///
+/// Comparisons of one champion share most of their rows, so a dense matrix per comparison
+/// repeats the same controls many times. Layout (little endian, no padding):
+///   "C3GP", version u32, count u32, states u32, controls u32, slots u32, codes u32
+///   controls f32[states * controls], win f32[states], z0 f32[states],
+///   inventory u16[states * slots]   (dense item code, `codes` marks an empty slot)
+///   per comparison: patch u32, champion i64, option u32, n u32, p u32, weighted u8,
+///     columns u16[p - controls]     (item code of each inventory column)
+///     states u32[n], treated f32[n], weight f32[n] if weighted,
+///     folds i32[n], match u32[n], player u32[n], pair u32[n]
+fn write_gpu_probs<W: Write>(
+    w: &mut W,
+    rows: &[ShardRow],
+    jobs: &[(u32, i64, DirectPlan)],
+) -> Result<()> {
+    // Unforked rows are shared. A forked state depends on the compared pair, so it stays separate.
+    let mut state_of_row = vec![u32::MAX; rows.len()];
+    let mut states: Vec<(usize, &DecisionPoint)> = Vec::new();
+    let mut refs: Vec<Vec<u32>> = Vec::with_capacity(jobs.len());
+    for (_, _, plan) in jobs {
+        let mut idx = Vec::with_capacity(plan.n());
+        for (ri, _, _, dp) in &plan.kept {
+            let next = u32::try_from(states.len()).context("too many decision states")?;
+            let shared = matches!(dp, DecisionPoint::Same);
+            if shared && state_of_row[*ri] != u32::MAX {
+                idx.push(state_of_row[*ri]);
+                continue;
+            }
+            if shared {
+                state_of_row[*ri] = next;
+            }
+            states.push((*ri, dp));
+            idx.push(next);
+        }
+        refs.push(idx);
+    }
+    let mut items: Vec<i64> = jobs
+        .iter()
+        .flat_map(|(_, _, plan)| plan.inv_items.iter().copied())
+        .collect();
+    items.sort_unstable();
+    items.dedup();
+    let empty = u16::try_from(items.len()).context("too many inventory items")?;
+    let code: HashMap<i64, u16> = items
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i as u16))
+        .collect();
+    let slots = states
+        .iter()
+        .map(|&(ri, dp)| point_inventory(&rows[ri], dp).len())
+        .max()
+        .unwrap_or(0);
+
     w.write_all(b"C3GP")?;
-    w.write_all(&1u32.to_le_bytes())?;
-    w.write_all(&(probs.len() as u32).to_le_bytes())?;
-    let mut f32_buf: Vec<u8> = Vec::new();
-    for (patch_idx, champ, a_opt, prob) in probs {
-        let weighted: u8 = if prob.w.iter().all(|&v| v == 1.0) {
-            0
-        } else {
-            1
-        };
+    for v in [
+        GPU_PROBS_VERSION,
+        jobs.len() as u32,
+        states.len() as u32,
+        CTRL_LEN as u32,
+        slots as u32,
+        items.len() as u32,
+    ] {
+        w.write_all(&v.to_le_bytes())?;
+    }
+    for &(ri, dp) in &states {
+        for v in row_controls(&rows[ri], dp) {
+            w.write_all(&(v as f32).to_le_bytes())?;
+        }
+    }
+    for &(ri, _) in &states {
+        w.write_all(&f32::from(rows[ri].win).to_le_bytes())?;
+    }
+    for &(ri, dp) in &states {
+        w.write_all(&(point_z0(&rows[ri], dp) as f32).to_le_bytes())?;
+    }
+    for &(ri, dp) in &states {
+        let inv = point_inventory(&rows[ri], dp);
+        for slot in 0..slots {
+            let v = inv.get(slot).map_or(empty, |id| code[id]);
+            w.write_all(&v.to_le_bytes())?;
+        }
+    }
+    for ((patch_idx, champ, plan), idx) in jobs.iter().zip(&refs) {
+        let weighted = plan.kept.iter().any(|k| k.1 != 1.0);
         w.write_all(&patch_idx.to_le_bytes())?;
         w.write_all(&champ.to_le_bytes())?;
-        w.write_all(&(*a_opt as u32).to_le_bytes())?;
-        w.write_all(&(prob.n as u32).to_le_bytes())?;
-        w.write_all(&(prob.p as u32).to_le_bytes())?;
-        w.write_all(&[weighted])?;
-        let mut write_f32s = |vals: &[f64]| -> Result<()> {
-            f32_buf.clear();
-            f32_buf.reserve(vals.len() * 4);
-            for &v in vals {
-                f32_buf.extend_from_slice(&(v as f32).to_le_bytes());
-            }
-            w.write_all(&f32_buf)?;
-            Ok(())
-        };
-        write_f32s(&prob.x)?;
-        write_f32s(&prob.t)?;
-        write_f32s(&prob.y)?;
-        write_f32s(&prob.z0)?;
-        if weighted != 0 {
-            write_f32s(&prob.w)?;
+        for v in [plan.a_opt, plan.n(), plan.p()] {
+            w.write_all(&(v as u32).to_le_bytes())?;
         }
-        f32_buf.clear();
-        f32_buf.reserve(prob.folds.len() * 4);
-        for &v in &prob.folds {
-            f32_buf.extend_from_slice(&v.to_le_bytes());
+        w.write_all(&[u8::from(weighted)])?;
+        for id in &plan.inv_items {
+            w.write_all(&code[id].to_le_bytes())?;
         }
-        w.write_all(&f32_buf)?;
-        for codes in [&prob.match_codes, &prob.player_codes, &prob.pair_codes] {
-            f32_buf.clear();
-            f32_buf.reserve(codes.len() * 4);
-            for &v in codes {
-                f32_buf.extend_from_slice(&v.to_le_bytes());
+        for v in idx {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        for pos in 0..plan.n() {
+            w.write_all(&f32::from(u8::from(plan.treated(pos))).to_le_bytes())?;
+        }
+        if weighted {
+            for k in &plan.kept {
+                w.write_all(&(k.1 as f32).to_le_bytes())?;
             }
-            w.write_all(&f32_buf)?;
+        }
+        for v in &plan.folds {
+            w.write_all(&v.to_le_bytes())?;
+        }
+        for codes in [&plan.match_codes, &plan.player_codes, &plan.pair_codes] {
+            for v in codes {
+                w.write_all(&v.to_le_bytes())?;
+            }
         }
     }
-    w.flush()?;
     Ok(())
 }
 
@@ -1572,18 +1690,7 @@ pub fn run_fit_shard(
     let n_rows = rows.len();
 
     // Global per-shard rank-preserving match_rank and player_code and patch_idx.
-    let mut uniq_matches: Vec<&str> = rows.iter().map(|r| r.match_id.as_str()).collect();
-    uniq_matches.sort_unstable();
-    uniq_matches.dedup();
-    let match_map: HashMap<&str, u32> = uniq_matches
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| (s, i as u32))
-        .collect();
-    let match_rank: Vec<u32> = rows
-        .iter()
-        .map(|r| match_map[r.match_id.as_str()])
-        .collect();
+    let match_rank = string_ranks(rows.iter().map(|r| r.match_id.as_str()));
 
     let mut player_map: HashMap<&str, u32> = HashMap::new();
     let mut player_code = Vec::with_capacity(n_rows);
@@ -1593,17 +1700,35 @@ pub fn run_fit_shard(
     }
 
     let mut patch_list: Vec<String> = Vec::new();
-    let mut patch_to_idx: HashMap<String, u16> = HashMap::new();
-    let mut by_patch: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut rows_of_patch: Vec<Vec<usize>> = Vec::new();
+    let mut row_patch_idx: Vec<u16> = Vec::with_capacity(n_rows);
     for (i, r) in rows.iter().enumerate() {
-        if !patch_to_idx.contains_key(&r.patch) {
-            let idx = patch_list.len() as u16;
-            patch_to_idx.insert(r.patch.clone(), idx);
+        let known = patch_list.iter().position(|p| *p == r.patch);
+        let idx = known.unwrap_or_else(|| {
             patch_list.push(r.patch.clone());
-        }
-        by_patch.entry(r.patch.clone()).or_default().push(i);
+            rows_of_patch.push(Vec::new());
+            patch_list.len() - 1
+        });
+        rows_of_patch[idx].push(i);
+        row_patch_idx.push(idx as u16);
     }
-    let row_patch_idx: Vec<u16> = rows.iter().map(|r| patch_to_idx[&r.patch]).collect();
+    let by_patch: BTreeMap<String, Vec<usize>> =
+        patch_list.iter().cloned().zip(rows_of_patch).collect();
+
+    // Distinct actions of the shard, so grouping by action needs no list hashing.
+    let mut actions: Vec<&[i64]> = Vec::new();
+    let mut action_map: HashMap<&[i64], u32> = HashMap::new();
+    let row_action: Vec<u32> = rows
+        .iter()
+        .map(|r| {
+            *action_map.entry(r.action.as_slice()).or_insert_with(|| {
+                actions.push(r.action.as_slice());
+                actions.len() as u32 - 1
+            })
+        })
+        .collect();
+    let t_index = t_start.elapsed().as_secs_f64() - t_read;
+    let mut t_group = 0.0f64;
 
     let rayon_pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads.max(1))
@@ -1612,12 +1737,13 @@ pub fn run_fit_shard(
     let mut bin_file = BufWriter::with_capacity(1 << 20, File::create(out_bin)?);
     let mut bin_offset: u64 = 0;
     let defer_gpu = probs_bin.is_some();
-    let mut deferred_gpu_probs: Vec<(u32, i64, usize, Problem)> = Vec::new();
+    let mut deferred_gpu_probs: Vec<(u32, i64, DirectPlan)> = Vec::new();
 
     let mut patch_outputs: Vec<Value> = Vec::with_capacity(by_patch.len());
     let patches_sorted: Vec<String> = by_patch.keys().cloned().collect();
 
     for patch in patches_sorted {
+        let tg0 = std::time::Instant::now();
         let own_indices = &by_patch[&patch];
         let kit = kits
             .get(&patch)
@@ -1632,19 +1758,20 @@ pub fn run_fit_shard(
         }
 
         // pooled_rows: ref = most common action in own (encounter-order tiebreak).
-        let mut own_counts: HashMap<&[i64], (usize, usize)> = HashMap::new();
+        let mut own_counts: Vec<(usize, usize)> = vec![(0, 0); actions.len()];
         for (seq, &ri) in own_indices.iter().enumerate() {
-            let a = rows[ri].action.as_slice();
-            own_counts
-                .entry(a)
-                .and_modify(|e| e.0 += 1)
-                .or_insert((1, seq));
+            let e = &mut own_counts[row_action[ri] as usize];
+            if e.0 == 0 {
+                e.1 = seq;
+            }
+            e.0 += 1;
         }
-        let own_ref: Vec<i64> = own_counts
+        let own_ref: &[i64] = own_counts
             .iter()
-            .max_by(|a, b| a.1.0.cmp(&b.1.0).then_with(|| b.1.1.cmp(&a.1.1)))
-            .map(|(k, _)| k.to_vec())
-            .unwrap_or_default();
+            .enumerate()
+            .filter(|(_, e)| e.0 > 0)
+            .max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+            .map_or(&[], |(a, _)| actions[a]);
 
         let item_k = is_item_kind(kind);
         let mut group: Vec<(usize, f64)> =
@@ -1652,50 +1779,58 @@ pub fn run_fit_shard(
         for &ri in own_indices {
             group.push((ri, 1.0));
         }
+        // A weight depends only on the source patch, the champion and (for items) the action.
+        let mut weights: IdMap<(u32, i64, u32), f64> = IdMap::default();
         let mut items_buf: Vec<i64> = Vec::new();
         for &ri in &earlier_indices {
             let r = &rows[ri];
-            items_buf.clear();
-            if item_k {
-                items_buf.extend_from_slice(&r.action);
-                items_buf.extend_from_slice(&own_ref);
-            }
-            let w = pool.weight(&r.patch, &patch, r.champion, &items_buf);
+            let act = if item_k { row_action[ri] } else { 0 };
+            let w = *weights
+                .entry((u32::from(row_patch_idx[ri]), r.champion, act))
+                .or_insert_with(|| {
+                    items_buf.clear();
+                    if item_k {
+                        items_buf.extend_from_slice(&r.action);
+                        items_buf.extend_from_slice(own_ref);
+                    }
+                    pool.weight(&r.patch, &patch, r.champion, &items_buf)
+                });
             if w > 0.0 {
                 group.push((ri, w));
             }
         }
 
         // Compute mass, current, and exact Python-ordered options.
-        let mut mass_map: HashMap<Vec<i64>, (f64, usize)> = HashMap::new();
+        let mut opt_of_action = vec![usize::MAX; actions.len()];
+        let mut mass: Vec<(u32, f64)> = Vec::new(); // in order of first appearance
         for &(ri, w) in &group {
-            let len = mass_map.len();
-            let entry = mass_map
-                .entry(rows[ri].action.clone())
-                .or_insert((0.0, len));
-            entry.0 += w;
+            let slot = &mut opt_of_action[row_action[ri] as usize];
+            if *slot == usize::MAX {
+                *slot = mass.len();
+                mass.push((row_action[ri], 0.0));
+            }
+            mass[*slot].1 += w;
         }
-        let mut opt_sort: Vec<(usize, f64, usize, Vec<i64>)> = mass_map
+        let mut opt_sort: Vec<(usize, f64, usize, u32)> = mass
             .into_iter()
-            .map(|(act, (m, seen))| {
-                let cur = own_counts.get(act.as_slice()).map_or(0, |x| x.0);
-                (cur, m, seen, act)
-            })
+            .enumerate()
+            .map(|(seen, (act, m))| (own_counts[act as usize].0, m, seen, act))
             .collect();
         opt_sort.sort_by(|a, b| {
             b.0.cmp(&a.0)
                 .then_with(|| b.1.total_cmp(&a.1))
                 .then_with(|| a.2.cmp(&b.2))
         });
-        let options: Vec<Vec<i64>> = opt_sort.iter().map(|x| x.3.clone()).collect();
-        let opt_to_idx: HashMap<&[i64], usize> = options
+        let options: Vec<Vec<i64>> = opt_sort
             .iter()
-            .enumerate()
-            .map(|(i, a)| (a.as_slice(), i))
+            .map(|x| actions[x.3 as usize].to_vec())
             .collect();
+        for (i, x) in opt_sort.iter().enumerate() {
+            opt_of_action[x.3 as usize] = i;
+        }
         let group_opt: Vec<(usize, f64, usize)> = group
             .iter()
-            .map(|&(ri, w)| (ri, w, opt_to_idx[rows[ri].action.as_slice()]))
+            .map(|&(ri, w)| (ri, w, opt_of_action[row_action[ri] as usize]))
             .collect();
 
         let top_cur = opt_sort.first().map_or(0, |x| x.0);
@@ -1703,9 +1838,10 @@ pub fn run_fit_shard(
         let pooled_rows_cnt = group.len() - own_indices.len();
         let pooled_weight: f64 = group.iter().map(|x| x.1).sum::<f64>() - own_indices.len() as f64;
 
+        t_group += tg0.elapsed().as_secs_f64();
         // Precompute legendary history traces in parallel ONCE per unique row in group!
         let ts0 = std::time::Instant::now();
-        let traces_map: Option<HashMap<usize, Vec<TraceStep>>> = if kind == "legendary" {
+        let traces_map: Option<IdMap<usize, Vec<TraceStep>>> = if kind == "legendary" {
             let unique_ris: Vec<usize> = group.iter().map(|&(ri, _)| ri).collect();
             let pairs: Vec<(usize, Vec<TraceStep>)> = rayon_pool.install(|| {
                 unique_ris
@@ -1721,6 +1857,7 @@ pub fn run_fit_shard(
         t_trace += ts0.elapsed().as_secs_f64();
 
         // 1. Direct comparisons across all champions present in own.
+        let tj0 = std::time::Instant::now();
         let mut own_by_champ: HashMap<i64, Vec<usize>> = HashMap::new();
         for &ri in own_indices {
             own_by_champ.entry(rows[ri].champion).or_default().push(ri);
@@ -1734,18 +1871,19 @@ pub fn run_fit_shard(
         }
 
         let mut champ_meta: BTreeMap<i64, (usize, f64)> = BTreeMap::new();
-        struct DirectJob {
+        struct ChampRows<'a> {
             champ: i64,
-            a_opt: usize,
             ref_opt: usize,
-            subset: Vec<(usize, f64, usize)>,
+            sample: &'a [(usize, f64, usize)],
+            by_act: BTreeMap<usize, Vec<usize>>,
         }
-        let mut direct_jobs: Vec<DirectJob> = Vec::new();
+        let mut champ_rows: Vec<ChampRows> = Vec::new();
+        let mut direct_jobs: Vec<(usize, usize)> = Vec::new(); // (champ_rows index, option)
         for (c, sample) in &grp_by_champ {
             let own_c = &own_by_champ[c];
             let mut c_counts: HashMap<usize, (usize, usize)> = HashMap::new();
             for (seq, &ri) in own_c.iter().enumerate() {
-                let oi = opt_to_idx[rows[ri].action.as_slice()];
+                let oi = opt_of_action[row_action[ri] as usize];
                 c_counts
                     .entry(oi)
                     .and_modify(|e| e.0 += 1)
@@ -1765,50 +1903,59 @@ pub fn run_fit_shard(
             if nref < 2 {
                 continue;
             }
-            let ref_positions = &by_act[&ref_opt];
             for (&a_opt, a_positions) in &by_act {
                 let na = a_positions.len();
                 if a_opt == ref_opt || na < 2 || na + nref < 10 {
                     continue;
                 }
-                let mut pos_merged = Vec::with_capacity(na + nref);
-                pos_merged.extend_from_slice(a_positions);
-                pos_merged.extend_from_slice(ref_positions);
-                pos_merged.sort_unstable();
-
-                let mut cmp_items = Vec::new();
-                if item_k {
-                    cmp_items.extend_from_slice(&options[a_opt]);
-                    cmp_items.extend_from_slice(&options[ref_opt]);
-                }
-                let mut pair_sub = Vec::with_capacity(pos_merged.len());
-                for p_idx in pos_merged {
-                    let (ri, w, oi) = sample[p_idx];
-                    if rows[ri].patch == patch
-                        || pool.weight(&rows[ri].patch, &patch, *c, &cmp_items) > 0.0
-                    {
-                        pair_sub.push((ri, w, oi));
-                    }
-                }
-                direct_jobs.push(DirectJob {
-                    champ: *c,
-                    a_opt,
-                    ref_opt,
-                    subset: pair_sub,
-                });
+                direct_jobs.push((champ_rows.len(), a_opt));
             }
+            champ_rows.push(ChampRows {
+                champ: *c,
+                ref_opt,
+                sample,
+                by_act,
+            });
         }
+        // Both options' rows in sample order, without those the pair's own items rule out.
+        let pair_subset = |cr: &ChampRows, a_opt: usize| -> Vec<(usize, f64, usize)> {
+            let (mut a, mut b) = (&cr.by_act[&a_opt][..], &cr.by_act[&cr.ref_opt][..]);
+            let mut cmp_items = Vec::new();
+            if item_k {
+                cmp_items.extend_from_slice(&options[a_opt]);
+                cmp_items.extend_from_slice(&options[cr.ref_opt]);
+            }
+            let mut usable: Vec<Option<bool>> = vec![None; patch_list.len()];
+            let mut out = Vec::with_capacity(a.len() + b.len());
+            while !a.is_empty() || !b.is_empty() {
+                let from_a = b.is_empty() || (!a.is_empty() && a[0] < b[0]);
+                let side = if from_a { &mut a } else { &mut b };
+                let entry = cr.sample[side[0]];
+                *side = &side[1..];
+                let src = row_patch_idx[entry.0] as usize;
+                let keep = *usable[src].get_or_insert_with(|| {
+                    patch_list[src] == patch
+                        || pool.weight(&patch_list[src], &patch, cr.champ, &cmp_items) > 0.0
+                });
+                if keep {
+                    out.push(entry);
+                }
+            }
+            out
+        };
+        t_group += tj0.elapsed().as_secs_f64();
 
         let tb0 = std::time::Instant::now();
-        let built_probs: Vec<(i64, usize, usize, Problem)> = rayon_pool.install(|| {
+        let built_probs: Vec<(i64, usize, usize, DirectWork)> = rayon_pool.install(|| {
             direct_jobs
                 .into_par_iter()
-                .filter_map(|job| {
-                    let prob = build_direct_problem(
+                .filter_map(|(champ, a_opt)| {
+                    let cr = &champ_rows[champ];
+                    let plan = plan_direct_problem(
                         &rows,
-                        &job.subset,
-                        job.a_opt,
-                        job.ref_opt,
+                        &pair_subset(cr, a_opt),
+                        a_opt,
+                        cr.ref_opt,
                         &options,
                         kind,
                         kit,
@@ -1816,40 +1963,42 @@ pub fn run_fit_shard(
                         &player_code,
                         traces_map.as_ref(),
                     )?;
-                    Some((job.champ, job.a_opt, job.ref_opt, prob))
+                    let work = if defer_gpu && plan.n() >= gpu_min_n {
+                        DirectWork::Deferred(plan)
+                    } else {
+                        DirectWork::Dense(plan.materialize(&rows))
+                    };
+                    Some((cr.champ, a_opt, cr.ref_opt, work))
                 })
                 .collect()
         });
         t_build += tb0.elapsed().as_secs_f64();
         n_direct_probs += built_probs.len();
         for (_, _, _, pr) in &built_probs {
-            sum_n += pr.n;
-            sum_p += pr.p;
-            if pr.p > max_p {
-                max_p = pr.p;
-            }
+            let (n, p) = match pr {
+                DirectWork::Dense(pr) => (pr.n, pr.p),
+                DirectWork::Deferred(plan) => (plan.n(), plan.p()),
+            };
+            sum_n += n;
+            sum_p += p;
+            max_p = max_p.max(p);
         }
         let tsv0 = std::time::Instant::now();
         let cur_patch_out_idx = patch_outputs.len() as u32;
         let mut solved_pairs_for_runes: Vec<(i64, usize, usize)> = Vec::new();
-        let cpu_probs: Vec<(i64, usize, usize, Problem)> = if defer_gpu {
-            let mut keep_cpu = Vec::new();
-            for (champ, a_opt, ref_opt, prob) in built_probs {
-                if prob.n >= gpu_min_n {
-                    if has_fold_support(&prob) {
-                        if kind == "runes" {
-                            solved_pairs_for_runes.push((champ, a_opt, ref_opt));
-                        }
-                        deferred_gpu_probs.push((cur_patch_out_idx, champ, a_opt, prob));
+        let mut cpu_probs: Vec<(i64, usize, usize, Problem)> = Vec::new();
+        for (champ, a_opt, ref_opt, work) in built_probs {
+            match work {
+                DirectWork::Dense(prob) => cpu_probs.push((champ, a_opt, ref_opt, prob)),
+                // Planning already required every (arm, outcome) in at least two folds.
+                DirectWork::Deferred(plan) => {
+                    if kind == "runes" {
+                        solved_pairs_for_runes.push((champ, a_opt, ref_opt));
                     }
-                } else {
-                    keep_cpu.push((champ, a_opt, ref_opt, prob));
+                    deferred_gpu_probs.push((cur_patch_out_idx, champ, plan));
                 }
             }
-            keep_cpu
-        } else {
-            built_probs
-        };
+        }
         let direct_solved: Vec<(i64, usize, usize, SolveResult)> = rayon_pool.install(|| {
             cpu_probs
                 .into_par_iter()
@@ -1894,7 +2043,7 @@ pub fn run_fit_shard(
         let mut rune_cells_json: Map<String, Value> = Map::new();
         if kind == "runes" && !solved_pairs_for_runes.is_empty() {
             type RuneEntries = Vec<(usize, f64, usize)>;
-            let mut by_co: HashMap<(i64, i64), RuneEntries> = HashMap::new();
+            let mut by_co: IdMap<(i64, i64), RuneEntries> = IdMap::default();
             for &entry in &group_opt {
                 let r = &rows[entry.0];
                 by_co
@@ -1934,7 +2083,7 @@ pub fn run_fit_shard(
                         .into_par_iter()
                         .filter_map(|(a, b, c, o)| {
                             let grp = &by_co[&(c, o)];
-                            let prob = build_direct_problem(
+                            let plan = plan_direct_problem(
                                 &rows,
                                 grp,
                                 a,
@@ -1946,7 +2095,7 @@ pub fn run_fit_shard(
                                 &player_code,
                                 None,
                             )?;
-                            let res = solve_one(&prob);
+                            let res = solve_one(&plan.materialize(&rows));
                             (res.ok != 0 && res.se.is_finite() && res.se > 0.0)
                                 .then_some((a, b, c, o, res))
                         })
@@ -2323,7 +2472,9 @@ pub fn run_fit_shard(
 
     bin_file.flush()?;
     if let Some(p_path) = probs_bin {
-        write_gpu_probs(p_path, &deferred_gpu_probs)?;
+        let mut w = BufWriter::with_capacity(4 << 20, File::create(p_path)?);
+        write_gpu_probs(&mut w, &rows, &deferred_gpu_probs)?;
+        w.flush()?;
     }
     let out_doc = json!({
         "patches": patch_list,
@@ -2334,9 +2485,199 @@ pub fn run_fit_shard(
         let avg_n = sum_n / n_direct_probs.max(1);
         let avg_p = sum_p / n_direct_probs.max(1);
         eprintln!(
-            "[c3-prof] {role}/{kind}/{slot} rows={n_rows} probs={n_direct_probs} avg_n={avg_n} avg_p={avg_p} max_p={max_p} | read={t_read:.2}s trace={t_trace:.2}s build={t_build:.2}s solve={t_solve:.2}s rune={t_rune:.2}s folds={t_folds:.2}s total={:.2}s",
+            "[c3-prof] {role}/{kind}/{slot} rows={n_rows} probs={n_direct_probs} avg_n={avg_n} avg_p={avg_p} max_p={max_p} | read={t_read:.2}s index={t_index:.2}s group={t_group:.2}s trace={t_trace:.2}s build={t_build:.2}s solve={t_solve:.2}s rune={t_rune:.2}s folds={t_folds:.2}s total={:.2}s",
             t_start.elapsed().as_secs_f64()
         );
     }
+    // The process ends here; freeing millions of small row buffers first is wasted time.
+    std::mem::forget(rows);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(i: i64, inventory: &[i64]) -> ShardRow {
+        ShardRow {
+            match_id: format!("m{i}"),
+            player: format!("p{}", i % 7),
+            champion: 3,
+            opponent: 4,
+            patch: "1.1".into(),
+            win: (i % 2) as u8,
+            action: vec![10 + i % 2],
+            ts: 60_000 * i,
+            available_gold: 1000 + i,
+            inventory_gold: 17 * i,
+            component_gold: i,
+            gold_exact: true,
+            inventory: inventory.to_vec(),
+            kills: i,
+            plates: 0,
+            monsters: 1,
+            lead: -5 * i,
+            ahead: 4,
+            damage_code: (i % 3) as u8,
+            enemy: [0.1 * i as f64, 0.2, 0.3],
+            ally: [0.4, 0.5, 0.6],
+            z0: 0.01 * i as f64,
+            skill: 0.7,
+            ahead_gold: 0,
+            history: vec![HistRow {
+                action0: 9,
+                ts: 30_000 * i,
+                available_gold: 500,
+                inventory_gold: 300,
+                component_gold: 200,
+                inventory: vec![],
+                kills: 0,
+                plates: 0,
+                monsters: 0,
+                lead: 9,
+                ahead: 4,
+                damage_code: 2,
+                enemy: [1.0; 3],
+                ally: [2.0; 3],
+                z0: -0.3,
+                skill: 0.2,
+                ahead_gold: 0,
+            }],
+        }
+    }
+
+    struct Reader<'a>(&'a [u8]);
+    impl Reader<'_> {
+        fn take<const N: usize>(&mut self) -> [u8; N] {
+            let (head, tail) = self.0.split_at(N);
+            self.0 = tail;
+            head.try_into().unwrap()
+        }
+        fn u32(&mut self) -> usize {
+            u32::from_le_bytes(self.take()) as usize
+        }
+        fn u16(&mut self) -> usize {
+            u16::from_le_bytes(self.take()) as usize
+        }
+        fn f32s(&mut self, n: usize) -> Vec<f32> {
+            (0..n).map(|_| f32::from_le_bytes(self.take())).collect()
+        }
+        fn u32s(&mut self, n: usize) -> Vec<u32> {
+            (0..n).map(|_| u32::from_le_bytes(self.take())).collect()
+        }
+    }
+
+    #[test]
+    fn string_ranks_follow_sorted_distinct_order() {
+        let ids = ["b", "a", "c10", "b", "c2", "a"];
+        assert_eq!(string_ranks(ids.into_iter()), [1, 0, 2, 1, 3, 0]);
+    }
+
+    /// Decoding the shared states must give the exact dense problem, including repeated
+    /// items, forked states and case weights.
+    #[test]
+    fn shared_states_reproduce_every_dense_problem() {
+        let rows: Vec<ShardRow> = (0..12)
+            .map(|i| row(i, [[7, 7, 5].as_slice(), &[], &[8]][i as usize % 3]))
+            .collect();
+        let plan = |ids: &[usize], fork: Option<usize>, weight: f64| {
+            let kept: Vec<_> = ids
+                .iter()
+                .map(|&ri| {
+                    let dp = if Some(ri) == fork {
+                        DecisionPoint::Fork {
+                            hist_idx: 0,
+                            fork_bag: vec![6, 7],
+                            fork_cash: 321,
+                        }
+                    } else {
+                        DecisionPoint::Same
+                    };
+                    (ri, if ri == 1 { weight } else { 1.0 }, ri % 2, dp)
+                })
+                .collect();
+            let mut inv_items: Vec<i64> = kept
+                .iter()
+                .flat_map(|(ri, _, _, dp)| point_inventory(&rows[*ri], dp).to_vec())
+                .collect();
+            inv_items.sort_unstable();
+            inv_items.dedup();
+            let codes: Vec<u32> = (0..ids.len() as u32).collect();
+            DirectPlan {
+                kept,
+                a_opt: 1,
+                inv_items,
+                folds: codes.iter().map(|&c| c as i32 % 5).collect(),
+                match_codes: codes.clone(),
+                player_codes: codes.iter().map(|c| c % 3).collect(),
+                pair_codes: codes,
+            }
+        };
+        let make = || {
+            vec![
+                (0u32, 3i64, plan(&[0, 1, 2, 5, 9], None, 1.0)),
+                (0, 3, plan(&[1, 2, 5, 10], Some(5), 0.5)),
+                (1, 8, plan(&[1, 4, 7], None, 1.0)), // no inventory columns
+            ]
+        };
+        let mut bytes = Vec::new();
+        write_gpu_probs(&mut bytes, &rows, &make()).unwrap();
+        let mut r = Reader(&bytes);
+        assert_eq!(&r.take::<4>(), b"C3GP");
+        assert_eq!(r.u32() as u32, GPU_PROBS_VERSION);
+        let (count, states, ctrl, slots, n_codes) = (r.u32(), r.u32(), r.u32(), r.u32(), r.u32());
+        // Rows 0, 1, 2, 5, 9, 10, 4, 7 once each, plus one fork of row 5.
+        assert_eq!(
+            (count, states, ctrl, slots, n_codes),
+            (3, 9, CTRL_LEN, 3, 4)
+        );
+        let controls = r.f32s(states * ctrl);
+        let win = r.f32s(states);
+        let z0 = r.f32s(states);
+        let inventory: Vec<usize> = (0..states * slots).map(|_| r.u16()).collect();
+        for (patch, champ, plan) in make() {
+            let dense = plan.materialize(&rows);
+            assert_eq!(r.u32() as u32, patch);
+            assert_eq!(i64::from_le_bytes(r.take()), champ);
+            assert_eq!(r.u32(), 1);
+            let (n, p) = (r.u32(), r.u32());
+            assert_eq!((n, p), (dense.n, dense.p));
+            let weighted = r.take::<1>()[0] == 1;
+            assert_eq!(weighted, dense.w.iter().any(|&v| v != 1.0));
+            let columns: Vec<usize> = (0..p - ctrl).map(|_| r.u16()).collect();
+            let idx = r.u32s(n);
+            let treated = r.f32s(n);
+            let weight = if weighted { r.f32s(n) } else { vec![1.0; n] };
+            let folds: Vec<i32> = r.u32s(n).into_iter().map(|v| v as i32).collect();
+            assert_eq!(folds, dense.folds);
+            assert_eq!(r.u32s(n), dense.match_codes);
+            assert_eq!(r.u32s(n), dense.player_codes);
+            assert_eq!(r.u32s(n), dense.pair_codes);
+            for (i, &s) in idx.iter().enumerate() {
+                let s = s as usize;
+                let mut x = controls[s * ctrl..(s + 1) * ctrl].to_vec();
+                x.resize(p, 0.0);
+                for &c in &inventory[s * slots..(s + 1) * slots] {
+                    if c != n_codes {
+                        x[ctrl + columns.iter().position(|&v| v == c).unwrap()] += 1.0;
+                    }
+                }
+                let want: Vec<f32> = dense.x[i * p..(i + 1) * p]
+                    .iter()
+                    .map(|&v| v as f32)
+                    .collect();
+                assert_eq!(x, want);
+                assert_eq!(
+                    (win[s], z0[s], treated[i], weight[i]),
+                    (
+                        dense.y[i] as f32,
+                        dense.z0[i] as f32,
+                        dense.t[i] as f32,
+                        dense.w[i] as f32
+                    )
+                );
+            }
+        }
+        assert!(r.0.is_empty());
+    }
 }
