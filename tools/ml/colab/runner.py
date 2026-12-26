@@ -32,7 +32,8 @@ Lessons encoded here:
 * Cost: `colab stop -s <session>` runs on success, on any error and on SIGINT, SIGTERM or
   SIGHUP (try/finally plus signal handlers). --keep-session disables this. A session that holds
   a finished stage without a verified download in --out is never stopped. It keeps billing, and
-  the last lines say so and give the command that stops it.
+  the last lines say so and give the command that stops it. Attaching without --resume refuses
+  to launch such a stage again, because that deletes its result.
 
 Colab CLI assumptions (checked against colab 0.8.1 on this machine; override with --colab):
 `colab new -s NAME --gpu GPU [--high-mem]`, `colab stop -s NAME`, `colab exec -s NAME
@@ -317,7 +318,10 @@ class Runner:
         self.started = False
         self.stopped = False
         self.heartbeat = None
-        self.unsaved = set()  # Stages the VM may have finished that --out does not hold.
+        # Stages the VM may have finished that --out does not hold. A name leaves this set only
+        # when its download is verified, or while the stage is `awaited` instead.
+        self.unsaved = set()
+        self.awaited = None  # The stage at work. `stop_session` asks once more how it ended.
         self.ending = "no session was opened"
         if args.attach:  # Until `run` attaches.
             self.ending = f"session {args.session} was not touched; if it still runs, it is billing"
@@ -506,9 +510,11 @@ class Runner:
     def tarball(self, stage):
         return self.out / f"{stage['name']}.tar.gz"
 
+    def digest_path(self, stage):
+        return self.out / f"{stage['name']}.tar.gz.sha256"
+
     def downloaded(self, stage):
-        path = self.tarball(stage)
-        digest = path.with_name(path.name + ".sha256")
+        path, digest = self.tarball(stage), self.digest_path(stage)
         if not (path.exists() and digest.exists()):
             return False
         if sha256(path) != digest.read_text().split()[0]:
@@ -572,7 +578,8 @@ class Runner:
 
     def wait(self, stage):
         name = stage["name"]
-        self.unsaved.discard(name)  # A stage that is still at work holds no result to save.
+        self.unsaved.discard(name)
+        self.awaited = name
         failures, began = 0, time.monotonic()
         absent = 0
         while True:
@@ -581,12 +588,12 @@ class Runner:
                 failures += 1
                 log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
                 if failures >= self.args.max_poll_failures:
-                    self.unsaved.add(name)  # It may have finished in the meantime.
                     raise StageFailed(f"{name}: lost contact with the session")
             else:
                 failures = 0
                 kind, code = state
                 if kind == "exit":
+                    self.awaited = None
                     if code:
                         self.call(
                             self.ssh(self.in_root(f"tail -n 60 .runner/{name}.log")), check=False
@@ -606,8 +613,8 @@ class Runner:
         """Save what an attached VM already finished. Returns the stages left to launch.
 
         This comes before every check, upload and setup line: none of them is needed to download
-        a result, and a failed one ends the session. Without --resume nothing is downloaded, but
-        `unsaved` still keeps a finished stage from being lost."""
+        a result, and a failed one ends the session. Without --resume nothing is downloaded, and a
+        requested stage that is at work or finished but not saved ends the run here."""
         if self.dry:
             if self.args.resume:
                 self.show("download each stage the VM has finished; wait for one still running")
@@ -616,9 +623,15 @@ class Runner:
         states = {name: self.known_status(name) for name in sorted(self.unsaved)}
         self.unsaved = {n for n, state in states.items() if state in (("exit", 0), RUNNING)}
         if not self.args.resume:
-            for stage in todo:
-                if states.get(stage["name"]) == RUNNING:
-                    raise StageFailed(f"{stage['name']} still runs there; pass --resume to await it")
+            for name in (s["name"] for s in todo):
+                if states.get(name) == RUNNING:
+                    raise StageFailed(f"{name} still runs there; pass --resume to await it")
+                if name in self.unsaved:
+                    raise StageFailed(
+                        f"{name} is finished there, and running it again would delete the only copy. "
+                        "Pass --resume to download it. To run it again on purpose, use a new session "
+                        "or another --remote-root"
+                    )
             return todo
         for state in (("exit", 0), RUNNING):  # Finished work first; a running stage takes hours.
             for stage in [s for s in todo if states[s["name"]] == state]:
@@ -647,8 +660,9 @@ class Runner:
         name = stage["name"]
         log(f"{name}: launching")
         self.record(name, "running")
-        self.unsaved.discard(name)  # The launch deletes an earlier result.
-        self.launch(stage)
+        self.launch(stage)  # Deletes an earlier result, which is saved: see `fetch_finished`.
+        if not self.dry:  # And an older download no longer stands for this stage.
+            self.digest_path(stage).unlink(missing_ok=True)
         if self.dry:
             self.show(
                 f"every {self.args.poll_s:g}s until .runner/{name}.exit exists: "
@@ -680,7 +694,7 @@ class Runner:
                     raise StageFailed(f"{stage['name']}: download failed: {error}") from error
                 time.sleep(min(30, self.args.poll_s))
         os.replace(part, path)
-        path.with_name(path.name + ".sha256").write_text(f"{sha256(path)}  {path.name}\n")
+        self.digest_path(stage).write_text(f"{sha256(path)}  {path.name}\n")
         self.unsaved.discard(stage["name"])
         self.record(stage["name"], "downloaded")
         log(f"{stage['name']}: saved {path} ({path.stat().st_size} bytes)")
@@ -696,6 +710,9 @@ class Runner:
         if self.stopped or not self.started:
             return
         self.stopped = True
+        # Since the last poll it may have finished. No answer counts as finished.
+        if self.awaited and self.status(self.awaited) in (("exit", 0), None):
+            self.unsaved.add(self.awaited)
         session, stop = self.args.session, shlex.join(self.colab("stop"))
         if self.unsaved and not self.dry:
             names = ", ".join(sorted(self.unsaved))
