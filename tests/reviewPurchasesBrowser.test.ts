@@ -30,10 +30,10 @@ test('the replay selector sends the recorded ID even at the same second with the
     return route.fulfill({ json: { ...review, simulation } })
   })
   await page.goto('http://127.0.0.1:' + address.port + '/coach/review')
-  const select = page.getByLabel('Change', { exact: true })
+  const select = page.getByRole('combobox', { name: 'Change', exact: true })
   for (const [index, purchase] of player.purchases.entries()) {
     await select.selectOption(String(index))
-    await page.getByLabel('Replace with', { exact: true }).selectOption('Long Sword')
+    await page.getByRole('combobox', { name: 'Replace with', exact: true }).selectOption('Long Sword')
     const sent = page.waitForRequest(r => r.url().endsWith('/review/match'))
     await page.getByRole('button', { name: 'Run simulation' }).click()
     assert.deepEqual((await sent).postDataJSON().whatIf, { participantId: 1, minute: 1, from: purchase.itemId, itemId: 1036 })
