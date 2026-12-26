@@ -481,7 +481,7 @@ function completedSingleGameGroupStages(matches: MatchRecord[]) {
     // A game without a time still counts. It may have been played at any moment of its day.
     const time = Date.parse(match.datetimeUtc ?? '')
     const start = Number.isFinite(time) ? time : Date.parse(`${match.date}T00:00:00Z`)
-    const end = Number.isFinite(time) ? time : start + 86_400_000
+    const end = Number.isFinite(time) ? time : start + 86_399_999
     const stage = stages.get(parsed.stage)
     if (!stage) {
       stages.set(parsed.stage, { event: match.event, group: match.phase === 'Group Stage', lastGame: parsed.game, start, end })

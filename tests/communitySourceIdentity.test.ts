@@ -382,6 +382,7 @@ test('only a finished group stage of single games replaces the best-of-five gues
   const opener = row('Group Stage_1_1', 0, leaguepediaGames[0].datetimeUtc)
   const secondGame = row('Group Stage_1_2', 1, leaguepediaGames[1].datetimeUtc)
   const otherLonger = { ...row('Group Stage_2_2', 1, '2026-01-15 12:00:00'), teamA: 'T1', winner: 'T1' }
+  const untimed = { ...otherLonger, id: `${event}_Group Stage_2_1`, datetimeUtc: '' }
   const semifinal = { ...row('Semifinals_1_1', 1, '2026-01-16 12:00:00'), teamA: 'T1', winner: 'T1' }
   for (const [label, rows, format, state] of [
     ['finished stage', [opener, semifinal], 1, 'completed'],
@@ -390,6 +391,8 @@ test('only a finished group stage of single games replaces the best-of-five gues
     ['another match went longer at an unknown time', [opener, { ...otherLonger, datetimeUtc: '' }, semifinal], 5, 'ongoing'],
     ['the stage may still run on the day of the next one', [opener, { ...otherLonger, id: `${event}_Group Stage_2_1`, datetimeUtc: '', date: '2026-01-16' }, semifinal], 5, 'ongoing'],
     ['the next stage has no known time', [opener, { ...semifinal, datetimeUtc: '', date: '2026-01-15' }], 5, 'ongoing'],
+    ['the next stage starts at midnight after a day without times', [opener, untimed, { ...semifinal, datetimeUtc: '2026-01-16 00:00:00' }], 1, 'completed'],
+    ['the next stage names only the day after a day without times', [opener, untimed, { ...semifinal, datetimeUtc: '', date: '2026-01-16' }], 1, 'completed'],
     ['this match went longer', [opener, secondGame, semifinal], 3, 'completed'],
     ['knockout', [{ ...opener, id: `${event}_Quarterfinals_1_1` }, semifinal], 5, 'ongoing'],
   ] as const) {
