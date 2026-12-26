@@ -162,7 +162,8 @@ def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
         from .choices.validation import hidden_champion_ll_arrays
 
         hidden = hidden_champion_ll_arrays(
-            leg1["patch"], leg1["champion"], leg1["action0"], leg1["win"], kits, embeddings
+            leg1["patch"], leg1["champion"], leg1["action0"], leg1["win"], kits, embeddings,
+            matches=leg1["match"],
         )
         return dict(
             hidden=hidden,
