@@ -350,3 +350,28 @@ test('only a new live review generation or an idle refresh hint triggers a reloa
   controller.abort()
   await assert.rejects(client.waitForReviewUpdate(current, controller.signal), { name: 'AbortError' })
 })
+
+test('a recorded jungle starter retains its purchase ID when another item shares its name', async () => {
+  const ids = [1101, 1102, 1103, 1105, 1106, 1107]
+  const timeline = [0, 1, 2, 3].map(minute => ({ minute, blueWinProb: .5 }))
+  const client = coachClient(async (_path, init) => {
+    const { whatIf } = JSON.parse(String(init.body))
+    return Response.json({
+      participants: champions.slice(0, 10).map((champion, i) => ({
+        participantId: i + 1, championId: champion.id, side: i < 5 ? 'blue' : 'red',
+      })),
+      purchases: ids.map(itemId => ({ participantId: 1, itemId, minute: 1 })),
+      timeline, ...(whatIf ? { simulation: { timeline } } : {}),
+    })
+  })
+  const { data } = await client.review(sample)
+  const { playerId, purchases } = data.players[0]
+  assert.deepEqual(purchases.map(p => toServerReviewRequest({
+    ...sample, change: { kind: 'item', playerId, ...p, replacement: 'Long Sword' },
+  }).whatIf), ids.map(from => ({ participantId: 1, minute: 1, itemId: 1036, from })))
+  for (const purchase of purchases) {
+    const change = { kind: 'item', playerId, ...purchase, replacement: 'Long Sword' } as const
+    const reviewed = await client.review({ ...sample, change })
+    assert.deepEqual(reviewed.data.simulation?.change, change)
+  }
+})

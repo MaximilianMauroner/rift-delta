@@ -26,7 +26,8 @@ function Simulator({ review, simulate }: {
   const [playerId, setPlayerId] = useState(change?.playerId ?? review.players[0].playerId)
   const player = review.players.find(p => p.playerId === playerId) ?? review.players[0]
   const [purchaseIndex, setPurchase] = useState(change?.kind === 'item'
-    ? player.purchases.findIndex(p => p.second === change.second && p.item === change.item) : -1)
+    ? player.purchases.findIndex(p => p.second === change.second && p.item === change.item
+      && (change.itemId === undefined || p.itemId === change.itemId)) : -1)
   const [minute, setMinute] = useState(change?.kind === 'champion' ? change.second / 60 : 0)
   const [alternative, setAlternative] = useState(change?.kind === 'champion'
     ? String(change.championId) : change?.replacement ?? '')
