@@ -125,8 +125,8 @@ fn retained_draft_value_loads_and_recommends() {
         "blue": [{}, {}, {}, {}, {}], "red": [{}, {"championId": 103, "hover": true}, {}, {}, {}],
         "pool": [], "mastery": {},
     });
-    let out =
-        rift_ml_serve::draft::recommend(&model, &body).unwrap_or_else(|e| panic!("{:?}", e.body()));
+    let out = rift_ml_serve::draft::recommend(&model, &body, None)
+        .unwrap_or_else(|e| panic!("{:?}", e.body()));
     assert_eq!(out["roleInference"].as_array().unwrap().len(), 10);
     assert!(!out["ranking"].as_array().unwrap().is_empty());
 }

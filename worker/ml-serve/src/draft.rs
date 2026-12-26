@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, json};
 
 use crate::app::App;
+use crate::catalog::Kit;
 use crate::error::{ApiError, ApiResult, invalid};
 use crate::lake::ROLES;
 use crate::numeric::{Generator, choice_cdf, mean, pairwise};
@@ -928,10 +929,11 @@ fn id_of(v: Option<&serde_json::Value>) -> ApiResult<i64> {
     }
 }
 
-/// `recommend(model, request)` with `samples=32, seed=18`.
+/// `recommend(model, request, champions=kit.champions)` with `samples=32, seed=18`.
 pub fn recommend(
     model: &Value,
     request: &serde_json::Value,
+    kit: Option<&Kit>,
 ) -> ApiResult<Map<String, serde_json::Value>> {
     let samples = 32usize;
     let prior = &model.policy;
@@ -967,6 +969,15 @@ pub fn recommend(
                 bans.push(py::intlike(&b)?);
             }
         }
+    }
+    if let Some(kit) = kit {
+        for p in &picks {
+            let c = id_of(p.get("championId"))?;
+            if c != 0 && !kit.champions.contains_key(&c) {
+                return Err(invalid("Unknown champion"));
+            }
+        }
+        bans.extend(prior.ids.iter().filter(|c| !kit.champions.contains_key(c)));
     }
     struct PoolStats {
         champion_id: i64,
@@ -1564,9 +1575,10 @@ pub fn route(app: &App, body: &serde_json::Value) -> ApiResult<serde_json::Value
         return Err(invalid("Invalid board"));
     }
     let patch = py::get(body, "patch")?;
-    if patch.is_some_and(py::truthy) {
-        app.kit(patch)?;
-    }
+    let kit = match patch.is_some_and(py::truthy) {
+        true => Some(app.kit(patch)?),
+        false => None,
+    };
     let matches = match py::get(body, "personalMatches")? {
         Some(v) => crate::routes::history(app, v)?,
         None => vec![],
@@ -1580,7 +1592,7 @@ pub fn route(app: &App, body: &serde_json::Value) -> ApiResult<serde_json::Value
         None
     };
     let (request, report) = crate::personalization::personalize(&request, catalog.as_deref())?;
-    let mut result = recommend(&model, &request)?;
+    let mut result = recommend(&model, &request, kit.as_deref())?;
     result.insert("personalization".into(), report);
     let side = py::string(py::item(body, "userSide")?)?.to_lowercase();
     let own = py::int(py::item(body, "userPickSlot")?)? - 1;
@@ -1660,6 +1672,82 @@ mod post_lock_tests {
         assert!(post_lock(&champion, || Ok(json!({"ok": true}))).is_none());
         let partial = json!({"modelBest": {"runes": ["8005"], "spells": ["4"], "core1": []}});
         assert!(post_lock(&champion, || Ok(partial.clone())).is_none());
+    }
+
+    /// Every champion plays every role. Champion 9, released later, is by far the strongest.
+    fn small_value() -> Value {
+        let ids: Vec<i64> = (1..=30).collect();
+        let strength = |c: usize| if c == 9 { 2.0 } else { c as f32 * 0.001 };
+        let mut embedding = vec![[[0f32; WIDTH]; 5]; 31];
+        for (c, roles) in embedding.iter_mut().enumerate() {
+            roles.iter_mut().for_each(|role| role[0] = strength(c));
+        }
+        Value {
+            kind: Kind::Legacy {
+                embedding,
+                scale: 1.0,
+            },
+            kits: vec![0.0; 31 * 8],
+            kit_width: 8,
+            roles: (0..10).map(|p| p % 5).collect(),
+            n_kits: 31,
+            policy: Policy {
+                index: ids.iter().enumerate().map(|(i, &c)| (c, i)).collect(),
+                slots: (0..31u32).map(|c| c.checked_sub(1)).collect(),
+                counts: vec![[1000.0; 5]; 30],
+                replies: vec![vec![0.0; 30]; 30],
+                ids,
+            },
+        }
+    }
+
+    fn kit_without(missing: Option<i64>) -> Kit {
+        let champion = crate::catalog::Champion {
+            name: String::new(),
+            physical: 0.0,
+            magic: 0.0,
+        };
+        Kit {
+            patch: String::new(),
+            champions: (1..=30)
+                .filter(|&c| Some(c) != missing)
+                .map(|c| (c, champion.clone()))
+                .collect(),
+            items: HashMap::new(),
+            store: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_champion_released_later_is_not_used_on_an_earlier_patch() {
+        let model = small_value();
+        let mut body = json!({
+            "userSide": "blue", "userPickSlot": 1, "userRole": "TOP",
+            "blue": [{}, {}, {}, {}, {}], "red": [{}, {}, {}, {}, {}],
+        });
+        let run = |body: &serde_json::Value, kit: Option<&Kit>| recommend(&model, body, kit);
+        let current = run(&body, Some(&kit_without(None))).unwrap();
+        assert_eq!(current["bestOverallPick"], 9);
+        assert_eq!(current, run(&body, None).unwrap());
+
+        // The same as a ban, which already covers picks, simulated replies and ban suggestions.
+        body["pool"] = json!([{"championId": 9, "games": 50, "wins": 40}]);
+        let earlier = kit_without(Some(9));
+        let result = run(&body, Some(&earlier)).unwrap();
+        body["bans"] = json!([9]);
+        assert_eq!(result, run(&body, None).unwrap());
+        assert_ne!(result["bestOverallPick"], 9);
+
+        body["bans"] = json!([]);
+        for pick in [
+            json!({"championId": 9}),
+            json!({"championId": 9, "hover": true}),
+        ] {
+            body["red"][1] = pick;
+            assert!(
+                matches!(run(&body, Some(&earlier)), Err(ApiError::Invalid(m)) if m == "Unknown champion")
+            );
+        }
     }
 
     #[test]

@@ -201,13 +201,12 @@ def create_app(root=None, lake=None, ddragon=None):
         model = require("c4_draft")
         if any(len(body[s]) != 5 for s in ("blue", "red")) or not 1 <= body["userPickSlot"] <= 5:
             raise ValueError("Invalid board")
-        if body.get("patch"):
-            catalog(body["patch"])
+        champions = catalog(body["patch"]).champions if body.get("patch") else None
         request, report = personalize(
             dict(body, personalMatches=list(history(body.get("personalMatches", [])))),
             catalog(body.get("patch")) if body.get("personalMatches") else None,
         )
-        result = dict(recommend(model, request), personalization=report)
+        result = dict(recommend(model, request, champions=champions), personalization=report)
         side = body["userSide"].lower()
         locked = body[side][body["userPickSlot"] - 1]
         if locked.get("championId") and not locked.get("hover"):

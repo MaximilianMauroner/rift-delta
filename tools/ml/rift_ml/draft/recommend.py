@@ -100,7 +100,8 @@ def draw(prob, u):
     return (prob.cumsum(1) < np.asarray(u).reshape(-1, 1)).sum(1)
 
 
-def recommend(model, request, samples=32, seed=18):
+def recommend(model, request, samples=32, seed=18, champions=None):
+    """`champions` holds the ids on the requested patch. The model may know later ones."""
     prior = RolePrior(model.policy)
     side = request["userSide"].lower()
     other = "red" if side == "blue" else "blue"
@@ -113,6 +114,10 @@ def recommend(model, request, samples=32, seed=18):
         picks[own]["championId"] = None
         picks[own]["hover"] = False
     bans = set(request.get("bans", [])) - {None}
+    if champions is not None:
+        if any(p.get("championId") and p["championId"] not in champions for p in picks):
+            raise ValueError("Unknown champion")
+        bans |= {int(c) for c in prior.ids} - set(champions)
     pool_stats = {}
     for p in request.get("pool", []):
         games = max(0.0, float(p["games"]))
