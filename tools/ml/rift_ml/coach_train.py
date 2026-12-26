@@ -76,6 +76,14 @@ def _batch_size():
 
 def fit_primary(games, c1, root, *, packed=None, device="cpu"):
     """Train and evaluate the same compact C2 split with either frame representation."""
+    try:
+        return _fit_primary(games, c1, root, packed, device)
+    finally:
+        if packed is not None:
+            packed.stop_warming()
+
+
+def _fit_primary(games, c1, root, packed, device):
     data = entities.load(c1)
     train_idx, test_idx = split_indices(games, 0.9)
     test = [games[i] for i in test_idx]

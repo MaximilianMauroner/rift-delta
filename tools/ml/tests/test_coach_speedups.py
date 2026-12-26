@@ -2,6 +2,8 @@
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -682,39 +684,292 @@ def test_fit_scores_held_out_games_with_past_roles_only():
     assert [len(p) for p in p_got] == [len(games[i].x) for i in future]
     for a, b in zip(p_got, p_ref, strict=True):
         np.testing.assert_array_equal(a, b)
-    with pytest.raises(ValueError, match="do not match"):
-        joint.probability_packed(future[:-1], got, device="cpu", neural=got.held_out_neural)
+    # Kept logits of other games are not reused, even when the number of frames is the same.
+    for other in (future[:-1], future[::-1]):
+        kept = joint.probability_packed(other, got, device="cpu", neural=got.held_out_neural)
+        for a, b in zip(kept, joint.probability_packed(other, got, device="cpu"), strict=True):
+            np.testing.assert_array_equal(a, b)
+    joint.stop_warming()
 
 
-def test_row_warmer_reads_only_mapped_rows_and_stops_cleanly(tmp_path, monkeypatch):
-    from rift_ml.world_model import train
+def _warm_threads():
+    return [t for t in threading.enumerate() if t.name.startswith("warm_")]
 
+
+def _mapped_rows(tmp_path):
     path = tmp_path / "rows.f32"
     np.arange(4000, dtype=np.float32).tofile(path)
-    rows = np.memmap(path, dtype=np.float32, mode="r", shape=(1000, 4))
+    return path, np.memmap(path, dtype=np.float32, mode="r", shape=(1000, 4))
+
+
+def test_row_warmer_reads_only_mapped_rows_and_ends_by_itself(tmp_path, monkeypatch):
+    from rift_ml.world_model import train
+
+    path, rows = _mapped_rows(tmp_path)
     monkeypatch.setattr(train._RowWarmer, "BLOCK", 256)
+    monkeypatch.setattr(train, "_memory_headroom", lambda: 2**30)
     seen = []
     read = train._RowWarmer._read
     monkeypatch.setattr(
         train._RowWarmer, "_read", lambda self, *b: (seen.append(b[1:]), read(self, *b))[1]
     )
     warmer = train._RowWarmer([rows, np.zeros((5, 4))], [(10, 100)])
-    for job in warmer._jobs:
-        job.result()
+    assert warmer.join(timeout=10)
+    assert not _warm_threads()
     warmer.close()
     warmer.close()
     assert min(o for o, _ in seen) == 160 and sum(n for _, n in seen) == 90 * 16
 
     # No room for the pages: do nothing rather than read them twice.
-    monkeypatch.setattr(train, "_mem_available_bytes", lambda: 1000)
-    assert train._RowWarmer([rows], [(0, 1000)])._pool is None
+    monkeypatch.setattr(train, "_memory_headroom", lambda: 1000)
+    assert not train._RowWarmer([rows], [(0, 1000)])._threads
     # A vanished file must not break the fit; the mapped read reports real faults.
-    monkeypatch.setattr(train, "_mem_available_bytes", lambda: 2**30)
+    monkeypatch.setattr(train, "_memory_headroom", lambda: 2**30)
     path.unlink()
     warmer = train._RowWarmer([rows], [(0, 1000)])
-    for job in warmer._jobs:
-        job.result()
+    assert warmer.join(timeout=10)
     warmer.close()
+
+
+def test_row_warmer_holds_few_blocks_and_stops_early(tmp_path, monkeypatch):
+    from rift_ml.world_model import train
+
+    _, rows = _mapped_rows(tmp_path)
+    monkeypatch.setattr(train._RowWarmer, "BLOCK", 16)
+    monkeypatch.setattr(train, "_memory_headroom", lambda: 2**30)
+    started, go = [], threading.Event()
+    monkeypatch.setattr(
+        train._RowWarmer, "_read", lambda self, *b: (started.append(b), go.wait(10))[1]
+    )
+    warmer = train._RowWarmer([rows], [(0, 1000)], workers=2)
+    threading.Timer(0.2, go.set).start()
+    warmer._stop.set()
+    warmer.close()
+    assert len(started) <= 2 and not _warm_threads()
+
+
+def test_memory_headroom_respects_container_limits(tmp_path, monkeypatch):
+    from rift_ml.world_model import train
+
+    def group(folder, limit, used, inactive, names=("memory.max", "memory.current", "inactive_file")):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / names[0]).write_text(f"{limit}\n")
+        (folder / names[1]).write_text(f"{used}\n")
+        (folder / "memory.stat").write_text(f"anon 1\n{names[2]} {inactive}\n")
+
+    member = tmp_path / "cgroup"
+    v2 = tmp_path / "v2"
+    group(v2 / "a", 1000, 700, 50)
+    group(v2 / "a" / "b", "max", 10, 0)
+    member.write_text("0::/a/b\n")
+    assert train._cgroup_headroom(v2, member) == 350  # the parent's limit binds
+    group(v2 / "a" / "b", 100, 90, 5)
+    assert train._cgroup_headroom(v2, member) == 15
+    v1 = tmp_path / "v1"
+    group(v1 / "memory", 500, 100, 20, ("memory.limit_in_bytes", "memory.usage_in_bytes", "total_inactive_file"))
+    member.write_text("5:cpu:/x\n4:memory:/docker/unseen\n")
+    assert train._cgroup_headroom(v1, member) == 420
+    assert train._cgroup_headroom(tmp_path / "none", member) is None
+    assert train._cgroup_headroom(v1, tmp_path / "missing") is None
+
+    monkeypatch.setattr(train, "_mem_available_bytes", lambda: 400)
+    monkeypatch.setattr(train, "_cgroup_headroom", lambda: 15)
+    assert train._memory_headroom() == 15
+    monkeypatch.setattr(train, "_cgroup_headroom", lambda: None)
+    assert train._memory_headroom() == 400
+
+
+def test_first_failure_ends_both_sides():
+    from rift_ml.world_model.train import _Beside
+
+    # The background work fails: the body sees that error at its next step, not at the end.
+    def broken(side):
+        side.ready()
+        raise ValueError("trees failed")
+
+    steps = 0
+    with pytest.raises(ValueError, match="trees failed"):
+        with _Beside(broken) as side:
+            side.wait_ready()
+            for steps in range(1000):
+                side.check()
+                time.sleep(0.01)
+    assert steps < 900
+
+    # The body fails: the background work stops at its next tick, and the body's error is reported.
+    ticks = []
+
+    def endless(side):
+        side.ready()
+        while True:
+            side.tick()
+            ticks.append(1)
+            time.sleep(0.01)
+
+    with pytest.raises(RuntimeError, match="scoring failed"):
+        with _Beside(endless) as side:
+            side.wait_ready()
+            raise RuntimeError("scoring failed")
+    assert side._done.is_set() and len(ticks) < 900
+
+    # Both fail: the first one wins, the second stays attached.
+    with pytest.raises(ValueError, match="trees failed") as caught:
+        with _Beside(broken) as side:
+            assert side._done.wait(10)
+            raise RuntimeError("scoring failed later")
+    assert isinstance(caught.value.__cause__, RuntimeError)
+
+    # A failure before the rows are ready must not leave the body waiting.
+    with pytest.raises(ZeroDivisionError):
+        with _Beside(lambda side: 1 / 0) as side:
+            side.wait_ready()
+
+    with _Beside(lambda side: 7) as side:
+        assert side.result() == 7
+
+
+def test_hanging_background_work_is_reported(monkeypatch):
+    from rift_ml.world_model.train import _Beside
+
+    monkeypatch.setattr(_Beside, "STALL", 0.2)
+    monkeypatch.setattr(_Beside, "GRACE", 0.2)
+    release = threading.Event()
+    try:
+        with pytest.raises(TimeoutError, match="no progress"):
+            with _Beside(lambda side: release.wait(30)) as side:
+                side.result()
+        start = time.monotonic()
+        with pytest.raises(RuntimeError, match="scoring failed"):
+            with _Beside(lambda side: release.wait(30)):
+                raise RuntimeError("scoring failed")
+        assert time.monotonic() - start < 10
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("fails", [None, "neural", "trees", "scoring", "validation"])
+def test_fit_stops_reading_ahead_and_reports_the_failure(fails, monkeypatch):
+    """Runs fit() with both models replaced by stand-ins: nothing is trained here."""
+    from rift_ml.world_model import train
+
+    games, data = _world_corpus(160)
+    packed = _PackedGames(games, "cpu", include_targets=True)
+    stops = []
+    monkeypatch.setattr(packed, "stop_warming", lambda: stops.append(1))
+    monkeypatch.setattr(packed, "warm", lambda *groups: None)
+
+    def raising(name, value):
+        def run(*args, **kwargs):
+            if fails == name:
+                raise RuntimeError(name)
+            return value
+        return run
+
+    def logits(indices, *args, **kwargs):
+        if fails == "scoring":
+            raise RuntimeError("scoring")
+        out = np.random.default_rng(0).normal(size=int(packed.lengths_np[indices].sum()))
+        return out * np.nan if fails == "validation" else out
+
+    monkeypatch.setattr(train, "train_neural", raising("neural", torch.nn.Linear(1, 1)))
+    monkeypatch.setattr(train, "train_trees", raising("trees", None))
+    monkeypatch.setattr(packed, "neural_neutral_packed", logits)
+    monkeypatch.setattr(packed, "tree_neutral_packed", logits)
+    config = dict(packed_all=packed, game_indices=np.arange(120), epochs=1, trees=1)
+    if fails is None:
+        train.fit(games, data, held_out=np.arange(125, 160), **config)
+        assert not stops  # the caller still scores these games
+        train.fit(games, data, **config)
+        assert stops
+    else:
+        expected = (ValueError, "Non-finite") if fails == "validation" else (RuntimeError, fails)
+        with pytest.raises(expected[0], match=expected[1]):
+            train.fit(games, data, held_out=np.arange(125, 160), **config)
+        assert stops
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2, 3], [1, 0], [2, 3, 0, 1], [0, 2, 1], [1, 2], [0, 2], [3]])
+def test_gpu_tree_rows_follow_the_requested_order(order, monkeypatch):
+    """Rows, static features and results must belong to the same game in any order of games."""
+    from types import SimpleNamespace
+
+    from rift_ml.world_model import train
+
+    games, _ = _world_corpus(4)
+    packed = _PackedGames(games, "cpu", include_targets=True)
+    packed.cont_dtype = torch.float32
+    # NumPy stands in for the GPU and a row's own content for its tree score.
+    monkeypatch.setattr(train, "torch", SimpleNamespace(
+        device=lambda _name: SimpleNamespace(type="cuda"),
+        cuda=SimpleNamespace(is_available=lambda: True),
+        from_numpy=lambda a: SimpleNamespace(to=lambda _target: a),
+        float32=torch.float32,
+    ))
+
+    def rows_both(game, champ, static, items, player, side):
+        score = player.reshape(len(game), -1).sum(1, dtype=np.float64) + 1000.0 * champ[game, 0]
+        return score, np.zeros(len(game))
+
+    monkeypatch.setattr(
+        train, "_get_fast_tree_eval", lambda *_: SimpleNamespace(predict_rows_both=rows_both)
+    )
+    expected = np.concatenate([
+        packed.player_dyn_np[o : o + n].reshape(n, -1).sum(1, dtype=np.float64) + 1000.0 * packed.champ_np[g, 0]
+        for g in order for o, n in [(int(packed.offsets_np[g]), int(packed.lengths_np[g]))]
+    ]) * 0.5
+    np.testing.assert_allclose(packed.tree_neutral_packed(order, None, device="cuda"), expected)
+
+
+def test_kept_logits_are_only_used_for_their_own_fit(monkeypatch):
+    from types import SimpleNamespace
+
+    from rift_ml.world_model.train import _ScoredLogits
+
+    games, _ = _world_corpus(6)
+    # Same number of frames everywhere, so a length check cannot tell the games apart.
+    games = [Game(g.match, g.frame_idx[:3], g.x[:4]) for g in games]
+    packed, other = (_PackedGames(games, "cpu", include_targets=True) for _ in range(2))
+    model, second = torch.nn.Linear(1, 1), torch.nn.Linear(1, 1)
+    for store in (packed, other):
+        monkeypatch.setattr(store, "neural_neutral_packed", lambda idx, *a, **k: "fresh")
+        monkeypatch.setattr(store, "tree_neutral_packed", lambda *a, **k: "tree")
+
+    def used(store, net, idx):
+        return store.neutral_columns_packed(idx, SimpleNamespace(neural=net), device="cpu", neural=kept)[0]
+
+    kept = _ScoredLogits(packed, model, [0, 1, 2], "kept")
+    assert used(packed, model, [0, 1, 2]) == "kept"
+    assert used(packed, model, [1, 0, 2]) == "fresh"
+    assert used(packed, model, [3, 4, 5]) == "fresh"
+    assert used(packed, second, [0, 1, 2]) == "fresh"
+    assert used(other, model, [0, 1, 2]) == "fresh"
+    packed.apply_roles(games, fit_role_prior(games[:3]))
+    assert used(packed, model, [0, 1, 2]) == "fresh"
+
+
+def test_tree_boosting_ticks_and_can_be_stopped(monkeypatch):
+    """The stop signal reaches LightGBM after a tree; lgb.train is replaced, nothing is trained."""
+    from types import SimpleNamespace
+
+    from rift_ml.world_model import train
+
+    ran = []
+
+    def fake(params, *args, callbacks, num_boost_round, **kwargs):
+        for k in range(num_boost_round):
+            ran.append(k)
+            callbacks[0](SimpleNamespace(iteration=k))
+
+    monkeypatch.setattr(train.lgb, "train", fake)
+    monkeypatch.setattr(train, "tree_sets", lambda *a, **k: (None, None, 100))
+    with pytest.raises(RuntimeError, match="scoring failed"):
+        with train._Beside(lambda side: train.train_trees(None, None, None, 10**9, beside=side)) as side:
+            side.wait_ready()
+            while not ran:
+                side.check()
+                time.sleep(0.01)
+            raise RuntimeError("scoring failed")
+    assert side._done.is_set() and side._error is None
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
