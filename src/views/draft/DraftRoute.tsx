@@ -106,17 +106,19 @@ export function DraftRoute() {
   }
   function handleForget() {
     forget()
-    setOwner({ history: undefined, profile: profilePool() })
+    const nextProfile = profilePool()
+    setOwner({ history: undefined, profile: nextProfile })
     setUndo(undefined)
     setBoard(current => ({
       ...current,
-      pool: [],
+      pool: nextProfile.pool,
       personalMatches: undefined,
     }))
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
     <AccountBar
+      key={linkedHistory ? 'linked' : 'unlinked'}
       state={lookupState}
       history={linkedHistory}
       profile={profile}
