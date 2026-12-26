@@ -19,6 +19,7 @@ import {
   computePeriodWeights,
   freezeLadderPopulation,
   latestLadderPopulation,
+  loadLadderPopulation,
   loadMatchRankSources,
   toPoststratStratum,
   type LadderPopulation,
@@ -453,6 +454,39 @@ test('mergeIndexes weights ALL-regions by ladderGameVolume and propagates effect
   assert.equal(mixed.tierRows[0]!.winRate, 4900 / 10_000)
 })
 
+test('All regions counts the bans of a champion that one region never picked', () => {
+  const region = (platform: string, picked: number, banned: number) => {
+    const matches = Array.from({ length: 20 }, (_, i): ChampionMatch => ({
+      matchId: `${platform}_${i}`, scope: { ...SIM_SCOPE, platform }, startedAt: '2026-12-10T00:00:00Z', durationSeconds: 1800, winnerTeamId: 100,
+      // Champion 99 is never picked and banned in the same game.
+      bans: i >= picked && i < picked + banned ? [99] : [50],
+      participants: Array.from({ length: 10 }, (_, p) => ({
+        participantId: String(p + 1), teamId: p < 5 ? 100 : 200, championId: p === 0 && i < picked ? 99 : p + 1, role: ROLES[p % 5]!, won: p < 5,
+      })),
+    }))
+    const data = makeWeightedDataset(matches)
+    return buildPublishedArtifacts({
+      analysis: analyzeChampions({ ...data, scope: { ...SIM_SCOPE, platform } }), champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1,
+      validation: null, generatedAt: '2026-12-23T00:00:00.000Z',
+    }).index
+  }
+  const set = { platform: 'ALL', patches: ['16.24'], firstStart: '2026-12-01T00:00:00Z', lastStart: '2026-12-19T00:00:00Z', eligibleGames: 40, heldOutGames: 0 } as unknown as ChampionSet
+  const merged = (indexes: PublishedChampionsIndex[]) => {
+    const row = mergeIndexes(indexes, set).tierRows.find(row => row.championId === 99)!
+    return [row.pickRate, row.banRate!, row.presence].map(rate => Number(rate.toFixed(5)))
+  }
+  const weighted = (index: PublishedChampionsIndex, ladderGameVolume: number) =>
+    ({ ...index, meta: { ...index.meta, weighting: { weighted: true, ladderGameVolume, effectiveGames: 20 } } }) as unknown as PublishedChampionsIndex
+  const a = region('EUW1', 4, 2), b = region('KR', 0, 4)
+  assert.equal(b.tierRows.some(row => row.championId === 99), false)
+  assert.deepEqual(merged([a, b]), [.1, .15, .25])
+  assert.deepEqual(merged([b, a]), [.1, .15, .25])
+  assert.deepEqual(merged([weighted(a, 1000), weighted(b, 1000)]), [.1, .15, .25])
+  assert.deepEqual(merged([weighted(a, 3000), weighted(b, 1000)]), [.15, .125, .275])
+  // Champions that nobody picked in any region stay out of the table.
+  assert.equal(mergeIndexes([b, b], set).tierRows.some(row => row.championId === 99), false)
+})
+
 test('computePeriodWeights splits L and S with consistent targets, combines by Kish shares, handles L-only/S-only, and refuses thin strata', () => {
   const apexSet = new Set<string>(APEX_TIERS)
   const seedTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, 1 / POSTSTRAT_STRATA.length]))
@@ -572,6 +606,39 @@ test('computePeriodWeights splits L and S with consistent targets, combines by K
   assert.equal(apexOnly.weighted, false)
   assert.equal(apexOnly.weightsByMatchId, null)
   assert.ok(apexOnly.reason && apexOnly.reason.includes('Cannot weight'))
+})
+
+test('a label subset with games in a stratum that has no ladder share is not used for weights', () => {
+  const equal = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, 1 / POSTSTRAT_STRATA.length]))
+  // No finished seed led to an Iron lobby, so the lobby target gives Iron nothing.
+  const medianTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, k === 'IRON' ? 0 : 1 / (POSTSTRAT_STRATA.length - 1)]))
+  const population = {
+    platform: 'EUW1', seedTarget26: equal, medianTarget26, medianTargetReason: null, limits: null, totalGameVolume: 1, totalPlayers: 1,
+  } as unknown as LadderPopulation
+  const raw = (k: string) => k === 'IRON' ? 'IRON_IV' : k === 'APEX' ? 'MASTER' : k
+  const make = (prefix: string) => POSTSTRAT_STRATA.flatMap(k => Array.from({ length: 10 }, (_, i) => ({ id: `${prefix}_${k}_${i}`, k })))
+  const lobby = make('L')
+  const seed = make('S')
+  const rankSources: MatchRankSources = {
+    lobbyStratum: new Map(lobby.map(g => [g.id, raw(g.k)])),
+    sampleStratum: new Map(seed.map(g => [g.id, { stratum: raw(g.k), regime: 'forward_stratified' }])),
+    forwardAppearances: new Map(), excludedActiveSeedAppearances: 0, transitionCounts: new Map(), transitionRowTotals: new Map(),
+  }
+  const weigh = (games: Array<{ id: string }>) => computePeriodWeights({
+    games: games.map(({ id }) => ({ id, design: 'rank-stratified' as const, start: 0 })), population, rankSources,
+  })
+
+  const lobbyOnly = weigh(lobby)
+  assert.equal(lobbyOnly.weighted, false)
+  assert.match(lobbyOnly.reason!, /IRON \(10 games, no ladder share\)/)
+
+  const both = weigh([...lobby, ...seed])
+  assert.equal(both.summary.gamesUsed, seed.length)
+  assert.equal(both.summary.excludedGames, lobby.length)
+  assert.ok([...both.weightsByMatchId!.values()].every(w => w > 0))
+
+  // An empty stratum without a share does not matter.
+  assert.equal(weigh(lobby.filter(g => g.k !== 'IRON')).weighted, true)
 })
 
 test('simulated lobby-median vs seed-rank mismatch: T_median recovers true ladder rate where mismatched T_seed fails', () => {
@@ -724,6 +791,91 @@ test('loadMatchRankSources excludes unfinished active seeds from forwardAppearan
   }
 })
 
+test('the weights fingerprint changes when two games swap weights but every stratum total stays the same', () => {
+  const seedTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map((k, i) => [k, (i + 1) / 351]))
+  const population = {
+    platform: 'EUW1', seedTarget26, medianTarget26: null, medianTargetReason: 'thin', limits: null, totalGameVolume: 1, totalPlayers: 1,
+  } as unknown as LadderPopulation
+  const games = POSTSTRAT_STRATA.flatMap((_, s) => [0, 1].map(i => ({ id: `G${s}_${i}`, design: 'rank-stratified' as const, start: 0 })))
+  const weigh = (swap: boolean) => {
+    const sampleStratum = new Map(games.map(({ id }) => {
+      const s = Number(id.slice(1).split('_')[0])
+      const from = !swap ? s : id === 'G5_0' ? 11 : id === 'G11_0' ? 5 : s
+      return [id, { stratum: POSTSTRAT_STRATA[from] === 'IRON' ? 'IRON_IV' : POSTSTRAT_STRATA[from] === 'APEX' ? 'MASTER' : POSTSTRAT_STRATA[from]!, regime: 'forward_stratified' }]
+    }))
+    const rankSources: MatchRankSources = {
+      sampleStratum, lobbyStratum: new Map(), forwardAppearances: new Map(), excludedActiveSeedAppearances: 0,
+      transitionCounts: new Map(), transitionRowTotals: new Map(),
+    }
+    return computePeriodWeights({ games, population, rankSources, minStratumGames: 2 })
+  }
+  const before = weigh(false)
+  const after = weigh(true)
+  assert.equal(before.weighted, true)
+  assert.deepEqual(after.summary, before.summary)
+  assert.equal(after.weightsByMatchId!.get('G5_0'), before.weightsByMatchId!.get('G11_0'))
+  assert.notEqual(after.weightsByMatchId!.get('G5_0'), before.weightsByMatchId!.get('G5_0'))
+  assert.notEqual(after.weightsHash, before.weightsHash)
+  assert.equal(weigh(false).weightsHash, before.weightsHash)
+})
+
+test('a repeated rank lookup does not stand in for a sixth ranked player', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-repeat-lookup-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'lobby-ranks'), { recursive: true })
+  const write = (name: string, rows: Array<[matchId: string, puuid: string, tier: string, lagMs: number]>) =>
+    writeFile(join(work, 'lobby-ranks', name), rows.map(([matchId, puuid, tier, lagMs]) =>
+      JSON.stringify({ matchId, puuid, lagMs, entry: { tier, rank: 'I' } })).join('\n') + '\n')
+  const five = ['P1', 'P2', 'P3', 'P4', 'P5']
+  // After a crash the collector repeats a lookup it had already written, here on the next day.
+  await write('day-1.jsonl', [
+    ...five.map((p): [string, string, string, number] => ['FIVE', p, 'GOLD', 1000]),
+    ...five.map((p, i): [string, string, string, number] => ['SIX', p, i < 2 ? 'SILVER' : 'GOLD', 1000]),
+    ['SIX', 'P6', 'GOLD', 90_000],
+  ])
+  await write('day-2.jsonl', [
+    ['FIVE', 'P5', 'GOLD', 5000],
+    // P6 was Silver right around the end of the game, which makes three Silver and a Silver lower median.
+    ['SIX', 'P6', 'SILVER', -500],
+    ['SIX', 'P1', 'DIAMOND', 90_000],
+  ])
+
+  const { lobbyStratum } = await loadMatchRankSources(work)
+  assert.equal(lobbyStratum.has('FIVE'), false)
+  assert.equal(lobbyStratum.get('SIX'), 'SILVER_I')
+})
+
+test('an unfinished search for the last ladder page keeps the previous estimate', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-page-search-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'rank-polls'), { recursive: true })
+  for (const tier of APEX_TIERS) {
+    const entries = Array.from({ length: 300 }, (_, i) => ({ puuid: `${tier}-${i}`.padEnd(60, 'x'), leaguePoints: i }))
+    await writeFile(join(work, 'rank-polls', `${tier}.json`), JSON.stringify({ pages: [{ tier, receivedAt: '2026-12-20T00:00:00Z', response: { entries } }] }))
+  }
+  const rankSources: MatchRankSources = {
+    sampleStratum: new Map(), lobbyStratum: new Map(), excludedActiveSeedAppearances: 0,
+    forwardAppearances: new Map(STRATA.map(s => [s, 100])), transitionCounts: new Map(), transitionRowTotals: new Map(),
+  }
+  const estimate = async (pageBound: { lo: unknown; hi: unknown }) => {
+    const strata = Object.fromEntries(STRATA.map(s => [s, { seedsPolled: 100, pageBound: s === 'GOLD_IV' ? pageBound : { lo: 50, hi: 51 } }]))
+    await writeFile(join(work, 'state.json'), JSON.stringify({ schemaVersion: 'riot-stratified-collector-v1', updatedAt: '2026-12-20T00:00:00Z', strata }))
+    const { population, reason } = await loadLadderPopulation({ archive: { dir: work }, platform: 'EUW1', rankSources })
+    return { reason, saved: await latestLadderPopulation(work, 'EUW1', population) }
+  }
+
+  const good = await estimate({ lo: 100, hi: 101 })
+  assert.equal(good.saved?.strata.GOLD_IV?.pageLo, 100)
+  // Pages double until one is empty, so everything between 64 and 128 is still unknown.
+  const searching = await estimate({ lo: 64, hi: 128 })
+  assert.match(searching.reason ?? '', /GOLD_IV on EUW1 has an unconverged pageBound \(lo=64, hi=128\)/)
+  assert.equal(searching.saved?.strata.GOLD_IV?.pageLo, 100)
+  for (const bound of [{ lo: 0, hi: 1 }, { lo: 64, hi: null }, { lo: 64.5, hi: 65.5 }, { lo: 64, hi: '65' }, { lo: 65, hi: 65 }]) {
+    assert.equal((await estimate(bound)).saved?.strata.GOLD_IV?.pageLo, 100, JSON.stringify(bound))
+  }
+  assert.equal((await estimate({ lo: 101, hi: 102 })).saved?.strata.GOLD_IV?.pageLo, 101)
+})
+
 test('windows reuse cache skips unchanged periods and rejects tampered or partial cache entries', async () => {
   const work = await mkdtemp(join(tmpdir(), 'champ-reuse-test-'))
   try {
@@ -831,6 +983,44 @@ test('windows reuse cache skips unchanged periods and rejects tampered or partia
     await writeFile(join(setsDir, keyDir, 'index.json'), '{"corrupt":true}\n', 'utf8')
     const fourth = await buildSet(options, input, storePath, patchScope)
     assert.equal(fourth.reused, false, 'corrupted cached file must never be reused')
+
+    // A win and a loss that swap weights change the rates, so the saved set must not be reused
+    const weigh = (order: Game[], totals = { totalGameVolume: 1000, totalPlayers: 500 }) => computePeriodWeights({
+      games,
+      population: {
+        platform: 'EUW1', seedTarget26: Object.fromEntries(POSTSTRAT_STRATA.map((k, i) => [k, (i + 1) / 351])),
+        medianTarget26: null, medianTargetReason: 'thin', limits: null, ...totals,
+      } as unknown as LadderPopulation,
+      rankSources: {
+        sampleStratum: new Map(order.map((g, i) => [g.id, { stratum: ['IRON_IV', ...POSTSTRAT_STRATA.slice(1, -1), 'MASTER'][i % 26]!, regime: 'forward_stratified' }])),
+        lobbyStratum: new Map(), forwardAppearances: new Map(), excludedActiveSeedAppearances: 0,
+        transitionCounts: new Map(), transitionRowTotals: new Map(),
+      },
+      minStratumGames: 2,
+    })
+    const tierRows = async (dir: string) =>
+      (JSON.parse(await readFile(join(dir, 'EUW1/16.24/index.json'), 'utf8')) as { tierRows: unknown }).tierRows
+    const swapped = weigh([games[1]!, games[0]!, ...games.slice(2)])
+    assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games))).reused, false)
+    assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games))).reused, true)
+    const beforeSwap = await tierRows(outputDir)
+    assert.equal((await buildSet(options, input, storePath, patchScope, swapped)).reused, false)
+    const fresh = { ...options, reuseCache: false, outputDir: join(work, 'fresh') }
+    await buildSet(fresh, input, storePath, patchScope, swapped)
+    assert.deepEqual(await tierRows(outputDir), await tierRows(fresh.outputDir))
+    assert.notDeepEqual(await tierRows(outputDir), beforeSwap)
+
+    // All regions weighs each region by these totals, so a change in either must reach the published index
+    const published = async (dir: string) =>
+      (JSON.parse(await readFile(join(dir, 'EUW1/16.24/index.json'), 'utf8')) as { meta: { weighting: { ladderGameVolume: number; ladderPlayers: number } } }).meta.weighting
+    for (const totals of [{ totalGameVolume: 2000, totalPlayers: 500 }, { totalGameVolume: 2000, totalPlayers: 800 }]) {
+      await buildSet(options, input, storePath, patchScope, weigh(games, totals))
+      await buildSet(fresh, input, storePath, patchScope, weigh(games, totals))
+      const warm = await published(outputDir)
+      assert.deepEqual(warm, await published(fresh.outputDir))
+      assert.deepEqual([warm.ladderGameVolume, warm.ladderPlayers], [totals.totalGameVolume, totals.totalPlayers])
+      assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games, totals))).reused, true)
+    }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
@@ -857,6 +1047,49 @@ test('a finished patch keeps its ladder target while the ladder moves on', async
   const games = (patch: string, count: number): Game[] => Array.from({ length: count }, (_, i) => ({ id: `${patch}_${i}`, design: 'rank-stratified', patch, start }))
   const periods = scopes([...games('16.9', 5), ...games('16.10', 5), ...games('16.11', 4)], start + 1)
   assert.deepEqual(['16.9', '16.10', '16.11'].map(patch => isFinishedPatch(patch, periods, 5)), [true, false, false])
+})
+
+test('a ladder target saved under an earlier weighting method is not reused', async t => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'champ-method-'))
+  t.after(() => rm(cacheDir, { recursive: true, force: true }))
+  const ladder = (totalPlayers: number) => ({ platform: 'NA1', totalPlayers }) as unknown as LadderPopulation
+  // v3 counted a repeated lookup as a sixth ranked player and took ladder sizes from unfinished searches.
+  const saved = JSON.stringify({ method: 'ladder-game-poststrat-v3', savedAt: new Date().toISOString(), population: ladder(1000) })
+  await writeFile(join(cacheDir, 'ladder-final-NA1-16.9.json'), saved)
+  await writeFile(join(cacheDir, 'ladder-latest-NA1.json'), saved)
+
+  assert.equal(await latestLadderPopulation(cacheDir, 'NA1', null), null)
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(2000)), ladder(2000))
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(3000)), ladder(2000))
+})
+
+test('a game that one seed finds at two checks counts once, and another seed in it counts separately', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-repeat-check-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'samples'), { recursive: true })
+  await mkdir(join(work, 'lobby-ranks'), { recursive: true })
+  await writeFile(join(work, 'state.json'), JSON.stringify({ seeds: [] }))
+  const found = (seedPuuid: string, rankPoll = 'poll-1') => ({ regime: 'forward_stratified', stratum: 'GOLD_IV', seedPuuid, rankPoll })
+  const lines = (rows: object[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
+  await writeFile(join(work, 'samples', '2026-12-20.jsonl'), lines([
+    { kind: 'archive', matchId: 'M1', ...found('A'), alsoDiscoveredBy: [found('B')] },
+    { kind: 'archive', matchId: 'M2', ...found('A') },
+  ]))
+  // The 25-hour check returns the whole window again, so it finds M1 a second time for both seeds.
+  await writeFile(join(work, 'samples', '2026-12-21.jsonl'), lines([
+    { kind: 'rediscovery', matchId: 'M1', ...found('A') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('B') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('C') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('A', 'poll-2') },
+  ]))
+  await writeFile(join(work, 'lobby-ranks', 'lobby.jsonl'), lines(Array.from({ length: 6 }, (_, i) =>
+    ({ matchId: 'M1', puuid: `P${i}`, entry: { tier: 'GOLD', rank: 'III' } }))))
+
+  const sources = await loadMatchRankSources(work)
+  // M1 for A, B, C and A's second enrollment, plus M2 for A.
+  assert.equal(sources.forwardAppearances.get('GOLD_IV'), 5)
+  assert.equal(sources.transitionRowTotals.get('GOLD_IV'), 4)
+  assert.equal(sources.transitionCounts.get('GOLD_IV')?.get('GOLD_III'), 4)
 })
 
 test('cache cleanup removes only cached sets that no recent run used', async t => {

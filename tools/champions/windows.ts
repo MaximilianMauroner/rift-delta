@@ -357,8 +357,10 @@ export async function computeReuseKey(params: {
   frame: Awaited<ReturnType<typeof samplingFrame>>['frame']
   caveat: string
   weightsHash?: string
+  /** Published with the set. All regions uses its ladder totals, which the weights alone do not show. */
+  weighting?: PeriodWeightingResult['summary']
 }): Promise<string> {
-  const { input, options, scope, patches, frame, caveat, weightsHash = 'unweighted' } = params
+  const { input, options, scope, patches, frame, caveat, weightsHash = 'unweighted', weighting } = params
   const { platform } = input
   const { kind, patch, window, games } = scope
   const name = `${platform}/${patch ?? kind}`
@@ -395,6 +397,7 @@ export async function computeReuseKey(params: {
     gameCount: games.length,
     gameSetHash: gameHash.digest('hex'),
     weightsHash,
+    weighting: weighting ?? null,
     catalogHash,
     playerKeyFingerprint,
     settings: {
@@ -508,7 +511,7 @@ export async function buildSet(
   const { frame, caveat } = await samplingFrame(input, activeGames, weighting)
   const reuseEnabled = options.reuseCache ?? true
   const reuseKey = reuseEnabled
-    ? await computeReuseKey({ input, options, scope: activeScope, patches: activePatches, frame, caveat, weightsHash: weighting?.weightsHash ?? 'unweighted' })
+    ? await computeReuseKey({ input, options, scope: activeScope, patches: activePatches, frame, caveat, weightsHash: weighting?.weightsHash ?? 'unweighted', weighting: weighting?.summary })
     : null
 
   if (reuseKey && await tryReuseCachedSet(cacheDir, reuseKey, targetDir)) {

@@ -10,7 +10,8 @@
  *    (full pages hold 205 entries, final page averages half a page) and archived rank-polls/ for apex
  *    tiers. To avoid mixing finished and unfinished seeds, forward-window appearances exclude seeds
  *    still active in state.json ("seeds"), so numerator and denominator (seedsPolled) are counted over
- *    the exact same set of finished seeds. Seed-stratum game volume is V_seed(s) = N_s * r_s.
+ *    the exact same set of finished seeds. A game counts once per seed, however many checks find it.
+ *    Seed-stratum game volume is V_seed(s) = N_s * r_s.
  * 2. Consistent target & classification (L / S split):
  *    - L (lobby-classified games, >= 6 ranked players in lobby-ranks/): classified by lobby median rank
  *      (mapped to the 26 strata), post-stratified to T_median(m) = sum_s T_seed(s) * P(median = m | forward seed in s),
@@ -37,6 +38,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
+import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import type { PublishedWeighting } from '../../src/domains/champions/published.ts'
 import type { Archive, StoredGame } from './games.ts'
 
@@ -71,7 +73,7 @@ export const DEFAULT_MIN_TRANSITION_ROW = 50
 const MAX_UNLABELLED_SHARE = 0.05
 const DAY_MS = 86_400_000
 /** Raise when the target or the strata change, so finished patches take a new target too. */
-const WEIGHTING_METHOD = 'ladder-game-poststrat-v2'
+const WEIGHTING_METHOD = 'ladder-game-poststrat-v4'
 /** Older saved estimates are not used in place of a missing current one. */
 const MAX_POPULATION_AGE_DAYS = 7
 
@@ -325,7 +327,8 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
   // Load lobby-ranks first so we can build the exact forward seed -> lobby median transition matrix
   // in a single streaming pass over samples/*.jsonl.
   const lobbyRanksDir = join(root, 'lobby-ranks')
-  const lobbyIndices = new Map<string, number[]>()
+  // A crash can make the collector write the same lookup twice, so keep one rank per player and game.
+  const lobbyPlayers = new Map<string, Map<string, { index: number; lag: number }>>()
   if (existsSync(lobbyRanksDir)) {
     const files = (await readdir(lobbyRanksDir)).filter(f => f.endsWith('.jsonl')).sort()
     for (const file of files) {
@@ -334,26 +337,32 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
         if (!line.trim()) continue
         const row = JSON.parse(line) as {
           matchId?: unknown
+          puuid?: unknown
+          lagMs?: unknown
           entry?: { tier?: unknown; rank?: unknown } | null
         }
-        if (typeof row.matchId !== 'string' || !row.entry) continue
+        if (typeof row.matchId !== 'string' || typeof row.puuid !== 'string' || !row.entry) continue
         const stratum = normalizeStratum(row.entry.tier, row.entry.rank)
         if (!stratum) continue
         const idx = STRATUM_INDEX.get(stratum)
         if (idx === undefined) continue
-        let list = lobbyIndices.get(row.matchId)
-        if (!list) {
-          list = []
-          lobbyIndices.set(row.matchId, list)
+        let players = lobbyPlayers.get(row.matchId)
+        if (!players) {
+          players = new Map()
+          lobbyPlayers.set(row.matchId, players)
         }
-        list.push(idx)
+        // The rank seen closest to the end of the game describes that game best.
+        const lag = typeof row.lagMs === 'number' ? Math.abs(row.lagMs) : Infinity
+        const seen = players.get(row.puuid)
+        if (!seen || lag < seen.lag) players.set(row.puuid, { index: idx, lag })
       }
     }
   }
 
   const lobbyStratum = new Map<string, string>()
-  for (const [matchId, indices] of lobbyIndices) {
-    if (indices.length < MIN_LOBBY_RANKED_PLAYERS) continue
+  for (const [matchId, players] of lobbyPlayers) {
+    if (players.size < MIN_LOBBY_RANKED_PLAYERS) continue
+    const indices = Array.from(players.values(), player => player.index)
     indices.sort((a, b) => a - b)
     const medianIdx = indices[Math.floor((indices.length - 1) / 2)]!
     lobbyStratum.set(matchId, STRATA[medianIdx]!)
@@ -364,6 +373,8 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
   const transitionCounts = new Map<string, Map<string, number>>()
   const transitionRowTotals = new Map<string, number>()
   let excludedActiveSeedAppearances = 0
+  // A seed's checks all ask for the same window, so a game archived after the first check is found again.
+  const countedAppearances = new Set<string>()
 
   const recordForwardAppearance = (
     stratum: string | null,
@@ -372,9 +383,17 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
     rankPoll: unknown,
   ) => {
     if (!stratum) return
-    if (typeof seedPuuid === 'string' && typeof rankPoll === 'string' && activeSeedKeys.has(`${seedPuuid}\0${rankPoll}`)) {
-      excludedActiveSeedAppearances++
-      return
+    if (typeof seedPuuid === 'string' && typeof rankPoll === 'string') {
+      const seedKey = `${seedPuuid}\0${rankPoll}`
+      if (activeSeedKeys.has(seedKey)) {
+        excludedActiveSeedAppearances++
+        return
+      }
+      if (matchId) {
+        const appearance = `${matchId}\0${seedKey}`
+        if (countedAppearances.has(appearance)) return
+        countedAppearances.add(appearance)
+      }
     }
     forwardAppearances.set(stratum, (forwardAppearances.get(stratum) ?? 0) + 1)
     if (matchId) {
@@ -516,9 +535,10 @@ export async function loadLadderPopulation(options: {
     if ((APEX_TIERS as readonly string[]).includes(s)) {
       players = apexCounts[s as (typeof APEX_TIERS)[number]]!.count
     } else {
-      const lo = typeof info?.pageBound?.lo === 'number' ? info.pageBound.lo : 0
+      const lo = Number.isInteger(info?.pageBound?.lo) ? info!.pageBound!.lo as number : 0
       const hi = info?.pageBound?.hi
-      if (!(lo > 0) || hi === null || hi === undefined) {
+      // The last page is known only once the page right after it was seen empty.
+      if (!(lo > 0) || hi !== lo + 1) {
         return {
           population: null,
           reason: `Division ${s} on ${platform} has an unconverged pageBound (lo=${String(lo)}, hi=${String(hi)}).`,
@@ -710,8 +730,12 @@ function checkSupport(
   const thin: string[] = []
   for (const k of POSTSTRAT_STRATA) {
     const share = targets[k] ?? 0
-    if (!(share > 0)) continue
     const n = counts.get(k) ?? 0
+    if (!(share > 0)) {
+      // These games would get weight zero while still counting as used.
+      if (n > 0) thin.push(`${k} (${n} games, no ladder share)`)
+      continue
+    }
     if (n < minStratumGames) thin.push(`${k} (${n})`)
   }
   return thin
@@ -936,6 +960,8 @@ export function computePeriodWeights(params: {
   for (const row of strataSummary) {
     hash.update(`${row.stratum}\t${row.sampleGames}\t${row.targetShare}\t${row.weightPerGame}\n`)
   }
+  // Two games can swap strata without changing any total above, but the rates change.
+  for (const id of [...weightsByMatchId.keys()].sort(compareCodeUnits)) hash.update(`${id}\t${weightsByMatchId.get(id)}\n`)
   hash.update(`shares:${alphaL.toFixed(6)}:${alphaS.toFixed(6)}:L=${countL}:S=${countS}:apex=${countApexArchive}:U=${countU}\n`)
 
   const subsetNote = useL && useS

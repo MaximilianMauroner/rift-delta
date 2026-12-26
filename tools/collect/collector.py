@@ -1359,7 +1359,13 @@ class Collector:
         if len(blocked) == len(STRATA):
             return False
         stratum = sampling.next_stratum(self.strata_stats(), exclude=blocked)
-        snapshot = self.league_entries(stratum)
+        try:
+            snapshot = self.league_entries(stratum)
+        except RiotHTTPError as err:
+            if err.status == 403:
+                # The same stratum would come first again, and no other would ever enroll.
+                self.exhausted[stratum.key] = now + 600
+            raise
         if snapshot is None:
             self.exhausted[stratum.key] = now + 600
             return True

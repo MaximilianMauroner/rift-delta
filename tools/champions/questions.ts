@@ -186,10 +186,17 @@ export class Experience {
   }
 }
 
-/** Writes the results into a finished period's index. The file may be a hard link into the set cache, so it is replaced, not edited. */
-export async function addQuestions(indexPath: string, ...results: Questions[]) {
+/**
+ * Writes the results into a finished period's index. Lane leads join their tier row. Experience stays a
+ * separate list, because its tiers compare champions that this region and period may not have. The file may be a hard link into the set cache, so it is replaced, not edited.
+ */
+export async function addQuestions(indexPath: string, lanes: Questions, experience: Questions) {
   const index = JSON.parse(await readFile(indexPath, 'utf8')) as PublishedChampionsIndex
-  for (const row of index.tierRows) Object.assign(row, ...results.map(result => result[`${row.role}:${row.championId}`]))
+  for (const row of index.tierRows) Object.assign(row, lanes[`${row.role}:${row.championId}`])
+  index.experience = Object.entries(experience).map(([key, result]) => {
+    const [role, championId] = key.split(':') as [Role, string]
+    return { role, championId: Number(championId), ...result }
+  })
   const temporary = `${indexPath}.tmp-${process.pid}`
   await writeFile(temporary, `${JSON.stringify(index)}\n`)
   await rename(temporary, indexPath)
