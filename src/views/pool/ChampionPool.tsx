@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { focusAfterRemoval } from '../../browser/focus'
 import { Select } from '../../components/ui/select'
 import { Button } from '../../components/ui/button'
 import type { PersonalHistory } from '../../domains/champions/personal'
@@ -35,14 +36,18 @@ export function PoolEditor({ storageKey, index, history, pool, onChange }: {
     </div>
     <p>Saved on this browser for draft. Pinned champions appear first.</p>
     {failed && <p role="alert">Could not save your changes on this browser.</p>}
-    <ul>{pool.map(entry => {
+    <ul>{pool.map((entry, position) => {
       const row = champ(entry.championId)
       return <li key={row.id}>
         {index && <ChampionAvatar champion={row} patch={index.meta.scope.patch} />}
         <b>{row.name}</b>
         <Button variant="tab" aria-pressed={entry.pinned} aria-label={(entry.pinned ? 'Unpin ' : 'Pin ') + row.name}
           onClick={() => update(pool.map(item => item === entry ? { ...item, pinned: !item.pinned } : item))}>{entry.pinned ? 'Pinned' : 'Pin'}</Button>
-        <Button variant="ghost" aria-label={'Remove ' + row.name} onClick={() => update(pool.filter(item => item !== entry))}>×</Button>
+        <Button variant="ghost" data-remove aria-label={'Remove ' + row.name} onClick={event => {
+          const editor = event.currentTarget.closest('.pool-editor')
+          update(pool.filter(item => item !== entry))
+          focusAfterRemoval(editor, position, editor?.querySelector('select'))
+        }}>×</Button>
       </li>
     })}</ul>
     {suggestions.some(id => available.includes(id)) && <div>

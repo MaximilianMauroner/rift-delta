@@ -171,6 +171,9 @@
 /* Wins are filled, losses are outlined, so the result reads without colour. */
 .series-scores [data-result=W] { color: var(--up); background: var(--up-wash); }
 .series-scores [data-result=L] { color: var(--down); background: transparent; box-shadow: inset 0 0 0 1px var(--down-edge); font-weight: 600; }
+/* The selected row's fill is too light for the result inks, so scores sit on the page colour. */
+.board-row:is(.is-selected, .is-picked) .series-scores [data-result=W] { background: color-mix(in srgb, var(--up) 22%, var(--ground)); }
+.board-row:is(.is-selected, .is-picked) .series-scores [data-result=L] { background: var(--ground); }
 .board-col-record b { font-size: var(--type-sm); font-weight: 600; }
 .board-col-record small { display: block; font-size: var(--type-caption); font-weight: 400; margin-top: 2px; color: var(--muted); }
 .board-col-action svg { margin-left: 4px; color: var(--muted); }

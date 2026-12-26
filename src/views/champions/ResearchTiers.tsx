@@ -1,3 +1,4 @@
+import { championFocusKey } from './useChampionFocus'
 import { championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -30,7 +31,7 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
       {!ranked.length && <p>These champions are too close to rank with the games we have.</p>}
       {ranked.filter(row => matches(row.id)).map(({ id, row, score, tier }) => {
         const champ = championCatalogEntry(index.champions, id)
-        return <button key={id} type="button" onClick={() => onSelectChampion(role, id)}>
+        return <button key={id} data-champion={championFocusKey(role, id)} type="button" onClick={() => onSelectChampion(role, id)}>
           <TierMark tier={tier} /><ChampionAvatar champion={champ} patch={index.meta.scope.patch} />
           <b>{champ.name}</b>
           <span>{key === 'lane' ? <>{signed(row.lane14!.gold)} gold · {signed(row.lane14!.xp)} XP<small>{formatInt(row.lane14!.games)} games</small></>

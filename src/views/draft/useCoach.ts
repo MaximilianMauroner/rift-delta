@@ -3,6 +3,7 @@ import { coachClient, ReviewNotFound, type CoachResult } from '../../domains/coa
 
 export const client = coachClient(fetch)
 
+/** While a new query loads, the last answer stays with `stale` set, so the page keeps its height and the reader's place. */
 export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) => Promise<CoachResult<T>>) {
   const [response, setResponse] = useState<{ query: Q, result?: CoachResult<T>, error?: string, missingAt?: string }>()
   useEffect(() => {
@@ -68,7 +69,8 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
       stop()
     }
   }, [generation, load, query])
-  return response?.query === query ? response : undefined
+  if (response?.query === query) return { ...response, stale: false }
+  return response?.result ? { ...response, stale: true } : undefined
 }
 
 export const percent = (value: number) => +(value * 100).toFixed(1) + '%'

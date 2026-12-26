@@ -22,6 +22,7 @@ import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } f
 import { LG_UP_QUERY } from '../shared/breakpoints'
 import { useScalingKnownEmpty } from '../browser/game-state/availability'
 import { useEscape } from '../browser/useEscape'
+import { sheetIsOpen } from '../browser/openSheet'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
   return (
@@ -223,6 +224,7 @@ export function AppNavigation({
   }
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = searchRef ?? ownRef
+  const searchButtonRef = useRef<HTMLButtonElement>(null)
   const [searchOpen, setSearchOpen] = useState(() => {
     if (!onSearch || window.matchMedia(LG_UP_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
@@ -254,7 +256,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
@@ -267,6 +269,7 @@ export function AppNavigation({
   function closeSearch() {
     if (search) onSearch?.('')
     setSearchOpen(false)
+    if (searchOpen) searchButtonRef.current?.focus()
   }
 
   const intent = onIntent ?? preloadView
@@ -329,7 +332,7 @@ export function AppNavigation({
         {section === 'soloq' && mode !== 'login' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
           <div className="bug-find">
             <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
-            <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
+            <Button ref={searchButtonRef} variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
           </div>
         ) : null}
         {pages.length > 0 && <>

@@ -6,7 +6,7 @@ import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowLeft, Search } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -273,7 +273,10 @@ function PairTableSection({
           title={q ? `No ${relation === 'enemy' ? 'opponent' : 'ally'} matches “${search}” in this filter` : `No ${relation === 'enemy' ? 'opponent' : 'ally'} has ${minCellGames} games with ${focalName} in this filter yet`}
           actions={
             <>
-              {q ? <Button type="button" variant="outline" onClick={() => setSearch('')}>Clear the search</Button> : null}
+              {q ? <Button type="button" variant="outline" onClick={event => {
+                event.currentTarget.closest('.ch-pairs')?.querySelector<HTMLElement>('input[type=search]')?.focus()
+                setSearch('')
+              }}>Clear the search</Button> : null}
               {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant="outline" onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
             </>
           }
@@ -368,6 +371,12 @@ export function ChampionDetailView({
   const [relation, setRelation] = useState<'enemy' | 'ally' | 'blind'>('enemy')
   const patch = index.meta.scope.patch
   const champ = championCatalogEntry(index.champions, detail.championId)
+  // The champion names the browser tab and history entry; leaving restores the list's name.
+  useEffect(() => {
+    const list = document.title
+    document.title = `${champ.name} · ${list}`
+    return () => { document.title = list }
+  }, [champ.name])
   const roleDetail: PublishedChampionRoleDetail | undefined =
     detail.roles.find(r => r.role === role)
 
