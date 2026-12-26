@@ -67,6 +67,8 @@
 }
 .coach-pair, .draft-layout, .coach-triple { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .coach .coach-value { font-size: var(--type-xl); font-weight: 700; letter-spacing: var(--tracking-tight); }
+/* Focus lands on this heading after a Lock, so its ring needs room at the top of the screen. */
+#draft-recommendations h2 { scroll-margin-top: 16px; }
 /* The recommendation column: one gap, one card look. */
 .draft-advice { display: grid; gap: 12px; }
 .draft-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 16px; border-radius: var(--r-md); background: var(--raised); }
