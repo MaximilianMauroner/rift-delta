@@ -124,7 +124,11 @@ export function RegionsView({
       if (ownPage) window.scrollTo({ top: boardScroll.current, behavior: 'auto' })
       const row = boardRef.current?.querySelector<HTMLElement>(`[data-region="${CSS.escape(previous)}"]`)
       // Head to head and International have no row for it, so focus goes to the view's own tab.
-      ;(row ?? boardRef.current?.querySelector<HTMLElement>('[aria-pressed=true]'))?.focus({ preventScroll: true })
+      const target = row ?? boardRef.current?.querySelector<HTMLElement>('[aria-pressed=true]')
+      target?.focus({ preventScroll: true })
+      // A region opened from a link has no saved position, so its row can be below the screen or the phone's tab bar.
+      const box = target?.getBoundingClientRect()
+      if (box && (box.top < 0 || box.bottom > window.innerHeight * 0.9)) target?.scrollIntoView({ block: 'center', behavior: 'instant' })
     }
   }, [selectedRegionId])
   const selectedRegion = useMemo(

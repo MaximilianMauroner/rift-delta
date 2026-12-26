@@ -208,7 +208,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
       <div className="matches-ledger-heading">
         <h2 id={headingId} className="section-title matches-heading">{formatNumber(filtered.length)} series</h2>
         <p className="text-xs text-muted">
-          {formatNumber(filteredGameCount)} games · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
+          {formatNumber(filteredGameCount)} {filteredGameCount === 1 ? 'game' : 'games'} · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
         </p>
         {mixedLeagues ? <p className="text-xs text-muted">Only series where both teams are in a rated league are listed, so an international event can have more.</p> : null}
       </div>

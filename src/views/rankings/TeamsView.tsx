@@ -385,6 +385,8 @@ export function TeamsView({
   }
 
   function updatePage(nextPage: number) {
+    // Focus goes along to the new rows. The pager stays below them, off a small screen.
+    boardRef.current?.focus({ preventScroll: true })
     boardRef.current?.scrollIntoView({ block: 'start' })
     setPageState({ scopeKey: pageScopeKey, page: Math.min(Math.max(1, nextPage), page.count) })
   }
@@ -519,7 +521,7 @@ export function TeamsView({
       ) : null}
       <div className="board-layout">
         <div className="board-main min-w-0">
-          <Panel ref={boardRef} className="ranking-board" role="region" aria-label={activeTournament ? activeTournament.label : 'Power ranking'}>
+          <Panel ref={boardRef} tabIndex={-1} className="ranking-board" role="region" aria-label={activeTournament ? activeTournament.label : 'Power ranking'}>
             {activeTournament ? <PanelHeader
               title={`${activeTournament.label} standings`}
               description={`Ranks and scores at the event endpoint, ${formatDate(activeTournament.boundaryDate)}.${board.showsWholeTournamentField ? ' Includes every participant.' : ''}`}
