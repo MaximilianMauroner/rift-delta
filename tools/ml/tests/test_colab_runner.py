@@ -44,6 +44,8 @@ for rule in script:
     if rule["match"] in " ".join(args) and rule.get("times", 1) > 0:
         rule["times"] = rule.get("times", 1) - 1
         rules.write_text(json.dumps(script))
+        if rule.get("real"):
+            break
         if "adds" in rule:
             live[rule["adds"]] = "?"
             store.write_text(json.dumps(live))
@@ -132,9 +134,9 @@ def env(tmp_path):
     return {"tmp": tmp_path, "remote": remote, "bundle": bundle, "env": environ}
 
 
-def plan(tmp, stages):
+def plan(tmp, stages, **more):
     path = tmp / "plan.json"
-    path.write_text(json.dumps({"setup": ["true"], "stages": stages}))
+    path.write_text(json.dumps({"setup": ["true"], "stages": stages} | more))
     return path
 
 
@@ -161,7 +163,7 @@ def argv(env, *extra, stages=None):
         "--remote-root",
         str(env["remote"]),
         "--plan",
-        str(plan(env["tmp"], stages or [stage(n) for n in ORDER])),
+        str(plan(env["tmp"], stages or [stage(n) for n in ORDER], **env.get("plan", {}))),
         "--session",
         "test-session",
         "--heartbeat-s",
@@ -344,7 +346,6 @@ def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypa
     monkeypatch.setenv("RIFT_ML_NATIVE", "require")
     with pytest.raises(FileNotFoundError, match="rift-ml-choices is required"):
         native.binary("ml-choices")
-
 
 
 def events(ids):
@@ -616,7 +617,8 @@ def stops(env):
 def test_a_finished_stage_needs_no_inputs_to_be_downloaded(env, bundle):
     weights = finished(env, bundle)
     result = attach(env, "--resume", "--stages", "c2")
-    assert result.returncode == 0, result.stderr
+    # Saved, but without its inputs nothing shows that it belongs to this run.
+    assert result.returncode == 1 and "lake/events.parquet" in result.stderr, result.stderr
     assert weights.read_text() == "trained" and len(stops(env)) == 1
     assert not any("pip install" in line for line in ssh_lines(env))
 
@@ -676,7 +678,7 @@ def test_a_broken_digest_never_costs_a_finished_stage(env, bundle, digest, extra
     (env["tmp"] / "out/c2.tar.gz").write_bytes(b"old")
     (env["tmp"] / "out/c2.tar.gz.sha256").write_bytes(digest.encode(errors="surrogateescape"))
     result = attach(env, "--stages", "c2", *extra, bundle=bundle)
-    assert result.returncode == (0 if extra else 1), result.stderr
+    assert result.returncode == 1, result.stderr
     assert weights.read_text() == "trained" and len(stops(env)) == 1
 
 
@@ -697,28 +699,29 @@ def test_a_lost_answer_does_not_launch_a_stage_twice(env):
 
 
 # How a session ends. Rows: launch by this runner, copy in --out, state of the VM.
-#   none: no copy. broken: an unreadable digest. old: a verified copy of an earlier result.
-#   verified: the copy of this result.
+#   none: no copy. broken: an unreadable digest. unknown: a verified copy without a run ID.
+#   old: a verified copy of another run. verified: the copy of the run on the VM.
 #   stop: at once. save: only after trying for 30 minutes to save the result or reach the VM.
 #   "-" cannot happen:
 #   (1) A launch removes the old digest first, so only a later download can make a verified copy.
 #       It needs a launch that worked and a finished stage.
 #   (2) "failed" means the VM confirmed that nothing started. The exit file was removed just before,
 #       so nothing runs, finished or failed there.
-#   (*) A verified copy from an earlier run looks the same as one of this result. Only a check of
-#       the inputs could tell them apart, which this runner does not have.
 DECISIONS = """
 launch     copy      running  finished  failed  absent  no-answer
 not-tried  none      stop     save      stop    stop    save
 not-tried  broken    stop     save      stop    stop    save
-not-tried  old       stop     stop*     stop    stop    save
+not-tried  unknown   stop     save      stop    stop    save
+not-tried  old       stop     save      stop    stop    save
 not-tried  verified  stop     stop      stop    stop    save
 failed     none      -2       -2        -2      stop    save
 failed     broken    -2       -2        -2      stop    save
+failed     unknown   -2       -2        -2      stop    save
 failed     old       -2       -2        -2      stop    save
 failed     verified  -1       -1        -1      -1      -1
 lost       none      stop     save      stop    stop    save
 lost       broken    stop     save      stop    stop    save
+lost       unknown   stop     save      stop    stop    save
 lost       old       stop     save      stop    stop    save
 lost       verified  -1       stop      -1      -1      save
 """
@@ -729,7 +732,7 @@ def decisions():
     for launch, copy, *cells in rows:
         for vm, cell in zip(head[2:], cells, strict=True):
             marks = [pytest.mark.skip(reason=f"cannot happen, note {cell[1]}")] if cell[0] == "-" else []
-            yield pytest.param(launch, copy, vm, cell.strip("*"), marks=marks, id=f"{launch}-{copy}-{vm}")
+            yield pytest.param(launch, copy, vm, cell, marks=marks, id=f"{launch}-{copy}-{vm}")
 
 
 def direct(tmp_path, *extra):
@@ -758,12 +761,17 @@ def test_how_a_session_ends(tmp_path, capfd, launch, copy, vm, expected):
     """The decision itself, with the VM's answers given. No download ever works here."""
     module, runner, out = direct(tmp_path)
 
-    def save():
+    on_vm = "2" * 16
+
+    def save(run):
+        digest = hashlib.sha256(b"archive").hexdigest()
         (out / "c1.tar.gz").write_bytes(b"archive")
-        (out / "c1.tar.gz.sha256").write_text(f"{hashlib.sha256(b'archive').hexdigest()}  c1.tar.gz")
+        (out / "c1.tar.gz.sha256").write_text(f"{digest}  c1.tar.gz")
+        if run:
+            (out / "c1.tar.gz.run.json").write_text(json.dumps({"run": run, "sha256": digest}))
 
     if copy != "none":
-        save()
+        save({"old": "1" * 16, "unknown": None}.get(copy, on_vm))
     if copy == "broken":
         (out / "c1.tar.gz.sha256").write_text("")
     answers = {"running": "RUNNING 5", "finished": "EXIT 0", "failed": "EXIT 3", "absent": "ABSENT"}
@@ -780,7 +788,8 @@ def test_how_a_session_ends(tmp_path, capfd, launch, copy, vm, expected):
             code = 1 if launch == "failed" else 255
             now = "ABSENT" if launch == "failed" else "RUNNING 5"
         elif "echo RUNNING" in line:
-            code, text = (1, "") if now is None else (0, now + "\n")
+            about = "" if now == "ABSENT" else f" 0 {'a' * 64} {runner.runs.get('c1', on_vm)}"
+            code, text = (1, "") if now is None else (0, f"{now}{about}\n")
         elif "du -sk" in line:
             code = 1
         if code and _.get("check", True):
@@ -795,7 +804,7 @@ def test_how_a_session_ends(tmp_path, capfd, launch, copy, vm, expected):
         runner.launch(runner.stages[0])
         assert len(launches) == 1
     if launch == "lost" and copy == "verified":
-        save()  # Downloaded after it finished.
+        save(runner.runs["c1"])  # Downloaded after it finished.
     now = answers.get(vm)
     capfd.readouterr()  # Only what the end of the session says counts.
     began = runner.clock()
@@ -848,7 +857,7 @@ def test_a_saved_stage_may_run_again_and_fail(env, drive, fault):
 
 def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env, drive):
     assert drive()[0] == 0
-    again = [stage("c1", "echo new > models/c1/done")]
+    again = [stage("c1", "mkdir -p models/c1 && echo new > models/c1/done")]
     broken = [{"match": "tar -czf", "exit": 1, "times": 9999}]
     code, err = drive("--attach", stages=again, script=broken, live=OPEN)
     assert code == 1 and "not saved and end with the session: c1" in err and live(env) == {}
@@ -860,7 +869,7 @@ def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env, drive
 def test_a_failed_vm_check_after_the_rescue_loses_nothing(env, bundle):
     weights = finished(env, bundle)
     env["env"]["FAKE_LOSES"] = "rift_ml/specialists.py"  # The upload seems to work.
-    result = attach(env, "--resume", bundle=bundle)
+    result = attach(env, "--stages", "c3", bundle=bundle)
     assert result.returncode == 1 and "rift_ml/specialists.py" in result.stderr, result.stderr
     assert weights.read_text() == "trained" and len(stops(env)) == 1
 
@@ -1408,7 +1417,7 @@ def test_attaching_leaves_a_working_vm_alone(env, drive):
         "--attach", "--resume", live={"m-1": "test-session"},
         script=[{"match": "&& true", "exit": 1, "times": 99}],
     )
-    assert code == 0, err
+    assert code == 1 and "nothing recorded what it was made from" in err  # An older runner's.
     assert (env["tmp"] / "out/c1.tar.gz").exists()
     assert not any(line.endswith("tar -xf -") for line in ssh_lines(env))
 
@@ -1648,18 +1657,17 @@ def test_silence_ends_the_run_after_half_an_hour(env, drive, poll_s):
 
 def test_silence_is_counted_from_the_last_answer(env, drive):
     """Two silences of 20 minutes with one answer between them are not one of 40."""
+    drive.time.on_sleep = lambda: drive.time.slept > 2400 and (env["remote"] / "go").touch()
     code, err = drive(
         "--poll-s", "60",
         stages=[stage("c1", "until [ -f go ]; do sleep 0.05; done; mkdir -p models/c1; echo > models/c1/done")],
         script=[
             {"match": POLL, "exit": 1, "times": 20},
-            {"match": POLL, "stdout": "RUNNING 1", "exit": 0},
+            {"match": POLL, "real": True},  # The VM itself answers.
             {"match": POLL, "exit": 1, "times": 20},
-            {"match": POLL, "stdout": "RUNNING 1; ", "exit": 0},
         ],
-        prepare=lambda module, runner: (env["remote"].mkdir(), (env["remote"] / "go").touch()),
     )
-    assert code == 0, err
+    assert code == 0 and drive.time.slept >= 2400, err
 
 
 @pytest.mark.parametrize(
@@ -1684,7 +1692,8 @@ def test_an_attached_vm_gets_the_same_patience(env, drive):
         "--attach", "--resume", "--poll-s", "60", live={"m-1": "test-session"},
         script=[{"match": POLL, "exit": 1, "times": 20}],
     )
-    assert code == 0 and (env["tmp"] / "out/c1.tar.gz").exists(), err
+    assert code == 1 and "nothing recorded what it was made from" in err  # An older runner's.
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
 
 
 def test_saving_has_an_upper_limit_too(env, drive):
@@ -2162,3 +2171,335 @@ def test_advice_to_stop_a_session_mentions_runners_elsewhere(env, drive, extra):
     code, err = drive(*extra, live=OPEN, prepare=clock_at("2026-12-26T08:00+00:00"))
     assert code == (3 if extra else 1) and "colab stop -s " in err
     assert "on another computer" in err[: err.index("colab stop -s ")], err
+
+
+# Strict resume. A saved stage stands in for a run only if it was made from the same inputs, code and
+# settings. Otherwise the runner says what differs and stops; it never picks a result by itself.
+
+
+def quiet(env, *extra, **kw):
+    return run(env, *QUIET, *extra, **kw)
+
+
+def tagged(name, tag="v1", needs=None):
+    """A stage whose output names its own version and holds a copy of what it read."""
+    read = f"cat models/{needs}/done;" if needs else ""
+    out = f"models/{name}"
+    return stage(name, f"mkdir -p {out} && ( {read} echo {name}-{tag} ) > {out}/done")
+
+
+def chain(tag="v1", first="v1"):
+    return [tagged("c1", first), tagged("c2", tag, "c1"), tagged("oof", needs="c2")]
+
+
+def launched(env):
+    return [n for line in ssh_lines(env) for n in ORDER if f"> .runner/{n}.log" in line]
+
+
+def result_of(env, name, out="out"):
+    return (env["tmp"] / out / f"extracted/models/{name}/done").read_text().split()
+
+
+def forget_calls(env):
+    (env["tmp"] / "colab.log").unlink(missing_ok=True)
+
+
+def reopen(env):
+    """The fake VM keeps its files. This lists its session again, as if it had never been stopped."""
+    (env["tmp"] / "sessions.json").write_text(json.dumps(OPEN))
+    forget_calls(env)
+
+
+def contents(folder):
+    return {
+        str(p.relative_to(folder)): p.read_bytes()
+        for p in folder.rglob("*")
+        if p.is_file() and p.name not in ("session.json", "runner-state.json", "runner.log")
+    }
+
+
+def other_command(env):
+    return chain("v2")
+
+
+def other_outputs(env):
+    stages = chain()
+    stages[1]["outputs"] = ["models/c2/done"]
+    return stages
+
+
+def other_code(env):
+    (env["bundle"] / "notes.txt").write_text("other code")
+
+
+def other_data(env):
+    with open(env["bundle"] / "lake/frames.parquet", "r+b") as f:
+        f.write(b"x")  # Same size, other content.
+
+
+def another_file(env):
+    (env["bundle"] / "new.py").write_text("")
+
+
+def other_environment(env):
+    env["plan"] = {"env": {"RIFT_ML_WORKERS": "3"}}
+
+
+def other_setup(env):
+    env["plan"] = {"setup": ["true", "true"]}
+
+
+def no_record(env):
+    (env["tmp"] / "out/c1.tar.gz.run.json").unlink()  # As older runners left it.
+
+
+def damaged_record(env):
+    (env["tmp"] / "out/c1.tar.gz.run.json").write_text('{"run": ')
+
+
+def record_of_another_archive(env):
+    shutil.copy(env["tmp"] / "out/c2.tar.gz.run.json", env["tmp"] / "out/c1.tar.gz.run.json")
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        (other_command, "the saved c2 in {out} is not usable for this run, because it was made with other command."),
+        (other_outputs, "the saved c2 in {out} is not usable for this run, because it was made with other outputs."),
+        (other_code, "the saved c1 in {out} is not usable for this run, because it was made with other bundle (notes.txt)."),
+        (other_data, "because it was made with other bundle (lake/frames.parquet)."),
+        (another_file, "because it was made with other bundle (new.py)."),
+        (other_environment, "because it was made with other environment (RIFT_ML_WORKERS)."),
+        (other_setup, "because it was made with other setup."),
+        (no_record, "the saved c1 in {out} is not usable for this run, because nothing recorded what it was made from"),
+        (damaged_record, "because nothing recorded what it was made from"),
+        (record_of_another_archive, "because nothing recorded what it was made from"),
+    ],
+)
+def test_resume_refuses_a_saved_stage_made_from_anything_else(env, change, said):
+    """Before a session starts, and without touching the saved stages."""
+    assert quiet(env, stages=chain()).returncode == 0
+    stages = change(env) or chain()
+    before = contents(env["tmp"] / "out")
+    forget_calls(env)
+    result = quiet(env, "--resume", stages=stages)
+    assert result.returncode == 1 and said.format(out=env["tmp"] / "out") in result.stderr, result.stderr
+    assert "use a new --out" in result.stderr
+    assert calls(env) == [] and contents(env["tmp"] / "out") == before
+
+
+@pytest.mark.parametrize("what", ["lightgbm", "OMP_NUM_THREADS"])
+def test_resume_refuses_another_package_or_setting_on_the_vm(env, what):
+    """Only the VM knows them, so this needs a session. It ends before the upload."""
+    package = env["tmp"] / "site/lightgbm-1.0.dist-info/METADATA"
+    package.parent.mkdir(parents=True)
+    package.write_text("Name: lightgbm\nVersion: 1.0\n")
+    env["env"]["PYTHONPATH"] = str(env["tmp"] / "site")
+    assert quiet(env, stages=chain()[:2]).returncode == 0
+    if what == "lightgbm":
+        package.write_text("Name: lightgbm\nVersion: 2.0\n")
+    else:
+        env["env"][what] = "3"
+    before = contents(env["tmp"] / "out")
+    shutil.rmtree(env["remote"])
+    forget_calls(env)
+    result = quiet(env, "--resume", stages=chain())
+    assert result.returncode == 1 and f"made with other runtime ({what})" in result.stderr, result.stderr
+    assert launched(env) == [] and not any("tar -x" in line for line in ssh_lines(env))
+    assert len(stops(env)) == 1 and contents(env["tmp"] / "out") == before
+
+
+def test_a_stage_made_from_an_earlier_result_that_was_replaced_is_refused(env):
+    assert quiet(env, stages=chain()[:2]).returncode == 0
+    assert quiet(env, "--stages", "c1", stages=chain()[:2]).returncode == 0  # Same text, new run.
+    forget_calls(env)
+    result = quiet(env, "--resume", stages=chain()[:2])
+    assert result.returncode == 1 and calls(env) == []
+    assert "the saved c2" in result.stderr and "other earlier stages (c1)" in result.stderr
+
+
+def test_a_partial_resume_needs_the_earlier_stages(env):
+    result = quiet(env, "--resume", "--stages", "c2", stages=chain())
+    assert result.returncode == 1 and calls(env) == []
+    assert "c1 comes before c2, but it is not in --stages and has no usable copy" in result.stderr
+    assert quiet(env, "--stages", "c1", stages=chain()).returncode == 0
+    shutil.rmtree(env["remote"])
+    forget_calls(env)
+    result = quiet(env, "--resume", "--stages", "c2", stages=chain())
+    assert result.returncode == 0 and launched(env) == ["c2"], result.stderr
+    assert result_of(env, "c2") == ["c1-v1", "c2-v1"]
+
+
+@pytest.mark.parametrize("extra", [(), ("--resume",)])
+def test_a_newer_result_of_another_run_is_saved_apart_and_refused(env, extra):
+    out = env["tmp"] / "out"
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    ours = contents(out)
+    assert quiet(env, "--out", str(env["tmp"] / "other"), stages=chain(first="v2")[:1]).returncode == 0
+    reopen(env)
+    result = quiet(env, "--attach", *extra, stages=chain())
+    assert result.returncode == 1 and len(stops(env)) == 1 and launched(env) == [], result.stderr
+    assert "the VM holds another result of c1 (run " in result.stderr
+    (apart,) = (out / "apart").glob("c1-*.tar.gz")
+    assert f"saved as {apart}" in result.stderr
+    with tarfile.open(apart) as archive:
+        assert archive.extractfile("models/c1/done").read() == b"c1-v2\n"
+    now = contents(out)
+    assert {n: now[n] for n in ours} == ours and result_of(env, "c1") == ["c1-v1"]
+    reopen(env)  # Asked again: the same answer, and no second download.
+    assert "another result of c1" in quiet(env, "--attach", *extra, stages=chain()).stderr
+    assert not any("tar -czf" in line for line in ssh_lines(env)) and contents(out) == now
+    reopen(env)  # The way on that the message names.
+    result = quiet(
+        env, "--attach", "--resume", "--out", str(env["tmp"] / "new"), stages=chain(first="v2")
+    )
+    assert result.returncode == 0 and launched(env) == ["c2", "oof"], result.stderr
+    assert result_of(env, "oof", "new") == ["c1-v2", "c2-v1", "oof-v1"]
+
+
+def test_resume_replaces_changed_outputs_on_the_vm(env):
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    (env["remote"] / "models/c1/done").write_text("WRONG")
+    (env["remote"] / "models/c1/left").write_text("over")
+    reopen(env)
+    result = quiet(env, "--attach", "--resume", stages=chain()[:2])
+    assert result.returncode == 0 and launched(env) == ["c2"], result.stderr
+    assert result_of(env, "c2") == ["c1-v1", "c2-v1"]
+    assert not (env["remote"] / "models/c1/left").exists()
+
+
+def test_a_stage_that_read_changed_files_is_never_reused(env):
+    """Without --resume, c2 reads what the VM has. The record then names no run for c1."""
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    (env["remote"] / "models/c1/done").write_text("WRONG")
+    reopen(env)
+    assert quiet(env, "--attach", "--stages", "c2", stages=chain()[:2]).returncode == 0
+    forget_calls(env)
+    result = quiet(env, "--resume", stages=chain())
+    assert result.returncode == 1 and "other earlier stages (c1)" in result.stderr and calls(env) == []
+
+
+def test_resume_repairs_the_extracted_folder(env):
+    assert quiet(env, stages=chain()[:2]).returncode == 0
+    shutil.rmtree(env["tmp"] / "out/extracted/models/c2")
+    (env["tmp"] / "out/extracted/models/c1/done").write_text("WRONG")
+    forget_calls(env)
+    result = quiet(env, "--resume", stages=chain()[:2])
+    assert result.returncode == 0 and calls(env) == [], result.stderr
+    assert result_of(env, "c1") == ["c1-v1"] and result_of(env, "c2") == ["c1-v1", "c2-v1"]
+
+
+def test_an_empty_output_folder_is_not_success(env):
+    result = quiet(env, stages=[stage("c1", "mkdir -p models/c1"), tagged("c2")])
+    assert result.returncode == 1 and "it wrote no files" in result.stderr, result.stderr
+    assert launched(env) == ["c1"] and len(stops(env)) == 1
+
+
+def test_files_that_changed_after_the_stage_ended_are_saved_but_not_used(env):
+    late = (
+        "mkdir -p models/c1 && echo good > models/c1/done && "
+        "(until [ -s .runner/c1.files ]; do sleep 0.02; done; echo bad > models/c1/done) &"
+    )
+    result = quiet(env, "--poll-s", "1", stages=[stage("c1", late), tagged("c2")])
+    assert result.returncode == 1 and launched(env) == ["c1"], result.stderr
+    assert "its files changed after the stage had finished" in result.stderr
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
+    result = quiet(env, "--resume", stages=[stage("c1", late), tagged("c2")])
+    assert result.returncode == 1 and "its files changed after" in result.stderr
+
+
+def background(env, *extra, stages):
+    return subprocess.Popen(
+        argv(env, *QUIET, *extra, stages=stages), env=env["env"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )
+
+
+def wait_for(path, process):
+    deadline = time.time() + 60
+    while not path.exists():
+        assert time.time() < deadline and process.poll() is None
+        time.sleep(0.02)
+
+
+def test_a_run_replaced_on_the_vm_is_not_taken_as_ours(env):
+    slow = [stage("c1", "until [ -e go ]; do sleep 0.02; done; mkdir -p models/c1; echo A > models/c1/done")]
+    process = background(env, stages=slow)
+    wait_for(env["remote"] / ".runner/c1.pid", process)
+    (env["remote"] / ".runner/c1.run").write_text(f"{'a' * 64} {'b' * 16}\n")
+    _, stderr = process.communicate(timeout=60)
+    assert process.returncode == 1 and "another runner replaced this run on the VM" in stderr
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_a_stage_that_outlived_its_runner_is_used_only_for_the_same_inputs(env, same):
+    slow = "until [ -e go ]; do sleep 0.02; done; "
+    stages = [stage("c1", slow + chain()[0]["command"]), *chain()[1:]]
+    first = background(env, stages=stages)
+    wait_for(env["remote"] / ".runner/c1.pid", first)
+    first.send_signal(signal.SIGKILL)  # This machine died; the VM goes on.
+    first.communicate(timeout=30)
+    forget_calls(env)
+    if not same:
+        other_code(env)
+    timer = subprocess.Popen(["sh", "-c", f"sleep 1; touch {env['remote']}/go"])
+    result = quiet(env, "--attach", "--resume", stages=stages)
+    timer.wait()
+    assert "already running on the VM" in result.stderr and len(stops(env)) == 1
+    assert result_of(env, "c1") == ["c1-v1"]  # Saved either way.
+    if same:
+        assert result.returncode == 0 and launched(env) == ["c2", "oof"], result.stderr
+    else:
+        assert result.returncode == 1 and launched(env) == [], result.stderr
+        assert "the saved c1" in result.stderr and "made with other bundle" in result.stderr
+
+
+@pytest.mark.parametrize("left", ["", "half", "a b c d"])
+def test_a_damaged_run_id_on_the_vm_costs_no_result(env, left):
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    (env["remote"] / ".runner/c1.run").write_text(left)
+    shutil.rmtree(env["tmp"] / "out")
+    reopen(env)
+    result = quiet(env, "--attach", "--resume", stages=chain())
+    assert result.returncode == 1 and "is not usable for this run" in result.stderr, result.stderr
+    assert result_of(env, "c1") == ["c1-v1"] and launched(env) == [] and len(stops(env)) == 1
+
+
+@pytest.mark.parametrize("lost", ["c1.tar.gz.sha256", "c1.tar.gz.run.json", "c1.tar.gz"])
+def test_a_download_cut_short_by_a_crash_is_done_again(env, lost):
+    """The digest is written last. Without it, or without the archive, nothing counts as saved."""
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    (env["tmp"] / "out" / lost).unlink()
+    (env["tmp"] / "out/c1.tar.gz.sha256").unlink(missing_ok=True)
+    reopen(env)
+    result = quiet(env, "--attach", "--resume", stages=chain()[:2])
+    assert result.returncode == 0 and launched(env) == ["c2"], result.stderr
+    assert not (env["tmp"] / "out/apart").exists()
+
+
+def test_resume_without_the_bundle_cannot_compare_anything(env):
+    assert quiet(env, stages=chain()[:1]).returncode == 0
+    forget_calls(env)
+    command = argv(env, *QUIET, "--resume", stages=chain()[:1])
+    at = command.index("--bundle")
+    del command[at : at + 2]
+    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
+    assert result.returncode == 1 and "without --bundle" in result.stderr and calls(env) == []
+
+
+@pytest.mark.parametrize("output", ["/etc", "../other", "models/../../x", "."])
+def test_outputs_stay_inside_the_remote_root(env, output):
+    result = quiet(env, stages=[dict(stage("c1"), outputs=[output])])
+    assert result.returncode and "inside the remote root" in result.stderr and calls(env) == []
+
+
+def test_the_vm_reads_quotes_and_newlines_in_a_command_unchanged(env):
+    odd = "mkdir -p models/c1\nprintf '%s\\n' \"it's \\\\ é\" > models/c1/done"
+    assert quiet(env, stages=[stage("c1", odd)]).returncode == 0
+    forget_calls(env)
+    assert quiet(env, "--resume", stages=[stage("c1", odd)]).returncode == 0 and calls(env) == []
+
+
+def test_a_dry_resume_prints_the_plan_only(env):
+    result = quiet(env, "--dry-run", "--resume", stages=chain())
+    assert result.returncode == 0 and calls(env) == [] and not (env["tmp"] / "out").exists()
