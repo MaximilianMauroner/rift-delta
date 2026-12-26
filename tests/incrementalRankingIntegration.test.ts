@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { MatchRecord, MatchRosterSnapshot, Role, Side, TeamProfile } from '../src/domains/rankings/types.ts'
-import { buildRankingIncrementally, obsoletePublicArtifactPaths, mergePartialPlayerDirectoryArtifact, type IncrementalRankingBuildResult, type RestoredIncrementalAuthority } from '../scripts/incremental-ranking-orchestrator.ts'
+import { buildRankingIncrementally, RANKING_INCREMENTAL_IMPORTER_VERSION, RANKING_REPLAY_IMPORT_VERSION, obsoletePublicArtifactPaths, mergePartialPlayerDirectoryArtifact, type IncrementalRankingBuildResult, type RestoredIncrementalAuthority } from '../scripts/incremental-ranking-orchestrator.ts'
 import { createGenerationManifest, prepareSemanticArtifact } from '../scripts/public-artifact-storage.mjs'
 import { prepareStateCheckpoint, prepareStateObject, stateObjectReferenceFor } from '../scripts/incremental-state-storage.mjs'
 import type { RankingSourceImport } from '../scripts/rankings/source-input.ts'
@@ -341,6 +341,24 @@ test('retained generations without replay evidence or scouting bootstrap before 
       }
     }
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('state saved before the series grouping change rebuilds fully although no match row changed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'incremental-series-grouping-'))
+  try {
+    const source = fixtureSource(baseMatches())
+    const base = await run(root, 'baseline', source, { mode: 'gated', cause: 'pending-match', enabled: false })
+    for (const [version, action] of [
+      [RANKING_REPLAY_IMPORT_VERSION, 'no-change'], ['community-source-import-v1', 'publish-full'],
+    ] as const) {
+      const restored = structuredClone(restoreFrom(base))
+      const { compatibility } = restored.canonicalLedger as { compatibility: { importerVersion: string } }
+      compatibility.importerVersion = version
+      const result = await run(root, version, source, { mode: 'gated', cause: 'pending-match', enabled: true, restored })
+      assert.equal(result.action, action)
+    }
+  } finally { await rm(root, { recursive: true, force: true }) }
+  assert.equal(RANKING_INCREMENTAL_IMPORTER_VERSION, 'community-source-import-v1', 'stored raw source receipts must stay readable')
 })
 
 test('retry no-change reconciliation acknowledges a match after publish-to-parent crash', async () => {
