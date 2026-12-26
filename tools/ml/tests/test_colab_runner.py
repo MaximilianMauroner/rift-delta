@@ -39,7 +39,13 @@ if args[0] == "stop":
             pass
 if args[0] == "ssh":
     line = " ".join(args[args.index("--") + 1:])
+    if os.environ.get("FAKE_BREAKS", "\0") in line:
+        sys.exit(1)
     sys.stdout.flush()
+    if "tar -czf" in line and "FAKE_CUTS" in os.environ:
+        whole = subprocess.run(["bash", "-c", line], stdout=subprocess.PIPE).stdout
+        sys.stdout.buffer.write(whole[: len(whole) // 2])
+        sys.exit(0)
     code = subprocess.run(["bash", "-c", line]).returncode
     if "tar -xf -" in line and "FAKE_LOSES" in os.environ:
         (Path(os.environ["FAKE_REMOTE"]) / os.environ["FAKE_LOSES"]).unlink()
@@ -291,36 +297,62 @@ def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypa
 
 
 
-def structure(ids):
+def events(ids):
+    """One destroyed plate per match, which is structure code 0."""
+    import pyarrow as pa
+
+    n = len(ids)
+    return pa.table(
+        {
+            "match_id": pa.array(ids, pa.string()),
+            "timestamp_ms": pa.array([60_000] * n, pa.int64()),
+            "event_idx": pa.array([0] * n, pa.int64()),
+            "event_type": pa.array(["TURRET_PLATE_DESTROYED"] * n, pa.string()),
+            "team_id": pa.array([100] * n, pa.int64()),
+            "killer_id": pa.array([None] * n, pa.int64()),
+            "lane_type": pa.array(["TOP_LANE"] * n, pa.string()),
+            "building_type": pa.array([None] * n, pa.string()),
+            "monster_subtype": pa.array([None] * n, pa.string()),
+            "pos_x": pa.array([None] * n, pa.int64()),
+            "pos_y": pa.array([None] * n, pa.int64()),
+        }
+    )
+
+
+def structure(ids, code=0):
     import pyarrow as pa
 
     return pa.table(
         {
             "match_id": pa.array(ids, pa.string()),
-            "timestamp_ms": pa.array(range(len(ids)), pa.int64()),
-            "code": pa.array([0] * len(ids), pa.int8()),
+            "timestamp_ms": pa.array([60_000] * len(ids), pa.int64()),
+            "code": pa.array([code] * len(ids), pa.int8()),
         }
     )
 
 
 def sources(tmp_path, monkeypatch):
-    """Small stand-ins for everything `pipeline --colab-bundle` collects."""
+    """Small stand-ins for everything `pipeline --colab-bundle` collects.
+
+    M3 has frames but no structure events. M4 has no frames, and C1 does not know its patch.
+    """
+    import numpy as np
     import pyarrow as pa
     import pyarrow.parquet as pq
     from rift_ml import pipeline
 
     lake, root, dd, binaries = (tmp_path / n for n in ("lake", "models", "dd", "native"))
-    for folder in (lake, root / "c1_entities", dd / "16.1.1", binaries):
+    for folder in (lake, root / "c1_entities", dd / "16.1.1", dd / "16.2.1", binaries):
         folder.mkdir(parents=True)
-    pq.write_table(
-        pa.table({"match_id": ["M1", "M2"], "patch": ["16.1", "16.1"]}), lake / "matches.parquet"
-    )
-    pq.write_table(structure(["M1", "M2"]), lake / "structure.parquet")
-    for t in ("history", "frames", "events"):
-        (lake / f"{t}.parquet").write_bytes(t.encode())
+    matches = {"match_id": ["M1", "M2", "M3", "M4"], "patch": ["16.1", "16.1", "16.1", "16.2"]}
+    pq.write_table(pa.table(matches), lake / "matches.parquet")
+    pq.write_table(pa.table({"match_id": ["M1", "M2", "M3"]}), lake / "frames.parquet")
+    pq.write_table(events(["M1", "M2"]), lake / "events.parquet")
+    (lake / "history.parquet").write_bytes(b"history")
     for name in ("championFull.json", "item.json"):
         (dd / "16.1.1" / name).write_text("{}")
-    (root / "c1_entities/embeddings.npz").write_bytes(b"embeddings")
+        (dd / "16.2.1" / name).write_text("{}")
+    np.savez(root / "c1_entities/embeddings.npz", patches=np.array(["16.1"]))
     (root / "c1_entities/manifest.json").write_text('{"slot": "c1_entities"}')
     for name in ("rift-ml-encode", "rift-ml-choices"):
         (binaries / name).write_text("#!/bin/sh\n")
@@ -423,10 +455,10 @@ def test_an_unusable_bundle_fails_before_a_session_opens(env, bundle, damage, na
 
 def test_a_required_patch_missing_from_the_catalog_fails_first(env, bundle):
     spec = json.loads((bundle / "lake/bundle.json").read_text())
-    spec["patches"].append("16.2")
+    spec["patches"].append("16.3")
     (bundle / "lake/bundle.json").write_text(json.dumps(spec))
     result = default_run(env, bundle)
-    assert result.returncode == 1 and "16.2" in result.stderr and calls(env) == []
+    assert result.returncode == 1 and "16.3" in result.stderr and calls(env) == []
 
 
 def test_the_default_plan_needs_a_bundle_on_a_new_session(env, bundle):
@@ -457,16 +489,152 @@ def test_a_file_that_did_not_arrive_stops_the_run(env, bundle):
     assert not any("pip install" in line for line in ssh_lines(env))
 
 
-def test_attaching_without_a_bundle_checks_what_the_vm_holds(env, bundle):
-    shutil.copytree(bundle, env["remote"])
-    (env["remote"] / "lake/events.parquet").unlink()
-    command = argv(env, *QUIET, "--attach")
-    for flag in ("--plan", "--bundle"):
+def attach(env, *extra, bundle=None):
+    """The default plan on an existing session, by default without a local bundle."""
+    command = argv(dict(env, bundle=bundle), *QUIET, "--attach", "--max-poll-failures", "2", *extra)
+    for flag in ("--plan", "--bundle")[: 1 if bundle else 2]:
         at = command.index(flag)
         del command[at : at + 2]
-    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
-    assert result.returncode == 1 and "lake/events.parquet" in result.stderr
+    return subprocess.run(
+        command, env=env["env"], capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("damage", "named"),
+    [
+        (lambda b: (b / "lake/events.parquet").unlink(), "lake/events.parquet"),
+        (lambda b: (b / "rift_ml/specialists.py").unlink(), "rift_ml/specialists.py"),
+        (lambda b: (b / "rift_ml/specialists.py").write_text("old"), "rift_ml/specialists.py"),
+        (lambda b: (b / "rift_ml/left.py").write_text(""), "rift_ml/left.py"),
+        (lambda b: (b / "bin/rift-ml-choices").chmod(0o644), "bin/rift-ml-choices"),
+        (lambda b: shutil.rmtree(b / "ddragon/16.1.1"), "ddragon/16.1.1/item.json"),
+        (lambda b: (b / "lake/bundle.json").unlink(), "--bundle"),
+        (shutil.rmtree, "--bundle"),
+    ],
+)
+def test_attaching_without_a_bundle_checks_the_vm_against_its_own_record(
+    env, bundle, damage, named
+):
+    shutil.copytree(bundle, env["remote"])
+    damage(env["remote"])
+    result = attach(env)
+    assert result.returncode == 1 and named in result.stderr, result.stderr
     assert not any("pip install" in line for line in ssh_lines(env))
+    assert calls(env)[-1]["argv"][0] == "stop"  # Nothing on it needs saving.
+
+
+def test_attaching_without_a_bundle_accepts_a_complete_vm(env, bundle):
+    shutil.copytree(bundle, env["remote"])
+    (env["remote"] / "rift_ml/__pycache__").mkdir()  # What earlier stages leave behind.
+    (env["remote"] / "rift_ml/__pycache__/native.pyc").write_text("")
+    (env["remote"] / "work").mkdir()
+    (env["remote"] / "work/oof_c2.parquet").write_text("")
+    attach(env)
+    assert any("pip install" in line for line in ssh_lines(env))  # The first setup line.
+
+
+def finished(env, bundle, exit_file="0"):
+    """A VM on which c2 finished and an input is gone since."""
+    shutil.copytree(bundle, env["remote"])
+    (env["remote"] / "lake/events.parquet").unlink()
+    for folder in ("models/c2_world", ".runner"):
+        (env["remote"] / folder).mkdir(parents=True)
+    (env["remote"] / "models/c2_world/weights").write_text("trained")
+    if exit_file:
+        (env["remote"] / ".runner/c2.exit").write_text(exit_file)
+    return env["tmp"] / "out/extracted/models/c2_world/weights"
+
+
+def stops(env):
+    return [c for c in calls(env) if c["argv"][0] == "stop"]
+
+
+def test_a_finished_stage_needs_no_inputs_to_be_downloaded(env, bundle):
+    weights = finished(env, bundle)
+    result = attach(env, "--resume", "--stages", "c2")
+    assert result.returncode == 0, result.stderr
+    assert weights.read_text() == "trained" and len(stops(env)) == 1
+    assert not any("pip install" in line for line in ssh_lines(env))
+
+
+@pytest.mark.parametrize("local", ["no bundle", "good bundle", "bad bundle"])
+def test_a_finished_stage_is_saved_before_any_check_can_fail(env, bundle, local):
+    weights = finished(env, bundle)
+    if local == "bad bundle":
+        (bundle / "lake/events.parquet").unlink()
+    if local == "good bundle":  # Then the upload is what fails.
+        env["env"]["FAKE_BREAKS"] = "tar -xf -"
+    result = attach(env, "--resume", bundle=None if local == "no bundle" else bundle)
+    assert result.returncode == 1 and weights.read_text() == "trained", result.stderr
+    assert local == "good bundle" or "lake/events.parquet" in result.stderr
+    assert len(stops(env)) == 1  # The result is safe, so nothing keeps the session.
+
+
+def test_a_running_stage_is_awaited_and_saved_before_the_checks(env, bundle):
+    weights = finished(env, bundle, exit_file=None)
+    end = env["remote"] / ".runner/c2.exit"
+    process = subprocess.Popen(["sh", "-c", f"sleep 1; echo 0 > {end}.tmp; mv {end}.tmp {end}"])
+    (env["remote"] / ".runner/c2.pid").write_text(str(process.pid))
+    result = attach(env, "--resume")
+    process.wait()
+    assert result.returncode == 1 and "lake/events.parquet" in result.stderr, result.stderr
+    assert weights.read_text() == "trained" and len(stops(env)) == 1
+
+
+def kept(env, result):
+    """The session was left alone, and the output says so and how to end it."""
+    assert result.returncode == 1 and stops(env) == [], result.stderr
+    assert "still" in result.stderr and "billing" in result.stderr
+    assert "colab stop -s test-session" in result.stderr
+    assert "session stopped" not in result.stderr
+    return True
+
+
+def test_without_resume_a_failed_check_leaves_a_finished_stage_reachable(env, bundle):
+    finished(env, bundle)
+    result = attach(env)
+    assert kept(env, result) and "c2" in result.stderr
+    assert "lake/events.parquet" in result.stderr
+
+
+def test_without_resume_a_stage_still_at_work_is_not_started_twice(env, bundle):
+    finished(env, bundle, exit_file=None)
+    process = subprocess.Popen(["sleep", "30"])
+    (env["remote"] / ".runner/c2.pid").write_text(str(process.pid))
+    result = attach(env)
+    running = process.poll() is None
+    process.kill()
+    process.wait()
+    assert kept(env, result) and "c2 still runs there; pass --resume" in result.stderr and running
+
+
+def test_lost_contact_leaves_the_session_reachable(env):
+    """The stage may finish while nobody can ask."""
+    env["env"]["FAKE_BREAKS"] = "c1.exit ]"
+    assert kept(env, run(env, *QUIET, "--max-poll-failures", "2", stages=[stage("c1")]))
+
+
+@pytest.mark.parametrize("extra", [(), ("--resume",)])
+def test_a_session_that_cannot_be_asked_is_not_stopped(env, bundle, extra):
+    finished(env, bundle)
+    env["env"]["FAKE_BREAKS"] = ".runner/"
+    assert kept(env, attach(env, *extra))
+
+
+@pytest.mark.parametrize("fault", ["FAKE_BREAKS", "FAKE_CUTS"])  # An error, a short archive.
+def test_a_failed_download_leaves_an_attached_session_reachable(env, bundle, fault):
+    finished(env, bundle)
+    env["env"][fault] = "tar -czf"
+    assert kept(env, attach(env, "--resume", "--stages", "c2"))
+
+
+def test_a_failed_download_leaves_a_new_session_reachable(env):
+    env["env"]["FAKE_BREAKS"] = "tar -czf - -- models/c2"
+    result = run(env, *QUIET, stages=[stage("c1"), stage("c2"), stage("oof")])
+    assert kept(env, result)
+    assert (env["tmp"] / "out/c1.tar.gz").exists() and (env["remote"] / "models/c2/done").exists()
+    assert not any(".runner/oof.log" in line for line in ssh_lines(env))
 
 
 def test_builder_needs_the_embeddings_not_only_a_valid_manifest(tmp_path, monkeypatch):
@@ -484,18 +652,47 @@ def test_builder_needs_the_embeddings_not_only_a_valid_manifest(tmp_path, monkey
     assert not (tmp_path / "built").exists()
 
 
-@pytest.mark.parametrize("content", ["empty", "damaged", "no rows", "other matches"])
-def test_builder_refuses_an_unusable_structure_file(tmp_path, monkeypatch, content):
+@pytest.mark.parametrize("sidecar", ["none", "stale", "null code", "wrong code", "empty"])
+def test_the_bundled_structure_file_always_comes_from_the_bundled_events(
+    tmp_path, monkeypatch, sidecar
+):
+    """The native encoder reads it and never looks at the events, so a stale one goes unnoticed."""
     import pyarrow.parquet as pq
     from rift_ml import pipeline
 
     lake, root, dd, _ = sources(tmp_path, monkeypatch)
-    path = lake / "structure.parquet"
-    if content in ("empty", "damaged"):
-        path.write_bytes(b"" if content == "empty" else path.read_bytes()[:-9])
-    else:
-        pq.write_table(structure([] if content == "no rows" else ["M1", "M9"]), path)
-    with pytest.raises(FileNotFoundError, match="structure.parquet"):
+    old = {
+        "stale": structure(["M1"]),
+        "null code": structure(["M1", "M2"], None),
+        "wrong code": structure(["M1", "M2"], 5),
+        "empty": structure([]),
+    }.get(sidecar)
+    if old is not None:
+        pq.write_table(old, lake / "structure.parquet")
+    pipeline.bundle(lake, root, tmp_path / "built", dd)
+    built = pq.read_table(tmp_path / "built/lake/structure.parquet")
+    assert built.equals(structure(["M1", "M2"]))  # M3 has no such events and is no error.
+
+
+def test_builder_refuses_a_checkpoint_that_lacks_a_needed_patch(tmp_path, monkeypatch):
+    import numpy as np
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    np.savez(root / "c1_entities/embeddings.npz", patches=np.array(["16.0", "16.2"]))
+    with pytest.raises(FileNotFoundError, match="c1_entities.*16.1"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    assert not (tmp_path / "built").exists()
+
+
+@pytest.mark.parametrize("name", ["lake/events.parquet", "c1_entities/embeddings.npz"])
+def test_builder_refuses_unreadable_inputs_before_copying(tmp_path, monkeypatch, name):
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    folder = lake if name.startswith("lake") else root / "c1_entities"
+    (folder / Path(name).name).write_bytes(b"damaged")
+    with pytest.raises(FileNotFoundError, match=Path(name).name):
         pipeline.bundle(lake, root, tmp_path / "built", dd)
     assert not (tmp_path / "built").exists()
 
