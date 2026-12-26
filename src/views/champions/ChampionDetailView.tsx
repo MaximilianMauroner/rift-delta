@@ -398,7 +398,7 @@ export function ChampionDetailView({
       <div className="ch-body">
         {controls}
         {roleTabs}
-        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" variant="outline" onClick={onBack}>Back</Button>}>
+        <StatePlate tabIndex={-1} data-champion-failed="" title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" variant="outline" onClick={onBack}>Back</Button>}>
           {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
         </StatePlate>
       </div>

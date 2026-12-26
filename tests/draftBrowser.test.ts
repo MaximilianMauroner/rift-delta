@@ -35,6 +35,8 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     // Without its icon a champion shows two letters above the name.
     const first = async () => (await table.locator('tbody th').first().innerText()).split('\n').at(-1)!.trim()
     const best = await first()
+    // Rows are taller until their icons have loaded or failed.
+    await page.waitForLoadState('networkidle')
     const height = (await table.boundingBox())!.height
 
     let finish = () => {}
