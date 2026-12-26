@@ -454,6 +454,39 @@ test('mergeIndexes weights ALL-regions by ladderGameVolume and propagates effect
   assert.equal(mixed.tierRows[0]!.winRate, 4900 / 10_000)
 })
 
+test('All regions counts the bans of a champion that one region never picked', () => {
+  const region = (platform: string, picked: number, banned: number) => {
+    const matches = Array.from({ length: 20 }, (_, i): ChampionMatch => ({
+      matchId: `${platform}_${i}`, scope: { ...SIM_SCOPE, platform }, startedAt: '2026-12-10T00:00:00Z', durationSeconds: 1800, winnerTeamId: 100,
+      // Champion 99 is never picked and banned in the same game.
+      bans: i >= picked && i < picked + banned ? [99] : [50],
+      participants: Array.from({ length: 10 }, (_, p) => ({
+        participantId: String(p + 1), teamId: p < 5 ? 100 : 200, championId: p === 0 && i < picked ? 99 : p + 1, role: ROLES[p % 5]!, won: p < 5,
+      })),
+    }))
+    const data = makeWeightedDataset(matches)
+    return buildPublishedArtifacts({
+      analysis: analyzeChampions({ ...data, scope: { ...SIM_SCOPE, platform } }), champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1,
+      validation: null, generatedAt: '2026-12-23T00:00:00.000Z',
+    }).index
+  }
+  const set = { platform: 'ALL', patches: ['16.24'], firstStart: '2026-12-01T00:00:00Z', lastStart: '2026-12-19T00:00:00Z', eligibleGames: 40, heldOutGames: 0 } as unknown as ChampionSet
+  const merged = (indexes: PublishedChampionsIndex[]) => {
+    const row = mergeIndexes(indexes, set).tierRows.find(row => row.championId === 99)!
+    return [row.pickRate, row.banRate!, row.presence].map(rate => Number(rate.toFixed(5)))
+  }
+  const weighted = (index: PublishedChampionsIndex, ladderGameVolume: number) =>
+    ({ ...index, meta: { ...index.meta, weighting: { weighted: true, ladderGameVolume, effectiveGames: 20 } } }) as unknown as PublishedChampionsIndex
+  const a = region('EUW1', 4, 2), b = region('KR', 0, 4)
+  assert.equal(b.tierRows.some(row => row.championId === 99), false)
+  assert.deepEqual(merged([a, b]), [.1, .15, .25])
+  assert.deepEqual(merged([b, a]), [.1, .15, .25])
+  assert.deepEqual(merged([weighted(a, 1000), weighted(b, 1000)]), [.1, .15, .25])
+  assert.deepEqual(merged([weighted(a, 3000), weighted(b, 1000)]), [.15, .125, .275])
+  // Champions that nobody picked in any region stay out of the table.
+  assert.equal(mergeIndexes([b, b], set).tierRows.some(row => row.championId === 99), false)
+})
+
 test('computePeriodWeights splits L and S with consistent targets, combines by Kish shares, handles L-only/S-only, and refuses thin strata', () => {
   const apexSet = new Set<string>(APEX_TIERS)
   const seedTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, 1 / POSTSTRAT_STRATA.length]))
