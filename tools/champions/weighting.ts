@@ -37,6 +37,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
+import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import type { PublishedWeighting } from '../../src/domains/champions/published.ts'
 import type { Archive, StoredGame } from './games.ts'
 
@@ -936,6 +937,8 @@ export function computePeriodWeights(params: {
   for (const row of strataSummary) {
     hash.update(`${row.stratum}\t${row.sampleGames}\t${row.targetShare}\t${row.weightPerGame}\n`)
   }
+  // Two games can swap strata without changing any total above, but the rates change.
+  for (const id of [...weightsByMatchId.keys()].sort(compareCodeUnits)) hash.update(`${id}\t${weightsByMatchId.get(id)}\n`)
   hash.update(`shares:${alphaL.toFixed(6)}:${alphaS.toFixed(6)}:L=${countL}:S=${countS}:apex=${countApexArchive}:U=${countU}\n`)
 
   const subsetNote = useL && useS
