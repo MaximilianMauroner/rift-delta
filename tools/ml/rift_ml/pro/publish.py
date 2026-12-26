@@ -24,7 +24,7 @@ def write(path, data):
 def export(root, slot, data, **arrays):
     folder = root / slot
     folder.mkdir(parents=True, exist_ok=True)
-    write(folder / "model.json", data)
+    write(folder / "model.json", dict(data, rulesVersion=RULES_VERSION))
     if arrays:
         np.savez(folder / "parameters.npz", **arrays)
     write_manifest(folder, slot)

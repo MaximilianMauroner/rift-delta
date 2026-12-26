@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { buildStaticSnapshot } from '../scripts/build-static-snapshot'
 import {
   posteriorLeagues,
   posteriorOdds,
@@ -314,4 +317,24 @@ it('refuses a Pro file built under other rules, and knows the same version as th
   assert.throws(() => parseProPublication(file(proRulesVersion - 1)), /Rebuild it/)
   const pipeline = await readFile(new URL('../tools/ml/rift_ml/lake/pro.py', import.meta.url), 'utf8')
   assert.match(pipeline, new RegExp(`^RULES_VERSION = ${proRulesVersion}$`, 'm'))
+})
+
+it('refuses an outdated Pro file before the site build writes anything', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'pro-rules-'))
+  try {
+    const proJsonPath = join(folder, 'pro.json')
+    const reconciliationOutput = join(folder, 'reconciliation.json')
+    await writeFile(proJsonPath, JSON.stringify({ ...samplePro, rulesVersion: undefined }))
+    await assert.rejects(buildStaticSnapshot({
+      proJsonPath,
+      reconciliationOutput,
+      output: join(folder, 'snapshot.json'),
+      publicDataDir: join(folder, 'public'),
+      sourceData: { importedMatches: [], matches: [], teams: {}, mergedTeams: {} } as never,
+      silent: true,
+    }), /rules none/)
+    await assert.rejects(access(reconciliationOutput), { code: 'ENOENT' })
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 })

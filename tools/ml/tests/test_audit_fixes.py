@@ -469,6 +469,7 @@ def slot(root, name, files):
 
 
 def test_export_requires_every_slot_and_matching_entities(tmp_path):
+    from rift_ml.lake.pro import RULES_VERSION
     from rift_ml.serve.export import export
 
     coach, pro = tmp_path / "coach", tmp_path / "pro"
@@ -477,7 +478,7 @@ def test_export_requires_every_slot_and_matching_entities(tmp_path):
     for name in ("c3_choices", "c4_draft", "c5_ratings"):
         slot(coach, name, {"model.json": {}})
     for name in ("p1_state_space", "p2_rapm", "p3_pro_draft", "p4_style"):
-        slot(pro, name, {"model.json": {}})
+        slot(pro, name, {"model.json": {"rulesVersion": RULES_VERSION}})
     with pytest.raises(FileNotFoundError, match="p1_state_space"):
         export(coach, tmp_path / "a")
     assert not (tmp_path / "a").exists()
@@ -486,6 +487,15 @@ def test_export_requires_every_slot_and_matching_entities(tmp_path):
     full = export(coach, tmp_path / "c", pro_models=pro)
     assert set(full["slots"]) == set(MODEL_SLOTS) and not full["missing"]
     assert full["slots"]["p2_rapm"]["source"] == str(pro / "p2_rapm")
+    # Pro checkpoints from older rules, or from before the version existed.
+    for old in ({}, {"rulesVersion": RULES_VERSION - 1}):
+        (pro / "p4_style/model.json").write_text(json.dumps(old))
+        write_manifest(pro / "p4_style", "p4_style")
+        with pytest.raises(ValueError, match="Pro rules"):
+            export(coach, tmp_path / "old", pro_models=pro)
+        assert not (tmp_path / "old").exists()
+    (pro / "p4_style/model.json").write_text(json.dumps({"rulesVersion": RULES_VERSION}))
+    write_manifest(pro / "p4_style", "p4_style")
     # A slot in both roots is ambiguous.
     slot(pro, "c4_draft", {"model.json": {}})
     with pytest.raises(ValueError, match="more than one root"):
