@@ -110,7 +110,7 @@ export function profilePool(history = activeHistory()) {
     return map
   }
   const roleEntry = (role: Role, championId: number): PoolEntry =>
-    getRoleStats(role).get(championId) ?? entry(championId)
+    getRoleStats(role).get(championId) ?? { championId, games: 0, wins: 0 }
   const rolePool = (role: Role): Pool => {
     const savedRoleIds = readSavedIds(roleKey(role))
     if (savedRoleIds) return savedRoleIds.map(id => roleEntry(role, id))
@@ -118,6 +118,7 @@ export function profilePool(history = activeHistory()) {
     const byRole = [...getRoleStats(role).values()].sort((a, b) => b.games - a.games || b.wins - a.wins || a.championId - b.championId)
     return byRole
   }
+  const personalMatches = coachMatches(history)
   return {
     account,
     platform,
@@ -127,7 +128,12 @@ export function profilePool(history = activeHistory()) {
     entry,
     roleEntry,
     rolePool,
-    personalMatches: coachMatches(history),
+    personalMatches,
+    // With no selection the adviser can infer a pool from history. An explicitly cleared list stays empty.
+    matchesForRole(role: Role, pool: Pool) {
+      const saved = readSavedIds(roleKey(role)) ?? ids
+      return !pool.length && saved?.length === 0 ? undefined : personalMatches
+    },
     pool: (ids ?? [...stats.keys()]).map(entry),
     save(pool: Pool) {
       return saveIds(key, pool)

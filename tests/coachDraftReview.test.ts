@@ -285,6 +285,10 @@ test('primaryRoleOf and rolePool isolate Solo games by role with recency stats',
       { championId: 64, games: 1, wins: 1, recentGames: 1, recentWins: 1, daysSincePlayed: 2 },
     ])
     assert.deepEqual(pool.rolePool('TOP'), [])
+    const unplayed = [266, 202].map(championId => ({ championId, games: 0, wins: 0 }))
+    assert.deepEqual([266, 202].map(id => pool.roleEntry('MIDDLE', id)), unplayed)
+    pool.saveForRole('MIDDLE', unplayed)
+    assert.deepEqual(profilePool(history).rolePool('MIDDLE'), unplayed)
     assert.equal(pool.saveForRole('BOTTOM', [pool.roleEntry('BOTTOM', 222)]), true)
     assert.deepEqual(pool.rolePool('BOTTOM').map(r => r.championId), [222])
     assert.deepEqual(pool.rolePool('JUNGLE').map(r => r.championId), [64])
