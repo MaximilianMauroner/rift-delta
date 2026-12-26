@@ -83,7 +83,7 @@ export function BlindPicks({ query, byRank, index, role, onSelectChampion }: Pro
   return <section className="ch-body blind-board" aria-label="Blind picks">
     <div className="blind-highlights">
       {[board[0], expected].map((row, i) => (
-        <button key={i} data-champion={championFocusKey(role, row.id)} type="button" onClick={() => onSelectChampion(role, row.id)}>
+        <button key={i} data-champion={championFocusKey(role, row.id)} data-opener={i ? 'expected' : 'safest'} type="button" onClick={() => onSelectChampion(role, row.id)}>
           <ChampionAvatar champion={champ(row.id)} patch={patch} size="lg" eager />
           <span><small>{i ? 'Best expected result' : 'Safest blind pick'} · {ROLE_LABELS[role]}</small>
             <b>{champ(row.id).name}</b>

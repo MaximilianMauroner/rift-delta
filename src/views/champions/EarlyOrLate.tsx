@@ -148,7 +148,7 @@ function CurveCard({ row, name, avatar, focusKey, onOpen }: { row: TimedChampion
             <td>{signed(value - margin[i]!)} to {signed(value + margin[i]!)}</td></tr>)}</tbody>
         </table></div>
       </details>
-      <Button type="button" variant="outline" data-champion={focusKey} onClick={onOpen}>Open {name}</Button>
+      <Button type="button" variant="outline" data-champion={focusKey} data-opener="curve" onClick={onOpen}>Open {name}</Button>
     </footer>
   </section>
 }

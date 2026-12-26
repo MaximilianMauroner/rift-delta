@@ -1,4 +1,4 @@
-import { filterTrigger, focusIfLost, headingIn, heldFocus, openedControl, useChampionFocus, type FocusedState } from './useChampionFocus'
+import { filterTrigger, focusIfLost, headingIn, heldFocus, notedFocus, noteOpener, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -231,11 +231,9 @@ export function ChampionsRoute() {
       // The pressed control is still on the page here. The render that follows removes it.
       if (next.championId !== championId) {
         linkedSectionRef.current = ''
-        // Opening from a list notes the row. Going back keeps the note.
-        const nth = championId === null ? openedControl() : focusedState.current.nth
-        // While a champion's page loads nothing holds focus, so going back early uses the focus from before.
-        const held = heldFocus() ?? (focusedState.current.loading ? focusedState.current.held : undefined)
-        focusedState.current = { ...focusedState.current, held, nth }
+        // While a champion's page loads, or after a reload, nothing holds focus. Going back then uses the focus from opening it.
+        const held = heldFocus() ?? (championId !== null && next.championId === null ? notedFocus(championId) : undefined)
+        focusedState.current = { ...focusedState.current, held }
       } else if (championId !== null && next.role !== role) {
         // With all regions, each role may load another region's file, and the role buttons leave meanwhile.
         focusedState.current = { ...focusedState.current, held: heldFocus(), roleTab: true }
@@ -278,6 +276,7 @@ export function ChampionsRoute() {
   }
 
   function selectChampion(role: Role, championId: number) {
+    if (routeState.championId === null) noteOpener(role, championId)
     navigateChampions({ role, championId, rank }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
