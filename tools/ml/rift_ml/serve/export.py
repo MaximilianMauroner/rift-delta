@@ -7,9 +7,11 @@ passes `verify_manifest`. Both servers load `p2_rapm` from `model.json` alone
 posterior (about 163 MB) and would only add cold-start hashing.
 
 Every slot in MODEL_SLOTS must be present unless `allow_partial` is set, and c2_world must
-name the bundled c1_entities checkpoint. Coach and Pro roots may be separate (`--pro-models`):
-each slot is taken from whichever root holds it, and a slot in both is an error. `--ddragon`
-with `--catalog-out` also writes the Data Dragon kit catalog (`lake.catalog_export`).
+name the bundled c1_entities checkpoint. Pro slots must carry the current Pro rules version:
+older ones were trained on games that these rules read differently. Coach and Pro roots may be
+separate (`--pro-models`): each slot is taken from whichever root holds it, and a slot in both
+is an error. `--ddragon` with `--catalog-out` also writes the Data Dragon kit catalog
+(`lake.catalog_export`).
 
 Run: ``python -m rift_ml.serve.export --models SRC [--pro-models SRC] --out DEST
 [--allow-partial] [--ddragon DIR --catalog-out DIR]``.
@@ -22,8 +24,10 @@ from pathlib import Path
 
 from ..contracts.manifest import MODEL_SLOTS, verify_manifest, write_manifest
 from ..lake import catalog_export
+from ..lake.pro import RULES_VERSION
 
 UNSERVED = {"p2_rapm": ("parameters.npz",)}
+PRO_SLOTS = ("p1_state_space", "p2_rapm", "p3_pro_draft", "p4_style")
 
 
 def sources(roots, slots):
@@ -50,6 +54,19 @@ def check_entities(found):
         raise ValueError("c2_world/metadata.json entities differ from c1_entities/manifest.json")
 
 
+def check_pro_rules(found):
+    """Pro slots must be trained under the Pro rules this code uses."""
+    for slot in PRO_SLOTS:
+        if slot not in found:
+            continue
+        rules = json.loads((found[slot] / "model.json").read_text()).get("rulesVersion")
+        if rules != RULES_VERSION:
+            raise ValueError(
+                f"{found[slot]} was built with Pro rules {rules}, this code needs "
+                f"{RULES_VERSION}. Rebuild the Pro models first."
+            )
+
+
 def export(
     models,
     out,
@@ -73,6 +90,7 @@ def export(
     for slot, source in found.items():
         verify_manifest(source, slot)
     check_entities(found)
+    check_pro_rules(found)
     if out.exists() and any(out.iterdir()):
         raise FileExistsError(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
