@@ -483,28 +483,38 @@ def _pack_rows(rows, data):
     }
 
 
-def _packed_loss(model, packed, idx=None, *, check_empty=False):
+def _packed_loss(model, packed, idx=None, *, totals=False):
     p = packed["p"] if idx is None else packed["p"][idx]
     c = packed["c"] if idx is None else packed["c"][idx]
     role = packed["role"] if idx is None else packed["role"][idx]
     target = packed["target"] if idx is None else packed["target"][idx]
     _, profile, *scores = model(p, c, role)
     valid = target.isfinite()
-    # Zero-sync masked MSE (identical to F.mse_loss(profile[valid], target[valid]) when valid is nonempty).
-    if check_empty:
-        losses = {"behavior": F.mse_loss(profile[valid], target[valid])}
-    else:
-        diff = torch.where(valid, profile - target, torch.zeros_like(profile))
-        losses = {"behavior": (diff * diff).sum() / valid.sum().clamp_min(1).to(profile.dtype)}
+    diff = torch.where(valid, profile - target, torch.zeros_like(profile))
+    losses = {"behavior": ((diff * diff).sum(), valid.sum())}
     for key, logits in zip(CHOICES, scores, strict=True):
         vals = packed["choices"][key] if idx is None else packed["choices"][key][idx]
-        if check_empty and not (vals >= 0).any():
-            continue
         logp = logits.log_softmax(1)
         picked = logp.gather(1, vals.clamp_min(0))
         m_f = (vals >= 0).to(picked.dtype)
-        losses[key] = -(picked * m_f).sum() / m_f.sum().clamp_min(1.0)
-    return losses
+        losses[key] = (-(picked * m_f).sum(), m_f.sum())
+    if totals:
+        return losses
+    return {k: total / count.clamp_min(1).to(total.dtype) for k, (total, count) in losses.items()}
+
+
+def _cold_losses(model, packed, batch_size, device, indices=None):
+    # A player can contribute different numbers of observations to each head.
+    sums, counts = {}, {}
+    n = len(packed["c"]) if indices is None else len(indices)
+    for start in range(0, n, batch_size):
+        sl = slice(start, start + batch_size) if indices is None else indices[start:start + batch_size]
+        chunk = {k: packed[k][sl].to(device) for k in ("p", "c", "role", "target")}
+        chunk["choices"] = {k: v[sl].to(device) for k, v in packed["choices"].items()}
+        for key, (total, count) in _packed_loss(model, chunk, totals=True).items():
+            sums[key] = sums.get(key, 0.0) + float(total)
+            counts[key] = counts.get(key, 0) + int(count)
+    return {k: sums[k] / n for k, n in counts.items() if n}
 
 
 def _train_on_packed(data, packed, n, epochs=10, seed=0, batch_size=512, device=None):
@@ -610,22 +620,7 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=
             n = int(te_idx.numel())
             if n:
                 model = model.to(dev).eval()
-                sums, counts = {}, {}
-                for start in range(0, n, eval_batch_size):
-                    end = min(n, start + eval_batch_size)
-                    sl = te_idx[start:end]
-                    chunk = {
-                        "p": full_packed["p"][sl],
-                        "c": full_packed["c"][sl],
-                        "role": full_packed["role"][sl],
-                        "target": full_packed["target"][sl],
-                        "choices": {k: v[sl] for k, v in full_packed["choices"].items()},
-                    }
-                    w = end - start
-                    for k, v in _packed_loss(model, chunk, check_empty=True).items():
-                        sums[k] = sums.get(k, 0.0) + float(v) * w
-                        counts[k] = counts.get(k, 0) + w
-                losses = {k: sums[k] / counts[k] for k in sums}
+                losses = _cold_losses(model, full_packed, eval_batch_size, dev, te_idx)
             else:
                 losses = {}
             folds.append({"hidden": hidden.tolist(), "n": n, "loss": losses})
@@ -641,22 +636,7 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=
         if test:
             model = model.to(dev).eval()
             packed = _pack_rows(test, model.data)
-            sums, counts = {}, {}
-            n = len(test)
-            for start in range(0, n, eval_batch_size):
-                end = min(n, start + eval_batch_size)
-                chunk = {
-                    "p": packed["p"][start:end].to(dev),
-                    "c": packed["c"][start:end].to(dev),
-                    "role": packed["role"][start:end].to(dev),
-                    "target": packed["target"][start:end].to(dev),
-                    "choices": {k: v[start:end].to(dev) for k, v in packed["choices"].items()},
-                }
-                w = end - start
-                for k, v in _packed_loss(model, chunk, check_empty=True).items():
-                    sums[k] = sums.get(k, 0.0) + float(v) * w
-                    counts[k] = counts.get(k, 0) + w
-            losses = {k: sums[k] / counts[k] for k in sums}
+            losses = _cold_losses(model, packed, eval_batch_size, dev)
         else:
             losses = {}
         folds.append({"hidden": hidden.tolist(), "n": len(test), "loss": losses})
