@@ -785,6 +785,32 @@ test('the weights fingerprint changes when two games swap weights but every stra
   assert.equal(weigh(false).weightsHash, before.weightsHash)
 })
 
+test('a repeated rank lookup does not stand in for a sixth ranked player', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-repeat-lookup-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'lobby-ranks'), { recursive: true })
+  const write = (name: string, rows: Array<[matchId: string, puuid: string, tier: string, lagMs: number]>) =>
+    writeFile(join(work, 'lobby-ranks', name), rows.map(([matchId, puuid, tier, lagMs]) =>
+      JSON.stringify({ matchId, puuid, lagMs, entry: { tier, rank: 'I' } })).join('\n') + '\n')
+  const five = ['P1', 'P2', 'P3', 'P4', 'P5']
+  // After a crash the collector repeats a lookup it had already written, here on the next day.
+  await write('day-1.jsonl', [
+    ...five.map((p): [string, string, string, number] => ['FIVE', p, 'GOLD', 1000]),
+    ...five.map((p, i): [string, string, string, number] => ['SIX', p, i < 2 ? 'SILVER' : 'GOLD', 1000]),
+    ['SIX', 'P6', 'GOLD', 90_000],
+  ])
+  await write('day-2.jsonl', [
+    ['FIVE', 'P5', 'GOLD', 5000],
+    // P6 was Silver right around the end of the game, which makes three Silver and a Silver lower median.
+    ['SIX', 'P6', 'SILVER', -500],
+    ['SIX', 'P1', 'DIAMOND', 90_000],
+  ])
+
+  const { lobbyStratum } = await loadMatchRankSources(work)
+  assert.equal(lobbyStratum.has('FIVE'), false)
+  assert.equal(lobbyStratum.get('SIX'), 'SILVER_I')
+})
+
 test('windows reuse cache skips unchanged periods and rejects tampered or partial cache entries', async () => {
   const work = await mkdtemp(join(tmpdir(), 'champ-reuse-test-'))
   try {
