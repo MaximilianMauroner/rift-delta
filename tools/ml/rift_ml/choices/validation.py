@@ -180,7 +180,16 @@ def survivorship_null(n=12000, seed=13):
     return compare_paths(rows, (1, 3), (2, 3))
 
 
-def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings=None):
+def _hidden_split(folds, matches, fold):
+    test = folds == fold
+    # Teammates and opponents share the scored outcome, even across champion folds.
+    train = ~np.isin(matches, matches[test])
+    if not train.any():
+        raise ValueError("No independent matches for hidden champion evaluation")
+    return train, test
+
+
+def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings=None, *, matches):
     """Vectorized parallel-fold equivalent of `hidden_champion_ll` for legendary slot-1 arrays."""
     from concurrent.futures import ThreadPoolExecutor
 
@@ -192,6 +201,7 @@ def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings
     if len(uniq_champs) < 5:
         raise ValueError("Need five distinct champions")
     folds = grouped_folds(champions)
+    match_ids, _ = _factorize(matches)
     uniq_patches = sorted(set(patches))
     p_map = {p: i for i, p in enumerate(uniq_patches)}
     p_idx = np.fromiter((p_map[p] for p in patches), dtype=np.int32, count=len(patches))
@@ -207,20 +217,18 @@ def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings
             if 0 <= iid < max_i:
                 i_tbl[pi, iid] = vec
     x = features(c_tbl[p_idx, champions], i_tbl[p_idx, action0])
-    # Number the cells by first appearance, as `hidden_champion_ll` does. It sums over them in
-    # that order.
-    _, first, inverse = np.unique(
-        champions * (max_i + 1) + action0, return_index=True, return_inverse=True
-    )
-    cells = np.argsort(np.argsort(first))[inverse]
+    cells = champions * (max_i + 1) + action0
     pred, base = np.empty((2, len(y)))
 
     def _fit_fold(f):
-        train, test = folds != f, folds == f
+        train, test = _hidden_split(folds, match_ids, f)
         p_val = y[train].mean()
         offset = np.log(p_val / (1 - p_val))
+        # Number the cells by first appearance in the training rows, as `hidden_champion_ll` does.
+        # It sums over them in that order.
+        train_cells, _ = _factorize(cells[train].tolist())
         beta, *_, intercept = empirical_fit(
-            x[train], y[train], np.full(int(train.sum()), offset), cells[train]
+            x[train], y[train], np.full(int(train.sum()), offset), train_cells
         )
         return test, expit(offset + intercept + x[test] @ beta), p_val
 
@@ -245,6 +253,7 @@ def hidden_champion_ll(rows, kits, embeddings=None):
     if len(set(champions)) < 5:
         raise ValueError("Need five distinct champions")
     folds = grouped_folds(champions)
+    match_ids, _ = _factorize([r.match for r in rows])
     x = features(
         np.array([entities.champion(r.patch, r.champion) for r in rows]),
         np.array([entities.action(r.patch, r.kind, r.action) for r in rows]),
@@ -253,7 +262,7 @@ def hidden_champion_ll(rows, kits, embeddings=None):
     cells = [(r.champion, r.action) for r in rows]
     pred, base = np.empty((2, len(rows)))
     for f in range(5):
-        train, test = folds != f, folds == f
+        train, test = _hidden_split(folds, match_ids, f)
         p = y[train].mean()
         offset = np.log(p / (1 - p))
         train_cells = [c for c, keep in zip(cells, train, strict=True) if keep]

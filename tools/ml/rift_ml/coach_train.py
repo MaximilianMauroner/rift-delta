@@ -4,11 +4,13 @@ import os
 from time import perf_counter
 
 import numpy as np
+import pyarrow.parquet as pq
 import torch
 
 from . import entities
 from .contracts.manifest import verify_manifest
 from .contracts.metrics import ece, log_loss
+from .draft.model import splits as draft_splits
 from .world_model.features import assign_roles, read_games, role_prior_champions
 from .world_model.products import oof_predict
 from .world_model.train import _PackedGames, fit, split, split_indices
@@ -117,7 +119,14 @@ def train_world(lake, ddragon, root, work, *, device=None):
     games = read_games(lake, catalog)
     base, _ = split(games, 0.6)
     cutoff = max(g.match["end_ms"] for g in base)
-    early = rows.through(cutoff)
+    # C4 splits all matches, even those without a timeline. C1 uses final
+    # stats, so every example must finish before the first calibration lobby.
+    matches = pq.read_table(lake / "matches.parquet", columns=["creation_ms", "end_ms"])
+    _, calibration, _ = draft_splits(matches)
+    first_lobby = matches["creation_ms"][int(calibration[0])].as_py()
+    early = rows.through(min(cutoff, first_lobby - 1))
+    if not len(early):
+        raise ValueError("No timeline games completed before draft calibration")
     c1 = root / "c1_entities"
     entities.pretrain(early, catalog, epochs=2, device=device).export(c1)
     print("C1 exported", flush=True)

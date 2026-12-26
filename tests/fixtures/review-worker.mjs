@@ -15,7 +15,7 @@ const reply = obj => console.log(JSON.stringify(obj))
 
 function execute(id, path, body) {
   const { fail } = manifest(id)
-  if (path === '/api/models/ready') return { status: 200, body: { ready: true, catalogReady: true } }
+  if (path === '/api/models/ready') return { status: 200, body: { ready: true, catalogReady: true, reviewGraphReady: true } }
   if (path === '/api/coach/review/match') {
     return {
       status: 200,

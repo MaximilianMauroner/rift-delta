@@ -137,10 +137,14 @@ pub fn verify(root: &Path, slot: Option<&str>) -> Result<Value> {
     Ok(data)
 }
 
-/// `signature(slot)`: top-level entry names and their `lstat().st_ctime_ns`.
+/// Slot directory identity and top-level entry names and their `lstat().st_ctime_ns`.
 pub fn signature(dir: &Path) -> std::io::Result<BTreeMap<String, i128>> {
     use std::os::unix::fs::MetadataExt;
     let mut out = BTreeMap::new();
+    let meta = fs::metadata(dir)?;
+    // Neither key can be a directory entry.
+    out.insert(".".into(), meta.dev().into());
+    out.insert("..".into(), meta.ino().into());
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let meta = fs::symlink_metadata(entry.path())?;
@@ -300,6 +304,23 @@ mod tests {
         assert_eq!(suffix("a.tar.npz"), ".npz");
         assert_eq!(suffix("a."), "");
         assert_eq!(suffix("noext"), "");
+    }
+
+    #[test]
+    fn signature_tracks_slot_target_even_with_identical_files() {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a");
+        let b = root.path().join("b");
+        let slot = root.path().join("slot");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        fs::write(a.join("model.json"), b"{}").unwrap();
+        fs::hard_link(a.join("model.json"), b.join("model.json")).unwrap();
+        std::os::unix::fs::symlink(&a, &slot).unwrap();
+        let before = signature(&slot).unwrap();
+        fs::remove_file(&slot).unwrap();
+        std::os::unix::fs::symlink(&b, &slot).unwrap();
+        assert_ne!(before, signature(&slot).unwrap());
     }
 
     #[test]

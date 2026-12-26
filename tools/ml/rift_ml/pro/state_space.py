@@ -15,6 +15,7 @@ NODES *= math.sqrt(2)
 WEIGHTS /= math.sqrt(math.pi)
 COLUMNS = [
     "gameid",
+    "game",
     "series_id",
     "creation_ms",
     "end_ms",
@@ -654,15 +655,18 @@ def evaluate(games, rows, series, projected):
             n = g["best_of"]
             if g["year"] != year or n not in (1, 3, 5):
                 continue
-            wins = sum(
+            if any(games[j]["game"] != number for number, j in enumerate(ids, 1)):
+                continue
+            winners = [
                 games[j]["teamname"][10 + (1 - games[j]["result"][10])]
-                == g["teamname"][10]
                 for j in ids
-            )
-            if max(wins, len(ids) - wins) != n // 2 + 1 or len(ids) > n:
+            ]
+            # Neither team may have clinched before the final recorded game.
+            target = n // 2 + 1
+            if len(ids) > n or winners.count(winners[-1]) != target:
                 continue
             ps.append(series_probability(r["z"], n, r["edge"], g["side_known_preplay"]))
-            ys.append(wins > len(ids) - wins)
+            ys.append(winners[-1] == g["teamname"][10])
         report[str(year)] = {
             "confirmedLineups": sum(games[i]["lineup_confirmed_preplay"] for i in idx),
             "knownSides": sum(games[i]["side_known_preplay"] for i in idx),

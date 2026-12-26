@@ -1,4 +1,4 @@
-import { posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
+import { matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -886,6 +886,7 @@ function shouldPublishPublicScope(key: string, snapshot: ComputedRankingSnapshot
 }
 
 function createTournamentMovementShards({
+  pro,
   matches,
   teams,
   generatedAt,
@@ -896,8 +897,11 @@ function createTournamentMovementShards({
   teams: Record<string, TeamProfile>
   generatedAt: string
   scheduleReferences: TournamentScheduleReference[]
+  pro?: ProPublication
   materializeTournamentIds?: ReadonlySet<TournamentInstanceId>
 }): Record<TournamentInstanceId, PublicTournamentMovementShard> {
+  // The current posterior alone cannot reconstruct a tournament baseline.
+  if (pro && !pro.history) return {}
   const allInstances = deriveTournamentInstances({ matches, scheduleReferences, generatedAt })
   const instances = allInstances.filter((instance) => !materializeTournamentIds || materializeTournamentIds.has(instance.id))
   const rankingOptions = {
@@ -910,11 +914,9 @@ function createTournamentMovementShards({
     }] as const)),
   }
   const ratingScale = transparentGprModelMetadata.ratingScale ?? publishedRatingScale
-  const artifactMeta = artifactMetaFor({
-    generatedAt,
-    modelVersion: transparentGprModelMetadata.version,
-    modelConfigHash: transparentGprModelMetadata.configHash,
-  })
+  const modelVersion = pro?.modelVersion ?? transparentGprModelMetadata.version
+  const modelConfigHash = pro?.modelConfigHash ?? transparentGprModelMetadata.configHash
+  const artifactMeta = artifactMetaFor({ generatedAt, modelVersion, modelConfigHash })
 
   const calendarMatches = matches.filter(isCalendarAlignedSeasonMatch)
   const cutoffSpecs = new Map<string, { key: string; endDate: string; teams: Record<string, TeamProfile> }>()
@@ -948,6 +950,17 @@ function createTournamentMovementShards({
   })
   const emptyModel = buildRankingModel([], {}, rankingOptions)
   const cutoffModels = buildRankingModelsAtCutoffs(calendarMatches, teams, [...cutoffSpecs.values()], rankingOptions)
+
+  if (pro) {
+    for (const [key, cutoff] of cutoffModels) {
+      const asOfDate = cutoffSpecs.get(key)!.endDate
+      // Exclude teams with no dated evidence yet. A current rating would leak later results.
+      const dated = cutoff.standings.filter(({ team }) =>
+        Object.entries(pro.history?.[team] ?? {}).some(([date, value]) => date <= asOfDate && Number.isFinite(value)))
+      const projected = posteriorStandings(dated, pro, generatedAt, { asOfDate })
+      cutoffModels.set(key, { ...cutoff, standings: rankedScopedStandings(projected) })
+    }
+  }
 
   return Object.fromEntries(instanceMeta.map(({ instance, instanceMatches, baselineKey, endpointKey }) => {
     const entrantNames = new Set(instanceMatches.flatMap((match) => [match.teamA, match.teamB]))
@@ -1015,8 +1028,8 @@ function createTournamentMovementShards({
       artifactMeta,
       ratingScale,
       generatedAt,
-      modelVersion: transparentGprModelMetadata.version,
-      modelConfigHash: transparentGprModelMetadata.configHash,
+      modelVersion,
+      modelConfigHash,
       ...instance,
       participantCount: movementTeams.length,
       teams: movementTeams,
@@ -1435,8 +1448,9 @@ export function createStaticRankingData({
   const walkForwardModel = pro?.gamePredictions
     ? { version: pro.modelVersion, configHash: pro.modelConfigHash }
     : { version: transparentGprModelMetadata.version, configHash: transparentGprModelMetadata.configHash }
+  const probabilities = pro?.gamePredictions ? matchedGameProbabilities(matches, pro) : undefined
   const walkForwardPredictions = pro?.gamePredictions
-    ? projectWalkForwardPredictions(globalRanking.predictions, matches, pro)
+    ? projectWalkForwardPredictions(globalRanking.predictions, matches, pro, probabilities)
     : globalRanking.predictions
 
   const result: StaticRankingData = {
@@ -1484,6 +1498,7 @@ export function createStaticRankingData({
       ratingProof: playerRatingProof,
     },
     replayEvidence: createReplayEvidence({ matches, predictions: walkForwardPredictions,
+      replayIds: probabilities ? new Set(probabilities.keys()) : undefined,
       model: walkForwardModel, dataMode: resolvedDataMode }),
     walkForward: {
       metrics: summarizePredictions(walkForwardPredictions, walkForwardModel),
@@ -1494,6 +1509,7 @@ export function createStaticRankingData({
     defaultSnapshotKey: snapshotKey(defaultFilter),
     snapshots,
     tournamentMovements: createTournamentMovementShards({
+      pro,
       matches,
       teams,
       generatedAt,
