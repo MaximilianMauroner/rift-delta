@@ -476,6 +476,8 @@ export interface PublishedChampionsIndex {
   champions: Record<string, PublishedChampionCatalogEntry>
   roles: PublishedRoleSummary[]
   tierRows: PublishedTierRow[]
+  /** Champions without a tier row that were banned, or picked without a known role. Merged regions need their rates. */
+  presenceOnly?: Pick<PublishedTierRow, 'championId' | 'pickRate' | 'banRate' | 'presence'>[]
   /** Pooled over every region, so it also lists champions without a tier row here. Older data has these results on the tier rows. */
   experience?: PublishedExperienceRow[]
   rankTiers?: Record<string, PublishedTierRow[]>

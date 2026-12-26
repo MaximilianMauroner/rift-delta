@@ -364,16 +364,20 @@ export function buildPublishedArtifacts(params: {
   const tierRows: PublishedTierRow[] = []
   const rolesByChampionId = new Map<number, PublishedChampionRoleDetailRaw[]>()
 
+  const presenceRates = (championId: number) => {
+    const presence = presenceById.get(championId)
+    const pickRate = presence?.pickRate ?? (totalGames > 0 && presence ? presence.pickedGames / totalGames : 0)
+    const banRate = presence?.banRate !== undefined
+      ? r5Nullable(presence.banRate)
+      : (presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null)
+    return { pickRate: r5(pickRate), banRate, presence: r5(presence?.presence ?? pickRate) }
+  }
+
   for (const cr of analysis.championRoles) {
     const k = keyOf(cr.role, cr.championId)
     const totalRoleWeight = roleWeightedAppearances.get(cr.role) ?? 0
     const spreads = spreadByKey.get(k) ?? []
     const dmg = damageByKey.get(k) ?? null
-    const presence = presenceById.get(cr.championId)
-    const pickRate = presence?.pickRate ?? (totalGames > 0 && presence ? presence.pickedGames / totalGames : 0)
-    const banRate = presence?.banRate !== undefined
-      ? r5Nullable(presence.banRate)
-      : (presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null)
 
     const tierRow: PublishedTierRow = {
       role: cr.role,
@@ -386,9 +390,7 @@ export function buildPublishedArtifacts(params: {
       designEffect: r5(cr.designEffect),
       effectiveGames: r5(cr.effectiveGames),
       pickShare: totalRoleWeight > 0 ? r5((cr.weightedGames ?? cr.appearances) / totalRoleWeight) : 0,
-      pickRate: r5(pickRate),
-      banRate,
-      presence: r5(presence?.presence ?? pickRate),
+      ...presenceRates(cr.championId),
       supported: cr.distinctGames >= minRoleGames,
       versusHalf: halfByKey.get(k) ?? null,
       blindPick: blindPickSummary(spreads.find(s => s.otherRole === cr.role), minCellGames),
@@ -511,6 +513,8 @@ export function buildPublishedArtifacts(params: {
     champions,
     roles,
     tierRows,
+    presenceOnly: analysis.championPresence.filter(p => !rolesByChampionId.has(p.championId))
+      .map(({ championId }) => ({ championId, ...presenceRates(championId) })),
     detailBaseUrl: '/data/champions/champions',
   }
 
