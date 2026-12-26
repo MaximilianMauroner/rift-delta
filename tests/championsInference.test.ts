@@ -21,7 +21,7 @@ import {
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
 import { wilsonInterval } from '../src/shared/statistics.ts'
-import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
+import { fitSpreadPopulation, matchupSpreads } from '../src/domains/champions/internal/spread.ts'
 import {
   SPREAD_SIGNAL_EXTENDED_RUNS,
   SPREAD_SIGNAL_RUNS,
@@ -235,6 +235,37 @@ test('end to end: the fitted lane prior matches the simulated effect SD and inte
   })
   assert.equal(total, 5 * 45)
   assert.ok(covered / total > 0.88, `lane interval coverage ${covered}/${total}`)
+})
+
+test('spread grid batches match scalar sums exactly across all tail lengths', () => {
+  const moments = Array.from({ length: 9 }, (_, i) => ({
+    observed: i * i * 0.00015,
+    noise: 0.0003,
+    quadratic: i === 0 ? 0 : 1e-10 * i,
+    linear: i === 0 ? 0 : 1e-7 * i,
+  }))
+  for (let count = 1; count <= moments.length; count++) {
+    const group = moments.slice(0, count)
+    for (const needPosteriors of [true, false]) {
+      assert.deepStrictEqual(
+        fitSpreadPopulation(group, { needPosteriors }),
+        fitSpreadPopulation(group, { needPosteriors, scalarReference: true }),
+      )
+    }
+  }
+})
+
+test('spread fits with NaN likelihoods match the scalar sums exactly', () => {
+  const overflow = { observed: 0.0001, noise: 0, quadratic: 1e-312, linear: 0 }
+  const flat = { observed: 0, noise: 0, quadratic: 0, linear: 0 }
+  for (const group of [[overflow], [overflow, flat, flat, flat], [flat, flat, overflow, flat, flat]]) {
+    for (const needPosteriors of [true, false]) {
+      assert.deepStrictEqual(
+        fitSpreadPopulation(group, { needPosteriors }),
+        fitSpreadPopulation(group, { needPosteriors, scalarReference: true }),
+      )
+    }
+  }
 })
 
 test('shrunken matchup spreads stay small without lane effects and cover the simulated spread with them', () => {
