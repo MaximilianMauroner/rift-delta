@@ -1,5 +1,5 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { RefreshCw, Search, TriangleAlert, UserCheck, X } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
@@ -19,6 +19,7 @@ import {
   type Platform,
 } from '../../domains/champions/personal'
 import { championById, championName, flexFor, roleNames } from '../../domains/coach/catalog'
+import { eligiblePool } from '../../domains/coach/client'
 import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
@@ -34,8 +35,11 @@ import { client, percent, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
   const { state: lookupState, lookup, forget } = usePoolLookup()
-  const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
-  const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
+  // Keep the storage keys with the displayed pool, even when a lookup fails or another tab switches.
+  const [{ history: linkedHistory, profile }, setOwner] = useState(() => {
+    const history = activeHistory()
+    return { history, profile: profilePool(history) }
+  })
   const [saved, setSaved] = useState(true)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
   function freshBoard(pool: DraftBoardState['pool'], role: DraftBoardState['role'], personalMatches: DraftBoardState['personalMatches']) {
@@ -88,6 +92,7 @@ export function DraftRoute() {
     const loaded = await lookup(input)
     if (!loaded) return undefined
     const nextProfile = profilePool(loaded)
+    setOwner({ history: loaded, profile: nextProfile })
     const nextRole = nextProfile.primaryRole ?? board.role
     const nextPool = nextProfile.rolePool(nextRole)
     setUndo(undefined)
@@ -101,6 +106,7 @@ export function DraftRoute() {
   }
   function handleForget() {
     forget()
+    setOwner({ history: undefined, profile: profilePool() })
     setUndo(undefined)
     setBoard(current => ({
       ...current,
@@ -363,7 +369,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
-              {row === best && !board.pool.some(entry => entry.championId === row.championId) && <Badge>Outside pool</Badge>}
+              {label === 'Best overall pick' && !eligiblePool(board).has(row.championId) && <Badge>Outside pool</Badge>}
             </div>
           </> : <p className="text-muted">{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}

@@ -1,6 +1,6 @@
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { readDraft, readHistory, remember, type PoolDraft } from './storage'
+import { poolKey, readDraft, readHistory, remember, type PoolDraft } from './storage'
 import { formatRiotId, type PersonalHistory, type PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
@@ -31,6 +31,7 @@ export function usePoolLookup() {
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
+    const selection = poolKey()
     setState({ status: 'running', progress: null })
     let loaded: PersonalHistory | undefined
     try {
@@ -65,6 +66,11 @@ export function usePoolLookup() {
             continue
           }
           if (event.type === 'result') {
+            if (poolKey() !== selection) {
+              setState({ status: 'idle' })
+              void reader.cancel().catch(() => {})
+              return undefined
+            }
             const { account } = event.history
             const draft = readDraft()
             remember('pool.draft', {
@@ -90,6 +96,7 @@ export function usePoolLookup() {
   }, [])
 
   function forget() {
+    controller.current?.abort()
     remember('pool.history', null)
     setState({ status: 'idle' })
   }
