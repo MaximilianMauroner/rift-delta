@@ -20,10 +20,20 @@ const shortName = (team: RankingSummaryStanding) => team.code ?? team.team
  * rest of the comparison, so two teams from one league get two colours.
  * The range under it is the chance's sensitivity to both evidence bands.
  */
-export function HeadToHead({ home, away, colors, model }: { home: RankingSummaryStanding; away: RankingSummaryStanding; colors: readonly [string, string]; model?: PublicMatchupModel }) {
+export function HeadToHead({ home, away, colors, model, date, event = false, uncertaintyDate }: {
+  home: RankingSummaryStanding
+  away: RankingSummaryStanding
+  colors: readonly [string, string]
+  model?: PublicMatchupModel
+  /** The day the ratings are from. */
+  date?: string
+  /** Event-end ratings have no published uncertainty, so no range is shown and the chance uses the one from `uncertaintyDate`. */
+  event?: boolean
+  uncertaintyDate?: string
+}) {
   const [format, setFormat] = useState<Format>('3')
   const bestOf = Number(format)
-  const estimate = estimatePublicMatchup(home, away, model, { bestOf, sideAssumption: 'neutral', uncertaintyBands: true })
+  const estimate = estimatePublicMatchup(home, away, model, { bestOf, sideAssumption: 'neutral', uncertaintyBands: !event })
   const homeChance = Math.round(estimate.homeSeriesWinProbability * 100)
   const awayChance = 100 - homeChance
   const band = estimate.uncertaintyBand?.homeSeriesWinProbability
@@ -54,7 +64,8 @@ export function HeadToHead({ home, away, colors, model }: { home: RankingSummary
           <Chance team={home} chance={homeChance} color={homeColor} />
           <p className="col-start-2 row-start-1 pt-1.5 text-center text-xs leading-[1.45] text-muted max-sm:col-span-3 max-sm:col-start-1 max-sm:row-start-2 max-sm:pt-0 max-sm:text-left">
             {shortName(home)} would win a Bo{bestOf} against {shortName(away)} {homeChance}% of the time
-            {low !== undefined && high !== undefined ? ` (likely ${low}% to ${high}%)` : ''}, with no side advantage. Model {formatModelVersion(model?.version)}.
+            {low !== undefined && high !== undefined ? ` (likely ${low}% to ${high}%)` : ''}, with no side advantage{date ? `, on the ratings of ${date}` : ''}.
+            {event ? ` No uncertainty is published for that day, so there is no likely range${uncertaintyDate ? `, and the chance uses the uncertainty of ${uncertaintyDate}` : ''}.` : ''} Model {formatModelVersion(model?.version)}.
           </p>
           <Chance team={away} chance={awayChance} color={awayColor} end />
         </div>
@@ -68,7 +79,7 @@ function MatchSide({ team, end = false }: { team: RankingSummaryStanding; end?: 
     <div className={cn('flex min-w-0 items-center gap-3', end && 'flex-row-reverse text-right')}>
       <TeamMark team={team.team} code={team.code} className="size-10 border-0 bg-transparent max-sm:size-8" />
       <div className={cn('grid min-w-0 gap-0.5', end && 'justify-items-end')}>
-        <h2 className="group-title line-clamp-2">{team.team}</h2>
+        <h2 className="group-title break-words">{team.team}</h2>
         <RegionBadge region={team.league} size="sm" />
       </div>
     </div>
@@ -88,9 +99,9 @@ function Chance({ team, chance, color, end = false }: { team: RankingSummaryStan
  * Every picked team on one Power axis, each with its evidence band, so the
  * overlap between bands is visible rather than implied by the ranks.
  */
-export function PowerScale({ teams, model }: { teams: readonly RankingSummaryStanding[]; model?: PublicMatchupModel }) {
+export function PowerScale({ teams, model, date, event = false }: { teams: readonly RankingSummaryStanding[]; model?: PublicMatchupModel; date?: string; event?: boolean }) {
   const lanes = teams.map((team) => {
-    const band = Math.max(0, team.ratingComponents?.uncertainty ?? team.uncertainty ?? 0)
+    const band = event ? 0 : Math.max(0, team.ratingComponents?.uncertainty ?? team.uncertainty ?? 0)
     return { team, low: team.rating - band, high: team.rating + band }
   })
   const lowest = Math.min(...lanes.map((lane) => lane.low))
@@ -119,7 +130,7 @@ export function PowerScale({ teams, model }: { teams: readonly RankingSummarySta
               high={high}
               min={min}
               max={max}
-              label={`${team.team}: Power ${formatRating(team.rating)}, band ${formatRating(low)} to ${formatRating(high)}`}
+              label={`${team.team}: Power ${formatRating(team.rating)}${event ? '' : `, band ${formatRating(low)} to ${formatRating(high)}`}`}
             />
             <span className="text-right font-semibold text-text tabular-nums">{formatRating(team.rating)}</span>
           </li>
@@ -134,8 +145,8 @@ export function PowerScale({ teams, model }: { teams: readonly RankingSummarySta
           {reading.nearTie
             ? `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: a near tie (under ${NEAR_TIE_PERCENT}%). `
             : `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: not a near tie. `}
-          {overlap
-            ? 'Their Power bands still overlap. The chance is the edge on today\'s ratings; the bands show how far each rating could still move.'
+          {event ? `No uncertainty is published for ${date ?? 'that day'}, so the scale shows no bands.` : overlap
+            ? `Their Power bands still overlap. The chance is the edge on the ratings${date ? ` of ${date}` : ''}; the bands show how far each rating could still move.`
             : 'Their Power bands do not overlap.'}
         </p>
       ) : null}

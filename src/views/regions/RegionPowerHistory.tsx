@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 import type { RegionHistoryScopeState } from '../../browser/rankings/usePublicArtifacts'
 import { LineChart, type ChartActiveRow, type ChartSeries } from '../../components/LineChart'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { LoadingState } from '../../components/ui/loading'
 import { regionRatingHistory } from '../../domains/rankings/read'
 import type { PublicTeamStanding } from '../../domains/rankings/types'
 import { formatChartTimestamp } from '../../shared/chartTime'
 import { formatRating } from '../../shared/display'
-import { plainError } from '../../shared/errors'
 
 type RegionPowerHistoryLine = { region: string; color: string }
 
@@ -33,14 +33,14 @@ export function RegionPowerHistory({
   }, [from, history, lines])
   const codes = useMemo(() => new Map(standings.flatMap((team) => team.code ? [[team.team, team.code] as const] : [])), [standings])
 
-  if (state.status === 'missing' || state.status === 'error') return <p className="px-4 py-3 text-sm text-muted">{plainError(state.message)}</p>
+  if (state.status === 'missing' || state.status === 'error') return <LoadFailure className="px-4 py-3" failure={state} />
   if (!history) return <LoadingState presentation="chart" className="m-4" label="Loading region power history" />
 
   const shown = new Set(series.map((entry) => entry.id))
   const withoutHistory = lines.filter((line) => !shown.has(line.region)).map((line) => line.region)
 
   return (
-    <div className="grid min-w-0 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(220px,24%)] lg:items-start lg:gap-4">
+    <div className="grid min-w-0 gap-1 lg:grid-cols-[minmax(0,1fr)_minmax(13.75rem,24%)] lg:items-start lg:gap-4">
       {series.length > 0 ? (
         <LineChart
           series={series}
@@ -62,8 +62,8 @@ function RegionPowerDetails({ active, codes }: { active: ChartActiveRow; codes: 
   if (active.points.length === 0) return null
   return (
     <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm">
-      <b className="text-xs text-text">{formatChartTimestamp(active.t)}</b>
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-x-5 gap-y-1.5">
+      <b className="text-xs text-text">{active.mixedDays ? 'Latest point of each region' : formatChartTimestamp(active.t)}</b>
+      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15.625rem),1fr))] gap-x-5 gap-y-1.5">
         {active.points.map(({ series, point }) => {
           const teams = Array.isArray(point.detail) ? point.detail.map(String) : []
           return (

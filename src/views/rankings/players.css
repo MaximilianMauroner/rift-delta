@@ -17,7 +17,8 @@
 .r8-player-table { width: 100%; table-layout: fixed; font-size: var(--type-sm); }
 .r8-player-table th { background: var(--ground); }
 .r8-player-table tbody tr { cursor: pointer; }
-.r8-player-table :is(th, td) { padding: 12px 8px; }
+.r8-player-table th { padding: 0 8px; }
+.r8-player-table td { padding: 12px 8px; }
 .r8-player-table .player-col-name { width: auto; white-space: normal; }
 .r8-player-identity { display: flex; align-items: center; gap: 12px; }
 .r8-player-identity > div { display: grid; min-width: 0; gap: 2px; }
@@ -34,9 +35,11 @@
 .r8-player-profile-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
 .r8-player-profile-facts dt { color: var(--muted); font-size: var(--type-caption); }
 .r8-player-profile-facts dd { color: var(--text); font-size: var(--type-base); font-weight: 600; }
-.r8-players a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.r8-player-profile a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--r-md); }
 .r8-players .players-count { margin: 0; }
+/* Scouting renders its scope controls in here, already inside the page padding. */
+.r8-players .ranking-period { padding-inline: 0; }
 @media (min-width: 80em) {
   .r8-player-profile-back { display: none; }
   .r8-players[data-profile-open="true"] .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(21.25rem, 1fr); }
@@ -88,7 +91,7 @@
 }
 @container (max-width: 23.4375rem) {
   .r8-player-table:not([data-view="directory"]):has(.player-col-score) .player-col-games { display: none; }
-  .r8-player-table .player-col-score { width: 5rem; }
+  .r8-player-table .player-col-score { width: 5.25rem; }
 }
 .r8-player-context strong { color: var(--curve); }
 .r8-player-profile, .r8-player-board { border-radius: var(--r-lg); }
@@ -129,9 +132,10 @@
 .leader-stats b { display: flex; align-items: center; gap: 8px; font-size: var(--type-base); letter-spacing: var(--tracking-tight); }
 .leader-stats strong { font-size: var(--type-xl); letter-spacing: var(--tracking-title); line-height: 1; }
 .leader-field { display: grid; gap: 4px; min-width: 0; }
-.leader-field small { font-size: var(--type-2xs); white-space: nowrap; }
+.leader-field small { font-size: var(--type-2xs); }
 @container leader (min-width: 11.875rem) {
   .leader-field { position: absolute; right: 10px; bottom: 10px; width: 40%; justify-items: end; }
+  .leader-field small { white-space: nowrap; }
   .leader-field .peer-density { max-width: 6.375rem; }
 }
 .leader-ranking { grid-column: 1/-1; margin: 4px; min-width: 0; }
@@ -177,15 +181,18 @@
   .r8-player-profile-nav[data-single=true] { display: none; }
 }
 
-.player-roles { display: flex; min-width: 0; max-width: 100%; padding: 2px; gap: 2px; background: var(--raised); border-radius: var(--r-lg); }
+.player-roles { display: flex; min-width: 0; max-width: 100%; padding: 2px; gap: 2px; background: var(--raised); border-radius: var(--r-md); }
 /* The role chips sit in a 2px track like the segmented switch, so the row is one control tall. */
-.player-roles label { display: flex; position: relative; align-items: center; gap: 6px; height: calc(var(--control-h) - 4px); padding: 0 12px; font-size: var(--type-xs); font-weight: 600; cursor: pointer; border-radius: var(--r-md); }
+.player-roles label { display: flex; position: relative; align-items: center; justify-content: center; gap: 6px; height: calc(var(--control-h) - 4px); padding: 0 12px; color: var(--muted); font-size: var(--type-sm); font-weight: 600; line-height: 1.15; cursor: pointer; border-radius: var(--r-sm); }
 .player-roles svg { width: 1.0625rem; height: 1.0625rem; }
 .player-roles label:has(:checked) { color: var(--text); background: var(--active); box-shadow: inset 0 0 0 1px var(--muted); }
 .player-roles label:hover { color: var(--text); }
 /* Touch layouts: the chips reach the touch target, like the segmented switch beside them. */
 @media (max-width: 63.9375em), (pointer: coarse) {
-  .player-roles label { min-height: var(--touch-target); }
+  .player-roles label { min-width: var(--touch-target); min-height: var(--touch-target); }
+  /* The name's target is the whole row, so the row stays as dense as it is on desktop. */
+  .r8-player-table tbody tr { position: relative; }
+  .r8-player-identity button::after { content: ''; position: absolute; inset: 0; }
 }
 .player-roles label:has(:focus-visible) { outline: var(--focus-outline); }
 @media (max-width: 39.9375em) {
@@ -205,15 +212,14 @@
     overflow-x: auto;
     scrollbar-width: none;
     padding: 2px;
-    border-radius: var(--r-md);
   }
-  .player-roles label { flex: none; flex-direction: row; }
+  .player-roles label { flex: none; padding: 0 8px; }
   .player-roles svg { display: none; }
   .r8-players .players-count { display: grid; gap: 2px; }
-  .r8-player-table :is(th, td) { padding-block: 8px; }
+  .r8-player-table td { padding-block: 8px; }
 }
 @container (max-width: 42.1875rem) {
-  .r8-player-table[data-view="directory"] .player-col-score { display: table-cell; width: 4.5rem; }
+  .r8-player-table[data-view="directory"] .player-col-score { display: table-cell; width: 5.25rem; }
   .r8-player-table .player-col-score strong { font-size: var(--type-base); }
   .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
   .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }

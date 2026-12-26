@@ -1,11 +1,14 @@
 import { activeHistory, coachMatches } from '../pool/storage'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useResource } from '../../browser/useResource'
 import { SectionHead } from '../../components/matchday'
 import { Select } from '../../components/ui/select'
 import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
-import { formatInt, formatPct } from './format'
+import { LoadFailure } from '../../components/ui/load-failure'
+import { formatCount, formatShare, formatSignedPp, formatSignedPpInterval } from './format'
+import { focusAfterRemoval } from '../../browser/focus'
+import { focusIfLost, headingIn } from './useChampionFocus'
 import type { Selection, useSetup } from './setup'
 import { resolveSetupAsset, type SetupAssetKind } from '../../browser/branding/coachIcons'
 import {
@@ -31,12 +34,21 @@ function DraftContext({ context, change, index, championId }: ContextProps & { c
     const group = context[key]
     return <div>
       <label>{label}
-        <Select aria-label={label} value="" disabled={group.length >= 4} onChange={event => change({ ...context, [key]: [...group, Number(event.target.value)] })}>
+        <Select aria-label={label} value="" disabled={group.length >= 4} onChange={event => {
+          const team = event.currentTarget.closest('div')
+          change({ ...context, [key]: [...group, Number(event.target.value)] })
+          // The fourth champion disables this select.
+          focusIfLost(() => team?.querySelector<HTMLElement>('button:last-of-type'))
+        }}>
           <option value="">Add champion</option>{options()}
         </Select>
       </label>
-      {group.map(id => <button key={id} type="button" aria-label={'Remove ' + name(id)}
-        onClick={() => change({ ...context, [key]: group.filter(other => other !== id), aheadEnemy: context.aheadEnemy === id ? undefined : context.aheadEnemy })}>{name(id)} ×</button>)}
+      {group.map((id, i) => <button key={id} type="button" data-remove aria-label={'Remove ' + name(id)}
+        onClick={event => {
+          const team = event.currentTarget.closest('div')
+          change({ ...context, [key]: group.filter(other => other !== id), aheadEnemy: context.aheadEnemy === id ? undefined : context.aheadEnemy })
+          focusAfterRemoval(team, i, team?.querySelector('select'))
+        }}>{name(id)} ×</button>)}
     </div>
   }
   return <div className="build-context" role="group" aria-label="Draft">
@@ -73,8 +85,8 @@ function Evidence({ pick }: { pick: Recommendation }) {
   return <>
     {confidence !== 'Descriptive' && <>
       <span className="build-confidence" data-level={confidence}>{confidence}</span>
-      <small>Adjusted ΔWR {pick.adjustedPp! > 0 && '+'}{pick.adjustedPp} pp · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {interval?.join(' to ')} pp</small>
-      <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatInt(Math.round(pick.effectiveGames)) + ' effective games'}</small>
+      <small>Adjusted ΔWR {formatSignedPp(pick.adjustedPp! / 100)} · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {formatSignedPpInterval(interval ? [interval[0] / 100, interval[1] / 100] : null)}</small>
+      <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatCount(Math.round(pick.effectiveGames), 'effective game')}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
       {confidence === 'Toss-up' && <small>Popular options are statistically indistinguishable within 3 pp</small>}
       {pick.slot === 'builds' && <small>Compared from purchase {pick.firstDifference}, the first difference. Unfinished games included.</small>}
@@ -104,6 +116,12 @@ function ChoiceName({ slot, name, patch, iconsOnly = false }: { slot: Slot; name
     </span>
     {label ? <span className="build-choice-name">{label}{label !== name && <span className="sr-only"> ({name})</span>}</span> : <span className="sr-only">{name}</span>}
   </span>
+}
+
+/** The reset buttons leave with what they reset, so focus goes to their section's heading. */
+function headingAfter(event: MouseEvent<HTMLElement>) {
+  const head = event.currentTarget.closest<HTMLElement>('.md-section-head')
+  focusIfLost(() => headingIn(head))
 }
 
 const MAX_SWAPS = 3
@@ -154,6 +172,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   const draftThreat = localThreat(pregame.context, index, selection.role)
   const gameThreat = localThreat(context, index, selection.role)
   const loading = draftState.status === 'loading' || gameState.status === 'loading' || result === undefined
+  const modelFailure = [draftState, gameState].find(state => state.status === 'error')
   const estimated = draftPicks.length > 0 || gamePicks.length > 0
   const available = !!setup || estimated || retained.length > 0 || defaults.length > 0
   useEffect(() => onAvailable(available), [available, onAvailable])
@@ -162,21 +181,21 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   const rows = available ? planBuild({ published, fallback, pins,
     remote: slot => isPregame(slot) ? draftPicks : gamePicks, threat: slot => isPregame(slot) ? draftThreat : gameThreat }) : []
   const plain = available ? planBuild({ published, fallback, pins: {}, remote: () => defaults, threat: () => '' }) : []
-  const shareOf = (option?: { games: number }) => option && setup && formatPct(option.games / setup.data.eligibleGames)
+  const shareOf = (option?: { games: number }) => option && setup && formatShare(option.games / setup.data.eligibleGames)
 
-  function choice({ slot, options, popular, pick, chosen }: typeof rows[number]) {
+  function choice({ slot, options, popular, pick, pin: pinned, chosen }: typeof rows[number]) {
     const played = options.find(option => option.name === chosen)
-    const changed = !pins[slot] && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
+    const changed = !pinned && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
     return <div className="build-pick" data-changed={Boolean(changed)} aria-live="polite">
       {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
-      {played && <small title={formatInt(played.games) + ' games'}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${played.games} ${played.games === 1 ? 'game' : 'games'}`}</small>}
+      {played && <small title={formatCount(played.games, 'game')}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${formatCount(played.games, 'game')}`}</small>}
       {changed && <strong>Changed</strong>}
-      {pins[slot] && <strong>Your pick</strong>}
+      {pinned && <strong>Your pick</strong>}
       {pick && chosen === pick.option && <Evidence pick={pick} />}
       {chosen !== popular && popular && <small>Usually {popular}</small>}
     </div>
   }
-  function others({ slot, open, popular, pick, auto, chosen, options }: typeof rows[number]) {
+  function others({ slot, open, popular, pick, auto, pin: pinned, chosen, options }: typeof rows[number]) {
     const names = [...new Set([chosen, popular, pick?.option, ...options.map(option => option.name)].filter((value): value is string => !!value))]
     const swaps = open.filter(option => option.name !== chosen).slice(0, isPregame(slot) ? MAX_SWAPS - 1 : MAX_SWAPS)
     return alternatives && names.length > 0 && <div className="build-swaps" role="group" aria-label={'Alternatives for ' + slotLabels[slot]}>
@@ -189,23 +208,29 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
           <span>{shareOf(option)}{help && <small>{help}</small>}</span>
         </button>
       })}
-      <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
-        <option value="">{pins[slot] ? 'Back to auto' : 'All options'}</option>
+      <Select aria-label={'Pin ' + slotLabels[slot]} value={pinned ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
+        <option value="">{pinned ? 'Back to auto' : 'All options'}</option>
         {names.map(name => <option key={name}>{name}</option>)}
       </Select>
     </div>
   }
   const path = rows.find(row => row.slot === 'builds' && row.chosen)
   const swapped = gameSlots.some(slot => pins[slot])
+  const message = result?.failure ?? modelFailure?.message
+  const failure = !loading && message && <LoadFailure className="mt-3" failure={{ message, retry: () => {
+    if (result?.failure) result.retry()
+    for (const { state, retry } of [baseline, draft, game]) if (state.status === 'error') retry()
+  } }} note={result?.failure ? 'Item, rune and spell choices are missing until then.' : 'Model estimates are missing until then.'} />
   return <>
     <SectionHead level={2} title="Builds and runes" action={<>
       {available && <TextSwitch pressed={alternatives} onClick={() => setAlternatives(!alternatives)}>Alternatives</TextSwitch>}
-      {context !== emptyContext && <TextButton onClick={() => setContext(emptyContext)}>Reset context</TextButton>}
+      {context !== emptyContext && <TextButton onClick={event => { setContext(emptyContext); headingAfter(event) }}>Reset context</TextButton>}
       {scope}
     </>} />
     {!available ? <>
       <DraftContext context={context} change={setContext} index={index} championId={selection.championId} />
-      <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p>
+      {!failure && <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p>}
+      {failure}
     </> : <>
       <section className="build-phase" aria-label="Before the game">
         <SectionHead level={3} title="Before the game" note="Locked once the game starts" />
@@ -221,7 +246,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
         </details>
       </section>
       <section className="build-phase" aria-label="In game">
-        <SectionHead level={3} title="In game" action={swapped && <TextButton onClick={() => setPins(pregame.pins)}>Reset swaps</TextButton>} />
+        <SectionHead level={3} title="In game" action={swapped && <TextButton onClick={event => { setPins(pregame.pins); headingAfter(event) }}>Reset swaps</TextButton>} />
         <GameContext context={context} change={setContext} index={index} />
         <ol className="build-timeline">
           {rows.filter(row => STEPS[row.slot]).map(row => <li key={row.slot} data-slot-kind={row.slot}>
@@ -234,6 +259,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
       <p className="setup-context" role="status">{loading ? 'Checking for model estimates…' : estimated
         ? 'Tagged picks show the adjusted difference from the most played choice. Other picks are the most played.'
         : 'Picks are the most played, not proven best. A fed enemy brings in popular items that counter it.'} Percentages are shares of games.</p>
+      {failure}
     </>}
   </>
 }

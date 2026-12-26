@@ -35,6 +35,8 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     // Without its icon a champion shows two letters above the name.
     const first = async () => (await table.locator('tbody th').first().innerText()).split('\n').at(-1)!.trim()
     const best = await first()
+    // Rows are taller until their icons have loaded or failed.
+    await page.waitForLoadState('networkidle')
     const height = (await table.boundingBox())!.height
 
     let finish = () => {}
@@ -63,6 +65,33 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     assert.notEqual(await first(), best, 'the banned champion leaves the ranking')
     assert.equal(await updating.count(), 0)
     assert.doesNotMatch(await summary.innerText(), /Updating…/)
+
+    // An unfinished Riot ID, a pick made with it, a slow answer and Lock, one after the other.
+    const teammate = page.locator('.draft-team[data-own="true"] .draft-slot[data-own="false"]').last()
+    hold = new Promise(resolve => { finish = resolve })
+    await teammate.locator('.draft-pick').click()
+    const sheet = page.getByRole('dialog')
+    await sheet.getByLabel('Teammate Riot ID (optional)').fill('Sample')
+    await sheet.getByRole('alert').waitFor()
+    assert.ok(await sheet.getByRole('button', { name: 'Save slot' }).isDisabled())
+    await sheet.getByRole('button', { name: /Jinx/ }).click()
+    await sheet.waitFor({ state: 'detached' })
+    await updating.waitFor()
+    assert.match(await teammate.innerText(), /Jinx/)
+    assert.doesNotMatch(await teammate.innerText(), /Sample/, 'the unfinished Riot ID is not saved')
+    const own = page.locator('.draft-slot[data-own="true"]')
+    for (const lock of await page.locator('button').filter({ hasText: /^Lock/ }).all()) {
+      assert.ok(await lock.evaluate(node => !!node.closest('[inert]')), 'every Lock is out of use')
+    }
+    assert.match(await own.innerText(), /Choose/)
+    finish()
+    hold = undefined
+    await page.waitForFunction(() => !document.querySelector('table.draft-ranking')?.closest('[inert]'))
+    const next = await first()
+    await page.getByRole('button', { name: /^Lock/ }).first().click()
+    assert.match(await own.innerText(), new RegExp(next))
+    assert.match(await own.innerText(), /Locked/)
+    await page.waitForFunction(() => document.activeElement?.id === 'draft-recommendations')
     await page.close()
   }
 })

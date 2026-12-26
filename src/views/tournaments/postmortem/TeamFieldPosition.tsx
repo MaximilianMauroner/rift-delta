@@ -50,7 +50,7 @@ export function TeamFieldPosition({
             )
           })}
         </ol>
-        <FieldStripKey subject={team.code} others="Other teams">
+        <FieldStripKey subject={team.code} others="Other teams" ticks={positions.every((position) => position.field.length < 10)}>
           <span>Teams need {REPORT_FIELD_MIN_GAMES} games to count.</span>
         </FieldStripKey>
       </CardContent>
@@ -86,14 +86,12 @@ export function TeamGameSwings({
             shows how the lead changed after 15.
           </p>
         </div>
-        <div aria-hidden="true" className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7rem] gap-2 text-xs text-muted">
-          <span />
-          <span className="flex justify-between">
+        <div aria-hidden="true" className="grid gap-2 text-xs text-muted sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7rem]">
+          <span className="flex justify-between sm:col-start-2">
             <span>{signedGold(-extent)}</span>
             <span>0</span>
             <span>{signedGold(extent)}</span>
           </span>
-          <span />
         </div>
         <ol className="grid min-w-0 gap-1">
           {rows.map((row) => {
@@ -102,7 +100,7 @@ export function TeamGameSwings({
             return (
               <li
                 key={row.matchId}
-                className="grid min-w-0 grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7rem] items-center gap-2"
+                className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7rem]"
               >
                 <span className="min-w-0 truncate text-xs">
                   <span
@@ -119,7 +117,7 @@ export function TeamGameSwings({
                   ) : null}
                 </span>
                 <span
-                  className="relative block h-5 min-w-0"
+                  className="relative order-last col-span-2 block h-5 min-w-0 sm:order-none sm:col-span-1"
                   role="img"
                   aria-label={`${row.result === 'W' ? 'Win' : 'Loss'} against ${codes.get(row.opponentId)}: ${start === null ? 'gold at 15 unavailable' : `${signedGold(start)} gold at 15`}, ${signedGold(end)} at the end`}
                 >

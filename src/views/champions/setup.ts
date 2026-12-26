@@ -14,6 +14,7 @@ export type Entry = {
   adjustedPp: number | null
   interval95Pp: [number, number] | null
 }
+type RunePage = Entry & { primary: number; secondary: number; perks: number[] }
 type Rune = Entry & { id: number }
 type Item = Entry & { itemId: number; slot: number | null }
 type Group = Entry & { ids: number[] }
@@ -46,7 +47,7 @@ export type Setup = {
     keystones: Rune[]
     primaryTrees: Rune[]
     secondaryTrees: Rune[]
-    pages: (Entry & { primary: number; secondary: number; perks: number[] })[]
+    pages: RunePage[]
     perks: (Rune & { position: 'primary' | 'secondary'; tree: number; slot: number | null })[]
     shards: (Entry & { offense: number; flex: number; defense: number })[]
     shardRows: (Rune & { row: 'offense' | 'flex' | 'defense' })[]
@@ -79,25 +80,70 @@ export function popular<T extends Entry>(rows: T[]) {
   return rows.toSorted((a, b) => b.games - a.games)
 }
 
-const base = '/api/champion-setup/'
-export const patchPath = (patch: string) => base + patch + '.1/'
-const catalogs = new Map<string, Promise<Catalog>>()
+/** The game does not order the two secondary runes, so a page is its first four runes and the last two in any order. */
+export function runePageKey(runes: readonly (string | number)[]) {
+  return [...runes.slice(0, 4), ...runes.slice(4).map(String).sort()].join(' + ')
+}
 
-async function load<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const result = await fetch(url, { signal })
-  if (!result.ok) throw new Error('Setup unavailable')
-  return result.json()
+/**
+ * Joins the pages the source counts once per order of the secondary runes, under the order played most.
+ * Each order was adjusted alone and the players of both overlap, so a joined page has no adjusted estimate.
+ */
+export function mergeRunePages(pages: RunePage[]): RunePage[] {
+  const groups = new Map<string, RunePage[]>()
+  for (const page of popular(pages)) {
+    const key = runePageKey(page.perks)
+    groups.set(key, [...groups.get(key) ?? [], page])
+  }
+  return [...groups.values()].map(orders => {
+    const [{ primary, secondary, perks, confidence }] = orders
+    if (orders.length === 1) return orders[0]
+    const sum = (key: 'games' | 'wins') => orders.reduce((total, page) => total + page[key], 0)
+    return {
+      primary, secondary, perks, games: sum('games'), wins: sum('wins'), display: false, adjustedPp: null, interval95Pp: null,
+      confidence: orders.every(page => page.confidence === confidence) && confidence === 'reference-failed' ? confidence : 'descriptive',
+    }
+  })
+}
+
+const setupApi = '/api/champion-setup/'
+export const patchPath = (patch: string) => setupApi + patch + '.1/'
+const catalogs = new Map<string, Promise<Catalog | undefined>>()
+
+/**
+ * Reads the first copy of a setup file that exists and passes `accept`. Undefined when
+ * there is none. Throws when an address failed to answer, since the file may exist there.
+ */
+export async function loadSetupFile<T>(file: string, signal?: AbortSignal, accept = (value: unknown) => value as T | undefined): Promise<T | undefined> {
+  let failure: unknown
+  for (const base of [setupApi, '/data/champions/setup/']) {
+    try {
+      const response = await fetch(base + file, { signal })
+      // The dev server answers a missing file with the app's HTML.
+      if (response.ok && response.headers.get('content-type')?.includes('json')) {
+        const value = accept(await response.json())
+        if (value !== undefined) return value
+      } else if (!response.ok && response.status !== 404 && response.status !== 410) {
+        failure = new Error('The server could not send this data. Retry in a moment.')
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      failure = error
+    }
+  }
+  if (failure) throw failure
 }
 
 function catalogFor(patch: string) {
   let promise = catalogs.get(patch)
   if (!promise) {
-    promise = load<Catalog>(patchPath(patch) + 'setup.json')
-      .catch(() => load<Catalog>('/data/champions/setup/' + patch + '.1/setup.json'))
-      .catch(error => {
-        catalogs.delete(patch)
-        throw error
-      })
+    promise = loadSetupFile<Catalog>(patch + '.1/setup.json').then(catalog => {
+      if (!catalog) catalogs.delete(patch)
+      return catalog
+    }, error => {
+      catalogs.delete(patch)
+      throw error
+    })
     catalogs.set(patch, promise)
   }
   return promise
@@ -108,18 +154,23 @@ export type Selection = { platform: string; patch: string; championId: number; r
 export function useSetup({ platform, patch, championId, role }: Selection) {
   const fetchSetup = useCallback(async (signal: AbortSignal) => {
     const path = [platform, patch, championId, role].join('/') + '.json'
-    const [data, catalog] = await Promise.all([
-      load<Setup>(base + path, signal).catch(() => {
-        signal.throwIfAborted()
-        return load<Setup>('/data/champions/setup/' + path, signal).catch(() => undefined)
-      }),
-      catalogFor(patch).catch(() => undefined),
+    // One missing part still leaves model picks to show, so a failure travels beside what did load.
+    let failure: string | undefined
+    const failed = (error: unknown) => {
+      signal.throwIfAborted()
+      failure = error instanceof Error ? error.message : 'Setup unavailable'
+      return undefined
+    }
+    const [file, catalog] = await Promise.all([
+      loadSetupFile<Setup>(path, signal).catch(failed),
+      catalogFor(patch).catch(failed),
     ])
+    const data = file?.runes?.pages ? { ...file, runes: { ...file.runes, pages: mergeRunePages(file.runes.pages) } } : file
     const matches = data?.version === 1 && data.platform === platform && data.patch === patch
       && data.championId === championId && data.role === role && data.queueId === 420 && !data.synthetic
     const setup = matches && data.eligibleGames > 0 && data.items && data.runes && catalog ? { data, catalog } : undefined
-    return { setup, catalog, compact: matches ? data : undefined }
+    return { setup, catalog, compact: matches ? data : undefined, failure }
   }, [platform, patch, championId, role])
-  const { state } = useResource(fetchSetup, 'Setup unavailable')
-  return state.status === 'ready' ? state.data : undefined
+  const { state, retry } = useResource(fetchSetup, 'Setup unavailable')
+  return state.status === 'ready' ? { ...state.data, retry } : undefined
 }

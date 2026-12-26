@@ -1,5 +1,5 @@
 import { TooltipProvider } from '../../components/ui/tooltip'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { History, Zap } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../../domains/rankings/types'
 import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
@@ -18,8 +18,10 @@ import { Panel, PanelFooter } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { LoadingState } from '../../components/ui/loading'
 import { currentQuery, queryInt, queryParam, useQuerySync } from '../../browser/navigation'
+import { regionForLeague } from '../../domains/rankings/evidence'
 import { groupedMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
 import { SeriesList, type MatchSeries } from './SeriesLedger'
+import { useFocusHandoff } from './useFocusHandoff'
 import './matches.css'
 import { plainError } from '../../shared/errors'
 
@@ -56,6 +58,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   const [resultsHeight, setResultsHeight] = useState(0)
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const headingId = useId()
+  const handOffFocus = useFocusHandoff(() => document.getElementById(headingId)
+    ?? (state.status === 'loading' ? null : document.querySelector<HTMLElement>('.md-data-state-actions button')))
   const catalog = state.status === 'ready' ? state.data.catalog : undefined
   const refs = useMemo(() => catalog?.series ?? [], [catalog])
   const eventGroups = useMemo(() => groupedMatchEvents(refs, view.league), [refs, view.league])
@@ -70,6 +74,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   )
   const filteredLeagueCount = useMemo(() => new Set(filtered.map((entry) => entry.league)).size, [filtered])
   const filteredEventCount = useMemo(() => new Set(filtered.map((entry) => entry.event)).size, [filtered])
+  // Rated leagues publish every series they play among themselves. Only events that mix leagues can miss some.
+  const mixedLeagues = useMemo(() => filtered.some((entry) => regionForLeague(entry.league) === 'International'), [filtered])
   const pageCount = Math.max(1, Math.ceil(filtered.length / view.pageSize))
   const scopeKey = catalog ? `${scopeForFilter(catalog.filter)}:${archiveYear ?? 'All'}` : ''
   const requestedPage = view.scopeKey === undefined || view.scopeKey === scopeKey ? view.page : 1
@@ -145,7 +151,8 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
     setView((current) => ({ ...current, ...patch, scopeKey, ...(resetPage ? { page: 1 } : {}) }))
   }
 
-  function clearFilters() {
+  function clearFilters(event: MouseEvent<HTMLElement>) {
+    handOffFocus(event)
     onSearchChange('')
     if (archiveYear && archiveYear !== 'All') onYearChange?.('All')
     update({ league: 'All', event: 'All' })
@@ -177,7 +184,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
           <DataState
             icon={<History size={26} aria-hidden="true" />}
             title="Match ledger unavailable"
-            action={<Button type="button" variant="outline" onClick={() => onRequestPages([1])}>Retry</Button>}
+            action={<Button type="button" variant="outline" onClick={(event) => { handOffFocus(event); onRequestPages([1]) }}>Retry</Button>}
           >
             {plainError(state.message)}
           </DataState>
@@ -199,10 +206,11 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   return (
     <PageShell aria-label="Match history results" className="matches-view">
       <div className="matches-ledger-heading">
-        <h2 id={headingId} className="matches-heading">{formatNumber(filtered.length)} series</h2>
+        <h2 id={headingId} className="section-title matches-heading">{formatNumber(filtered.length)} series</h2>
         <p className="text-xs text-muted">
-          {formatNumber(filteredGameCount)} games · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
+          {formatNumber(filteredGameCount)} {filteredGameCount === 1 ? 'game' : 'games'} · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
         </p>
+        {mixedLeagues ? <p className="text-xs text-muted">Only series where both teams are in a rated league are listed, so an international event can have more.</p> : null}
       </div>
       <div className="matches-filters" data-filtered={view.event !== 'All' || yearActive}>
         <label className="matches-event-filter grid min-w-0 gap-1">
@@ -216,7 +224,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
             ))}
           </Select>
         </label>
-        {yearActive && onYearChange ? <Button variant="outline" className="matches-year" onClick={() => onYearChange('All')} aria-label={`Show every calendar year, not only ${archiveYear}`}>Played in {archiveYear} <span aria-hidden="true">×</span></Button> : null}
+        {yearActive && onYearChange ? <Button variant="outline" className="matches-year" onClick={(event) => { handOffFocus(event); onYearChange('All') }} aria-label={`Show every calendar year, not only ${archiveYear}`}>Played in {archiveYear} <span aria-hidden="true">×</span></Button> : null}
         {search.trim() ? <p className="matches-search-note text-xs text-muted">Teams matching “{search.trim()}”</p> : null}
         {filtersActive ? <Button className="matches-clear" variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
       </div>
@@ -251,14 +259,14 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
               <Alert className="m-4 w-auto">
                 {plainError(pageFailure.message)}
-                {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={() => onRequestPages(neededPages)}>Retry</Button> : null}
+                <Button type="button" variant="outline" className="mt-2 w-fit" onClick={(event) => { handOffFocus(event); onRequestPages(neededPages) }}>Retry</Button>
               </Alert>
             ) : null}
           </TooltipProvider>
         )}
 
         </div>
-        {filtered.length > 0 ? <PanelFooter>
+        {filtered.length > 0 ? <PanelFooter className="pr-1 pb-1">
           <Pager
             label="Match history pagination"
             page={page}

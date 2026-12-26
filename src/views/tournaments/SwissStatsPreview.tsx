@@ -8,6 +8,7 @@ import { LoadingState } from '../../components/ui/loading'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { worldsSamplingInterval, type SwissStatsResult } from '../../domains/tournaments/simulation'
+import { plainError } from '../../shared/errors'
 import { cn } from '../../shared/utils'
 import type { SwissStats } from './useSwissStats'
 
@@ -47,7 +48,7 @@ export function SwissStatsBar({ stats }: { stats: SwissStats }) {
       <p className="text-xs text-muted">Estimates use a uniform legal draw model, not Riot’s official draw probabilities.</p>
       {stats.blocked ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{stats.blocked}</div></Alert> : null}
       {!stats.blocked && stats.conditioned ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{stats.conditioned} live or partly scored series {stats.conditioned === 1 ? 'is' : 'are'} fixed to your picked winner. These estimates do not use the live score.</div></Alert> : null}
-      {!stats.blocked && state.status === 'error' ? <Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Stats are unavailable. {state.detail}</div></Alert> : null}
+      {!stats.blocked && state.status === 'error' ? <Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Stats are unavailable. {plainError(state.detail)}</div></Alert> : null}
     </section>
   )
 }

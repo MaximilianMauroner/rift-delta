@@ -5,6 +5,7 @@ import { bands, inBand } from '../src/browser/game-state/strata'
 import { loadStrength } from '../src/browser/game-state/strength'
 import type { PublishedTierRow } from '../src/domains/champions/published'
 import { buildRequest, emptyContext, evidenceLabel, gameSlots, helpsAgainst, localAlternative, planBuild, pregameOnly, pregameSlots, readRecommendations, slots } from '../src/views/champions/builds'
+import { formatShare } from '../src/views/champions/format'
 import { blindOutlook, gameTiers, researchRanking, sortTierRows, tierLists } from '../src/views/champions/ranking'
 
 test('Champion setup and Strength are available in production without preview switches', () => {
@@ -101,6 +102,17 @@ test('Strength uses the selected dataset and never substitutes even curves in an
   assert.deepEqual(bands.map(band => inBand(data.entries, data.strata, band)?.[0].matches), [20, 50, 30])
   assert.equal(inBand(data.entries, undefined, 'behind'), undefined)
   assert.equal(await loadStrength(new AbortController().signal, { ...dataset, patch: '16.23' }), undefined)
+})
+
+test('Strength counts as not published when the server answers a missing file with a page', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }))
+  assert.equal(await loadStrength(new AbortController().signal, { datasetId: 'x', platform: 'KR', patch: '16.24' }), undefined)
+})
+
+test('a share that rounds to nothing is not shown as zero', () => {
+  assert.deepEqual([0, .0004, .001, .5].map(value => formatShare(value)), ['0.0%', '<0.1%', '0.1%', '50.0%'])
+  assert.deepEqual([0, .004, .01].map(value => formatShare(value, 0)), ['0%', '<1%', '1%'])
+  assert.equal(formatShare(null), '—')
 })
 
 test('build evidence separates boots and compares the proposed path against the common path', () => {

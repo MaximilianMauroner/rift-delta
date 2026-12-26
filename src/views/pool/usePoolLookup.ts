@@ -1,6 +1,6 @@
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { readDraft, readHistory, remember, type PoolDraft } from './storage'
+import { GAME_COUNTS, readDraft, readHistory, remember, type PoolDraft } from './storage'
 import { formatRiotId, type PersonalHistory, type PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
@@ -27,12 +27,13 @@ export function usePoolLookup() {
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const lookup = useCallback(async (input: PoolDraft): Promise<PersonalHistory | undefined> => {
+  const lookup = useCallback(async (input: PoolDraft, onLoaded?: (history: PersonalHistory) => void): Promise<PersonalHistory | undefined> => {
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
     setState({ status: 'running', progress: null })
     let loaded: PersonalHistory | undefined
+    let finished = false
     try {
       const response = await fetch(LOOKUP_URL, {
         method: 'POST',
@@ -61,6 +62,7 @@ export function usePoolLookup() {
           if (!line.trim()) continue
           const event = JSON.parse(line) as PoolLookupEvent
           if (current.signal.aborted) return undefined
+          finished ||= event.type !== 'progress'
           if (event.type === 'progress') setState({ status: 'running', progress: event })
           else if (event.type === 'result') {
             const { account } = event.history
@@ -74,9 +76,12 @@ export function usePoolLookup() {
             const saved = remember('pool.history', event.history)
             loaded = event.history
             setState({ status: 'ready', history: event.history, saved })
+            onLoaded?.(event.history)
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
         }
       }
+      // A dropped connection can end the stream cleanly before its last line.
+      if (!finished && !current.signal.aborted) throw new Error('The lookup stopped before it finished. Try again.')
     } catch (error) {
       if (current.signal.aborted) return undefined
       setState({ status: 'error', message: error instanceof Error ? error.message : 'Lookup failed.' })
@@ -84,12 +89,22 @@ export function usePoolLookup() {
     return loaded
   }, [])
 
+  /** Drops a failed lookup and returns to the saved games, whose account becomes the draft again. */
+  function cancel() {
+    const history = readHistory()
+    if (history) remember('pool.draft', {
+      queue: history.queue ?? 'Solo', riotId: formatRiotId(history.account), platform: history.account.platform,
+      games: GAME_COUNTS.includes(history.requestedGames) ? history.requestedGames : 100,
+    })
+    setState(history ? { status: 'ready', history, saved: true } : { status: 'idle' })
+  }
+
   function forget() {
     remember('pool.history', null)
     setState({ status: 'idle' })
   }
 
-  return { state, lookup, forget }
+  return { state, lookup, cancel, forget }
 }
 
 /**
@@ -98,7 +113,8 @@ export function usePoolLookup() {
  */
 export function usePoolReport(history: PersonalHistory | null, index: PublishedChampionsIndex | null, statedGaps: PoolReportOptions['statedGaps'] = NO_STATED_GAPS) {
   const [loaded, setLoaded] = useState<{ index: PublishedChampionsIndex; details: ReadonlyMap<number, PublishedChampionDetail> }>()
-  const [failed, setFailed] = useState<{ index: PublishedChampionsIndex; key: string; message: string }>()
+  const [attempt, setAttempt] = useState(0)
+  const [failed, setFailed] = useState<{ index: PublishedChampionsIndex; key: string; attempt: number; message: string }>()
   const details = loaded && loaded.index === index ? loaded.details : EMPTY_DETAILS
 
   const report: PoolReport | null = useMemo(
@@ -126,12 +142,12 @@ export function usePoolReport(history: PersonalHistory | null, index: PublishedC
         setLoaded({ index, details: next })
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setFailed({ index, key: missingKey, message: error instanceof Error ? error.message : 'Champion evidence failed to load.' })
+        if (!controller.signal.aborted) setFailed({ index, key: missingKey, attempt, message: error instanceof Error ? error.message : 'Champion evidence failed to load.' })
       },
     )
     return () => controller.abort()
-  }, [index, missingKey, details])
+  }, [index, missingKey, details, attempt])
 
-  const failure = failed && failed.index === index && failed.key === missingKey ? failed.message : null
-  return { report, loadingEvidence: missingKey !== '' && failure === null, failure }
+  const failure = failed && failed.index === index && failed.key === missingKey && failed.attempt === attempt ? failed.message : null
+  return { report, loadingEvidence: missingKey !== '' && failure === null, failure, retry: () => setAttempt(value => value + 1) }
 }

@@ -1,16 +1,17 @@
 import { ChevronLeft, Plus } from 'lucide-react'
 import { Suspense, useEffect, useRef } from 'react'
 import type { TeamHistoryArtifactState } from '../../browser/rankings/usePublicArtifacts'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { PageShell } from '../../components/ui/page-shell'
 import type { PublicMatchupModel } from '../../domains/rankings/read'
-import type { RankingSummaryStanding } from '../../domains/rankings/types'
+import type { PublicTournamentMovementShard, RankingSummaryStanding } from '../../domains/rankings/types'
 import { Select } from '../../components/ui/select'
-import { teamKey } from '../../shared/display'
-import { compareSeriesColors, matchupPair, TEAM_COMPARE_ROWS, teamCompareColumns } from './compareAnalysisData'
-import { CompareTable } from './CompareDrawer'
+import { formatDate, teamKey } from '../../shared/display'
+import { compareSeriesColors, EVENT_COMPARE_ROWS, matchupPair, TEAM_COMPARE_ROWS, teamCompareColumns } from './compareAnalysisData'
+import { CompareTable } from './CompareTable'
 import { HeadToHead, PowerScale } from './HeadToHead'
 import { TeamCompareAnalysis } from './routeLoading'
 
@@ -20,6 +21,9 @@ export function ComparePage({
   model,
   historyState,
   scopeLabel,
+  ratedOn,
+  tournament,
+  failure,
   pair,
   onChoosePair,
   onClose,
@@ -29,6 +33,12 @@ export function ComparePage({
   model?: PublicMatchupModel
   historyState: TeamHistoryArtifactState
   scopeLabel: string
+  /** The day the scope's ratings are from. */
+  ratedOn?: string
+  /** Set when the comparison comes from an event board: every number is then from the event's last rated day. */
+  tournament?: PublicTournamentMovementShard
+  /** The event's ratings did not load. The season's must not stand in for them, so nothing is compared. */
+  failure?: { message: string; retry: () => void }
   pair?: readonly [string, string]
   onChoosePair: (home: string, away: string) => void
   onClose: () => void
@@ -40,6 +50,9 @@ export function ComparePage({
     headingRef.current?.focus({ preventScroll: true })
   }, [])
   const columns = teamCompareColumns(teams)
+  const day = tournament?.boundaryDate ?? ratedOn
+  const date = day ? formatDate(day) : undefined
+  const uncertaintyDate = tournament && ratedOn ? formatDate(ratedOn) : undefined
   const matchup = matchupPair(teams, pair)
   // Each team keeps its colour from the table and the trend chart, whichever pair is shown.
   const colors = compareSeriesColors(teams.map((team) => team.league))
@@ -53,9 +66,9 @@ export function ComparePage({
           Rankings
         </Button>
         <h1 ref={headingRef} tabIndex={-1} className="page-title outline-none">Comparison</h1>
-        <span className="ml-auto text-xs text-muted">{scopeLabel}</span>
+        {failure ? null : <span className="ml-auto text-xs text-muted">{tournament?.label ?? scopeLabel}{date ? ` · ratings on ${date}` : ''}</span>}
       </div>
-      {teams.length === 0 ? (
+      {failure ? <LoadFailure failure={failure} note="The comparison needs the event's own ratings." /> : teams.length === 0 ? (
         <DataState icon={<Plus size={26} aria-hidden="true" />} title="Nothing selected yet" action={<Button type="button" variant="outline" onClick={onClose}>Pick teams on the board</Button>}>
           Tick Compare on two teams to see who would win.
         </DataState>
@@ -64,15 +77,15 @@ export function ComparePage({
           {matchup ? (
             <>
               {teams.length > 2 ? <MatchupPicker teams={teams} home={matchup[0]} away={matchup[1]} onChoose={onChoosePair} /> : null}
-              <HeadToHead home={matchup[0]} away={matchup[1]} colors={[colorOf(matchup[0]), colorOf(matchup[1])]} model={model} />
+              <HeadToHead home={matchup[0]} away={matchup[1]} colors={[colorOf(matchup[0]), colorOf(matchup[1])]} model={model} date={date} event={Boolean(tournament)} uncertaintyDate={uncertaintyDate} />
             </>
           ) : (
             <p className="text-sm text-muted">Pick one more team on the board to see who would win.</p>
           )}
-          {teams.length >= 2 ? <PowerScale teams={teams} model={model} /> : null}
-          <CompareTable entities={teams} columns={columns} rows={TEAM_COMPARE_ROWS} onRemove={onRemove} />
+          {teams.length >= 2 ? <PowerScale teams={teams} model={model} date={date} event={Boolean(tournament)} /> : null}
+          <CompareTable entities={teams} columns={columns} rows={tournament ? EVENT_COMPARE_ROWS : TEAM_COMPARE_ROWS} onRemove={onRemove} />
           <Suspense fallback={<LoadingState label="Loading team comparison" />}>
-            <TeamCompareAnalysis teams={teams} historyState={historyState} />
+            <TeamCompareAnalysis teams={teams} historyState={historyState} tournament={tournament} />
           </Suspense>
         </>
       )}

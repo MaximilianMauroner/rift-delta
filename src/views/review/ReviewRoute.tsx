@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
-import { currentPath } from '../../browser/navigation'
+import { currentPath, currentSearch, routes, writeAddress } from '../../browser/navigation'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -15,6 +15,7 @@ import { CoachPage } from '../draft/CoachPage'
 import { client, useCoach } from '../draft/useCoach'
 import { Ratings } from './Ratings'
 import { Moments, Timeline } from './Timeline'
+import { playerName } from './words'
 
 const items = [...new Set(Object.values(itemNames))].sort()
 
@@ -46,7 +47,7 @@ function Simulator({ review, simulate, running }: {
     }}>
       <label className="grow">Player
         <Select value={playerId} onChange={e => { setPlayerId(e.target.value); setPurchase(-1); setAlternative('') }}>
-          {review.players.map(p => <option key={p.playerId} value={p.playerId}>{p.side} · {p.playerId} · {championName(p.championId)}</option>)}
+          {review.players.map(p => <option key={p.playerId} value={p.playerId}>{[...new Set([p.side, playerName(p), championName(p.championId)])].join(' · ')}</option>)}
         </Select>
       </label>
       <label className="grow">Change
@@ -74,6 +75,9 @@ function Simulator({ review, simulate, running }: {
   </Panel>
 }
 
+/** Region and number, as Riot writes match IDs. Anything else typed, such as a Riot ID, stays out of the address. */
+const MATCH_ID = /^[a-z]+\d*_\d+$/i
+
 export function ReviewRoute() {
   const routeMatchId = typeof window === 'undefined' ? undefined : reviewMatchIdFromPath(currentPath())
   const [lookup, setLookup] = useState(() => (routeMatchId && !samples.some(s => s.id === routeMatchId) ? routeMatchId : ''))
@@ -82,30 +86,50 @@ export function ReviewRoute() {
   // The last answer stays up only while the same match updates.
   const response = latest?.stale && latest.result?.data.matchId !== query.lookup ? undefined : latest
   const result = response?.result
+  const form = useRef<HTMLFormElement>(null)
+  const errorId = useId()
+  // A failed simulation is not a problem with the ID, so only a failed lookup marks the field.
+  const lookupFailed = !!response?.error && !query.change && lookup.trim() === query.lookup
+  const simulationFailed = !!response?.error && !!query.change
+  // A failed simulation takes the match and its Run button with it.
+  useLayoutEffect(() => {
+    if (simulationFailed && document.activeElement === document.body) form.current?.focus({ preventScroll: true })
+  }, [simulationFailed])
+  /** Each match has its own address. Back and Forward reopen this page, which reads the match from there. */
+  function choose(id: string) {
+    setQuery({ lookup: id })
+    const path = MATCH_ID.test(id) ? routes.review + '/' + id : routes.review
+    if (path !== currentPath()) writeAddress(path + currentSearch(), 'push')
+  }
+  /** The error leaves with its buttons, so focus moves to the form that stays. */
+  const again = (next: MatchReviewRequest) => { form.current?.focus({ preventScroll: true }); setQuery(next) }
   return <CoachPage title="Match review">
-    <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+    <form ref={form} tabIndex={-1} aria-label="Choose a match" className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
-      if (lookup.trim()) setQuery({ lookup: lookup.trim() })
+      if (lookup.trim()) choose(lookup.trim())
     }}>
       <label className="grow">Match ID
-        <Input value={lookup} maxLength={120} placeholder="EUW1_…" onChange={e => setLookup(e.target.value)} />
+        <Input value={lookup} maxLength={120} placeholder="EUW1_…" autoComplete="off" spellCheck={false}
+          aria-invalid={lookupFailed && response?.missingAt ? true : undefined} aria-describedby={lookupFailed ? errorId : undefined} onChange={e => setLookup(e.target.value)} />
       </label>
       <Button type="submit" size="tab" disabled={!lookup.trim()}>Review match</Button>
+      {/* Under the ID field: before the sample menu where the form wraps, below the row where it does not. */}
+      {response?.error && <div className="-mt-2 flex basis-full flex-wrap items-center gap-2 sm:order-last">
+        <p id={errorId} role="alert" className="field-error basis-full">{response.error}</p>
+        <Button type="button" variant="outline" onClick={() => again({ ...query })}>Retry</Button>
+        {query.change && <Button type="button" variant="outline" onClick={() => again({ lookup: query.lookup })}>Return to match</Button>}
+      </div>}
       <label>Sample match
         <Select value={samples.find(s => s.id === query.lookup)?.id ?? ''} onChange={e => {
           setLookup('')
-          setQuery({ lookup: e.target.value })
+          choose(e.target.value)
         }}>
           <option disabled value="">Select a sample</option>
           {samples.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
         </Select>
       </label>
     </form>
-    {!response && <p role="status">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
-    {response?.error && <div role="alert" className="flex flex-wrap items-center gap-2">
-      {response.error}<Button variant="outline" onClick={() => setQuery({ ...query })}>Retry</Button>
-      {query.change && <Button variant="outline" onClick={() => setQuery({ lookup: query.lookup })}>Return to match</Button>}
-    </div>}
+    {!response && <p role="status" aria-busy="true">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
     {result && <>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>

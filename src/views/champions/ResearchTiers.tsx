@@ -3,15 +3,18 @@ import { championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from 
 import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar } from './ChampionAvatar'
 import { TierMark } from './ChampionVisuals'
-import { formatInt, formatPct } from './format'
+import { formatCount, formatInt, formatPct } from './format'
 import { researchRanking, tierLists, type ResearchKey, type TierList } from './ranking'
 
-const signed = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : ''}${formatInt(Math.abs(value))}`
+const sign = (value: number) => value > 0 ? '+' : value < 0 ? '−' : ''
+const signed = (value: number) => sign(value) + formatInt(Math.abs(value))
 
-export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
+export function ResearchTiers({ search, index, role, byRank, view, onSelectChampion }: {
   search: string
   index: PublishedChampionsIndex
   role: Role
+  /** One rank is chosen above. */
+  byRank: boolean
   view: Exclude<TierList, 'games' | 'blind' | 'timing'>
   onSelectChampion: (role: Role, id: number) => void
 }) {
@@ -26,17 +29,19 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
   }
   function board(key: ResearchKey, label: string) {
     const ranked = researchRanking(rows, key)
+    const shown = ranked.filter(row => matches(row.id))
     return <section>
       <h3>{label}</h3>
       {!ranked.length && <p>These champions are too close to rank with the games we have.</p>}
-      {ranked.filter(row => matches(row.id)).map(({ id, row, score, tier }) => {
+      {ranked.length > 0 && !shown.length && <p role="status">No ranked {ROLE_LABELS[role]} champion matches “{search}”.</p>}
+      {shown.map(({ id, row, score, tier }) => {
         const champ = championCatalogEntry(index.champions, id)
         return <button key={id} data-champion={championFocusKey(role, id)} type="button" onClick={() => onSelectChampion(role, id)}>
           <TierMark tier={tier} /><ChampionAvatar champion={champ} patch={index.meta.scope.patch} />
           <b>{champ.name}</b>
-          <span>{key === 'lane' ? <>{signed(row.lane14!.gold)} gold · {signed(row.lane14!.xp)} XP<small>{formatInt(row.lane14!.games)} games</small></>
-            : key === 'practice' ? <>{score > 0 && '+'}{score.toFixed(2)} pp<small>{formatInt(row.practice!.players)} players</small></>
-            : <>{formatPct(score)}<small>{formatInt(row[key]!.games)} games</small></>}</span>
+          <span>{key === 'lane' ? <>{signed(row.lane14!.gold)} gold · {signed(row.lane14!.xp)} XP<small>{formatCount(row.lane14!.games, 'game')}</small></>
+            : key === 'practice' ? <>{sign(score)}{Math.abs(score).toFixed(2)} pp<small>{formatCount(row.practice!.players, 'player')}</small></>
+            : <>{formatPct(score)}<small>{formatCount(row[key]!.games, 'game')}</small></>}</span>
         </button>
       })}
     </section>
@@ -46,6 +51,7 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
     <h2>{tierLists[view]}</h2>
     <p role="status">{view === 'practice'
       ? 'We can\'t rank this fairly yet. Players tend to drop a champion after a few losses, which skews before-and-after win rates. The list stays empty until we can correct for that.'
+      : byRank ? 'This list covers all ranks together. Choose All ranks to see it.'
       : 'There aren\'t enough games in this selection to tell champions apart yet. Try a longer period or another region.'}</p>
   </div>
   return <div className="ch-body ch-research">

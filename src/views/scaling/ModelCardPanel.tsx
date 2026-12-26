@@ -6,7 +6,7 @@ import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { GameStateModelCard, ModelCandidate, ReliabilityBin } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { count, dateSpan, decimal, formatDate, interval, modelLabel, percent, VIZ } from './format'
+import { count, counted, dateSpan, decimal, formatDate, interval, modelLabel, percent, remPx, VIZ } from './format'
 
 const BASELINE = 'gold-baseline'
 
@@ -40,11 +40,12 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
   const test = card.splits.test
   const comparison = card.baselineComparison
   return (
-    <Panel aria-labelledby="scaling-model-title">
+    // The heading starts at the panel's edge, where rounded corners would cut into it.
+    <Panel aria-labelledby="scaling-model-title" className="overflow-visible">
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
-        description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${count(test.matches)} matches · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
+        description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${counted(test.matches, 'match', 'matches')} · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
         actions={<Badge>Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
@@ -156,7 +157,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           Whole matches, oldest first · {count(card.splits.train.matches)} training · {count(card.splits.earlyStop.matches)} selection · {count(card.splits.calibrate.matches)} baseline calibration · {count(test.matches)} test
         </p>
         <p>Five-fold calibration on all pre-test matches. Each minute counts once, so longer matches weigh more.</p>
-        <p>Lobby rank excluded · {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches with ranks
+        <p>Lobby rank excluded · {count(card.lobbyRank.matchesWithAnyObservedRank)} of {counted(card.lobbyRank.inPatchMatches, 'match', 'matches')} with ranks
           {card.lobbyRank.pollsFrom && <> · Polls since {formatDate(card.lobbyRank.pollsFrom)}</>}
         </p>
         <p>{card.sideTerm}</p>
@@ -199,12 +200,12 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
     error: [bin.observed - bin.observedLow, bin.observedHigh - bin.observed],
   }))
   return (
-    <div className="scaling-chart scaling-chart-square" role="img" aria-label={`Reliability of ${selectedLabel}: observed win rate against predicted win probability on held-out matches`}>
+    <div className="scaling-chart scaling-chart-square">
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-        <ComposedChart margin={{ top: 8, right: 12, bottom: 24, left: 0 }}>
+        <ComposedChart aria-label={`Reliability of ${selectedLabel}: observed win rate against predicted win probability on held-out matches`} margin={{ top: 8, right: 12, bottom: remPx(1.5), left: 0 }}>
           <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} />
-          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -14, fontSize: '0.75rem', fill: 'var(--muted)' }} />
-          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={56} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Observed win rate', angle: -90, position: 'insideLeft', offset: 8, fontSize: '0.75rem', fill: 'var(--muted)', style: { textAnchor: 'middle' } }} />
+          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} height={remPx(1.875)} tickMargin={remPx(.75) - 10} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -remPx(.875), fontSize: '0.75rem', fill: 'var(--muted)' }} />
+          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={remPx(3.5)} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Observed win rate', angle: -90, position: 'insideLeft', offset: remPx(.5), fontSize: '0.75rem', fill: 'var(--muted)', style: { textAnchor: 'middle' } }} />
           <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="var(--muted)" strokeOpacity={0.6} ifOverflow="hidden" />
           <Tooltip cursor={false} content={({ payload }) => {
             const bin = payload?.[0]?.payload as ReliabilityBin | undefined
@@ -294,7 +295,7 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
       </Table>
       <TableView summary="Blue side in even games">
         <p className="scaling-note">{even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
-        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.</p>
+        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {counted(clamp.sideSupportMatches, 'calibration match', 'calibration matches')} still running.</p>
       </TableView>
     </>
   )
@@ -330,7 +331,7 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
       <TableView summary="Slope and sample limits">
         <p className="scaling-note">Logistic slope of outcome on predicted log-odds. Intervals use match resampling.</p>
         <p className="scaling-note">1 calibrated · Below 1 overconfident · Above 1 underconfident</p>
-        <p className="scaling-note">{count(lateMatches)} calibration matches reached 40 minutes. Earlier tuning reused these test results.</p>
+        <p className="scaling-note">{counted(lateMatches, 'calibration match', 'calibration matches')} reached 40 minutes. Earlier tuning reused these test results.</p>
       </TableView>
     </>
   )

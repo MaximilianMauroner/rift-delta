@@ -2,12 +2,13 @@ import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLef
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { MatchTabs } from './matches/MatchTabs'
 import { plainError } from '../shared/errors'
-import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
+import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, subscribeToVisits, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
 import { DataState } from '../components/ui/data-state'
+import { RetryButton } from '../components/ui/load-failure'
 import { Segmented } from '../components/ui/segmented'
 import { RouteErrorBoundary } from '../components/RouteErrorBoundary'
 import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL } from '../data/legal'
@@ -22,6 +23,7 @@ import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } f
 import { LG_UP_QUERY } from '../shared/breakpoints'
 import { useScalingKnownEmpty } from '../browser/game-state/availability'
 import { useEscape } from '../browser/useEscape'
+import { sheetIsOpen } from '../browser/openSheet'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
   return (
@@ -60,6 +62,7 @@ export function ManifestRouteShell({
         <section className="px-[var(--page-x)] pt-[var(--page-top)]">
           <Card role="alert">
             <DataState
+              titleAs="h2"
               icon={<AlertTriangle size={26} aria-hidden="true" />}
               title={`${MODE_TITLES[mode].title} could not be loaded`}
               action={
@@ -118,6 +121,7 @@ export function RouteFrame({
   after?: ReactNode
   children: ReactNode
 }) {
+  useEffect(() => subscribeToVisits(() => void import('../browser/routeFocus').then((module) => module.keepRouteFocus(mode))), [mode])
   return (
     <div className={cn('flex min-h-full flex-col', className)}>
       <SkipLink onActivate={mainRef ? () => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) } : undefined} />
@@ -255,7 +259,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
@@ -438,7 +442,7 @@ export function LeagueFilter({
           const count = counts.get(league) ?? 0
           return (
             <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}
-              aria-label={league === 'All' ? 'All leagues' : league} title={pending ? label : `${label} · ${count} teams`}>
+              aria-label={league === 'All' ? 'World, all leagues' : league} title={pending ? label : `${label} · ${count} ${count === 1 ? 'team' : 'teams'}`}>
               {LEAGUES.includes(league)
                 ? <img src={`/league-icons/${league.toLowerCase()}.png`} width="19" height="19" alt="" />
                 : <Globe size={19} aria-hidden="true" />}
@@ -477,7 +481,8 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
   return (
     <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)]">
       <Card>
-        <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
+        <DataState role="alert" titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Rankings unavailable for ${scope}`}
+          action={state.status === 'error' && state.retry ? <RetryButton onRetry={state.retry} /> : undefined}>
           {plainError(state.message)}
         </DataState>
       </Card>

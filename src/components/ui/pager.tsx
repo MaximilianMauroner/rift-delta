@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import { Button } from './button'
 import { Select } from './select'
+import { focusIfLost } from '@/browser/focus'
 import { cn } from '@/shared/utils'
 
 /**
@@ -35,6 +36,11 @@ export function Pager({
   const showSize = Boolean(pageSizes && onPageSize && pageSize)
   const atStart = page <= 1
   const atEnd = page >= pageCount
+  /** At either end the pressed button turns off, so focus moves to its counterpart. */
+  const go = (next: number) => {
+    onPage(next)
+    focusIfLost(`[aria-label="${label}"] [aria-label="${next < page ? 'Next' : 'Previous'} page"]`)
+  }
 
   return (
     <div
@@ -47,7 +53,7 @@ export function Pager({
       aria-label={label}
     >
       {showSize ? (
-        <label className="inline-flex items-center gap-2 [&_[data-slot=select]]:h-[var(--pager-h)] [&_[data-slot=select]]:min-w-[74px] [&_[data-slot=select]]:pl-3 [&_[data-slot=select]]:text-xs">
+        <label className="inline-flex items-center gap-2 [&_[data-slot=select]]:h-[var(--pager-h)] [&_[data-slot=select]]:min-w-[4.625rem] [&_[data-slot=select]]:pl-3 [&_[data-slot=select]]:text-xs">
           <span className="whitespace-nowrap font-semibold text-text">Rows</span>
           <Select value={String(pageSize)} onChange={(event) => onPageSize?.(Number(event.target.value))} aria-label="Rows per page">
             {pageSizes?.map((option) => (
@@ -66,16 +72,16 @@ export function Pager({
           Page {page} of {pageCount}
         </span>
         <div className="inline-flex items-center gap-1.5 [&_[data-slot=button]]:size-[var(--pager-h)]">
-          <Button type="button" variant="outline" size="icon" className="max-md:hidden" onClick={() => onPage(1)} onPointerEnter={() => onIntent?.(1)} onFocus={() => onIntent?.(1)} onTouchStart={() => onIntent?.(1)} disabled={atStart} aria-label="First page">
+          <Button type="button" variant="outline" size="icon" className="max-md:hidden" onClick={() => go(1)} onPointerEnter={() => onIntent?.(1)} onFocus={() => onIntent?.(1)} onTouchStart={() => onIntent?.(1)} disabled={atStart} aria-label="First page">
             <ChevronsLeft aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" size="icon" onClick={() => onPage(page - 1)} onPointerEnter={() => onIntent?.(page - 1)} onFocus={() => onIntent?.(page - 1)} onTouchStart={() => onIntent?.(page - 1)} disabled={atStart} aria-label="Previous page">
+          <Button type="button" variant="outline" size="icon" onClick={() => go(page - 1)} onPointerEnter={() => onIntent?.(page - 1)} onFocus={() => onIntent?.(page - 1)} onTouchStart={() => onIntent?.(page - 1)} disabled={atStart} aria-label="Previous page">
             <ChevronLeft aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" size="icon" onClick={() => onPage(page + 1)} onPointerEnter={() => onIntent?.(page + 1)} onFocus={() => onIntent?.(page + 1)} onTouchStart={() => onIntent?.(page + 1)} disabled={atEnd} aria-label="Next page">
+          <Button type="button" variant="outline" size="icon" onClick={() => go(page + 1)} onPointerEnter={() => onIntent?.(page + 1)} onFocus={() => onIntent?.(page + 1)} onTouchStart={() => onIntent?.(page + 1)} disabled={atEnd} aria-label="Next page">
             <ChevronRight aria-hidden="true" />
           </Button>
-          <Button type="button" variant="outline" size="icon" className="max-md:hidden" onClick={() => onPage(pageCount)} onPointerEnter={() => onIntent?.(pageCount)} onFocus={() => onIntent?.(pageCount)} onTouchStart={() => onIntent?.(pageCount)} disabled={atEnd} aria-label="Last page">
+          <Button type="button" variant="outline" size="icon" className="max-md:hidden" onClick={() => go(pageCount)} onPointerEnter={() => onIntent?.(pageCount)} onFocus={() => onIntent?.(pageCount)} onTouchStart={() => onIntent?.(pageCount)} disabled={atEnd} aria-label="Last page">
             <ChevronsRight aria-hidden="true" />
           </Button>
         </div>

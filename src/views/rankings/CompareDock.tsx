@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { focusNextRemoval } from '../../browser/focus'
 import type { ReactNode } from 'react'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { estimatePublicMatchup, type PublicMatchupModel } from '../../domains/rankings/read'
@@ -66,7 +67,11 @@ export function CompareDock({
               variant="ghost"
               size="icon-xs"
               className="shrink-0 hover:text-text"
-              onClick={() => onRemove(entity.id)}
+              data-remove
+              onClick={(event) => {
+                focusNextRemoval(event.currentTarget, event.currentTarget.closest('[role=region]'))
+                onRemove(entity.id)
+              }}
               aria-label={`Remove ${entity.name}`}
             >
               <X aria-hidden="true" />
@@ -86,7 +91,7 @@ export function CompareDock({
       </div>
 
       {odds ? (
-        <div className="flex min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
+        <div className="flex flex-auto items-center gap-3 max-sm:min-w-0 max-sm:basis-full">
           <p className="shrink-0 text-sm whitespace-nowrap text-muted">
             <b className="font-semibold text-text">{odds.homeCode} {odds.game}%</b> per game
             <span className="max-md:hidden"> · <b className="font-semibold text-text">{odds.bo5}%</b> in a Bo5</span>

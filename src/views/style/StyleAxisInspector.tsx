@@ -31,7 +31,7 @@ function CohortStrip({ peers, measure, compare, name, compareName }: {
 function ValueCard({ entity, measure, series }: { entity: StyleEntity; measure: StyleMeasure; series: 'a' | 'b' }) {
   return <div className={`style-value-card style-series-${series}`}>
     <p className="style-entity-name"><span className="style-swatch" aria-hidden="true" />{entity.name}</p>
-    <p className="style-value">{formatStyleValue(measure.metric, measure.value)} {!['points', 'minutes'].includes(measure.metric.format) ? <span>{measure.metric.unit}</span> : null}</p>
+    <p className="style-value">{formatStyleValue(measure.metric, measure.value)} {measure.value !== null && !['points', 'minutes'].includes(measure.metric.format) ? <span>{measure.metric.unit}</span> : null}</p>
     <p>{measureStatus(measure)}{measure.percentile === null ? '. No percentile is shown.' : ` among ${measure.cohortSize} eligible peers.`}</p>
     <p className="style-muted">{measure.games} of {entity.games} games have this value.</p>
   </div>

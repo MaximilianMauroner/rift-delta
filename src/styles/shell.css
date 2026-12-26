@@ -1,6 +1,6 @@
 .skip-link {
   position: fixed;
-  top: -64px;
+  bottom: 100%;
   left: 12px;
   z-index: 80;
   padding: 12px 16px;
@@ -11,6 +11,7 @@
 }
 .skip-link:focus-visible {
   top: 12px;
+  bottom: auto;
 }
 
 .bug-find {
@@ -55,7 +56,8 @@
 }
 .app-search-overlay {
   position: fixed;
-  z-index: 60;
+  /* Above the rail at 45, below sheets at 50. */
+  z-index: 46;
   top: 8px;
   left: 8px;
   right: 8px;
@@ -344,7 +346,7 @@
   .champion-find-control[data-open] {
     display: block;
     position: fixed;
-    z-index: 60;
+    z-index: 46;
     inset: 8px 8px auto;
     padding: 8px;
     background: var(--raised);
@@ -366,6 +368,9 @@
   }
 }
 
+/* Focus scrolls a control clear of the bars fixed at the bottom. */
+html { scroll-padding-bottom: var(--bottom-bar-h); }
+
 @media (max-width: 39.9375em) {
   :root {
     --page-x: 14px;
@@ -374,7 +379,7 @@
     padding: 0 2px;
   }
   html {
-    scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--bottom-bar-h));
   }
   .app-tabbar {
     position: fixed;
@@ -388,7 +393,8 @@
   }
   .app-tabbar .app-view-link {
     display: flex;
-    flex: 1 1 0;
+    /* Sized by its label: five equal tabs are too narrow for "Champion stats". */
+    flex: 1 1 auto;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -464,7 +470,8 @@ div:has(> .site-rail) {
   padding: 12px;
   color: var(--muted);
   gap: 16px;
-  z-index: 51;
+  /* Above the compare tray (40), below sheets and their scrim (50). */
+  z-index: 45;
 }
 .rail-profiles, .rail-profiles a, .rail-pages a, .rail-toggle {
   display: flex;
@@ -501,7 +508,7 @@ div:has(> .site-rail) {
 .site-rail :is(.bug-find-wide,.app-search,.app-search input) { min-width: 0; width: 100%; }
 .site-rail .app-search input, .site-rail .app-search-button {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-lg);
   min-height: var(--control-h);
   width: 100%;
@@ -515,7 +522,7 @@ div:has(> .site-rail) {
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
 /* The startup shell's stand-in for the search field (StartupShell.tsx). */
-.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--field-line); border-radius: var(--r-lg); background: var(--surface); }
 /* Phones put search in the app bar. Tablets keep a search row as tall as the
    rail's narrow search button, so the links below do not move on mount. */
 @media (max-width: 63.9375em) {
@@ -550,7 +557,7 @@ div:has(> .site-rail) {
   .rail-links, .rail-toggle { display: none; }
   .app-tabbar .app-view-link { font-stretch: var(--num-stretch); text-transform: none; font-weight: 600; }
   .app-tabbar .app-view-link[aria-current] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
-  .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + 28px); }
+  .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + var(--bottom-bar-h) + 28px); }
 }
 
 .rail-leagues { display: none; }
@@ -609,6 +616,11 @@ div:has(> .site-rail) {
   font-size: var(--type-xs);
   line-height: 1.55;
 }
+/* While a placeholder is on screen the footer waits just below the window.
+   Beside a short placeholder it showed first and then jumped away. A panel
+   that only marks its content as stale is no placeholder and has no status role. */
+.app-main:has([role="status"][aria-busy="true"]) { min-height: calc(100dvh + 12rem); }
+.app-main:has([role="status"][aria-busy="true"]) > .app-footer { position: sticky; top: 100%; }
 .app-footer a {
   display: inline-flex;
   min-width: 1.5rem;
@@ -626,7 +638,7 @@ div:has(> .site-rail) {
   .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
 
-/* Rows that scroll sideways on phones (segmented switches, scope plates,
+/* Rows that scroll sideways, mostly on phones (segmented switches, scope plates,
    Players role chips) fade at the edge that has more content, so the reader
    can see the row continues. A scroll-driven animation moves the fade: none
    at rest when the row fits, the end edge at the start, both in the middle,
@@ -640,6 +652,13 @@ div:has(> .site-rail) {
   100% { --edge-start: 2rem; --edge-end: 0px; }
 }
 @supports (animation-timeline: scroll()) {
+  /* A long row of page views also outgrows a tablet. */
+  .segmented[data-kind="view"]:not([data-wrap]) {
+    mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
+    /* Driven by scrolling, not time, so it stays on under reduced motion. */
+    animation: edge-scroll linear both !important;
+    animation-timeline: scroll(self inline) !important;
+  }
   @media (max-width: 39.9375em) {
     .segmented:not([data-wrap]), .scope, .player-roles {
       mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);

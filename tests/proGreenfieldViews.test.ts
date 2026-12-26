@@ -54,8 +54,8 @@ test('side residuals use only games with valid expectations and count selection 
     { side: 'blue', won: false, expected: 0.5 }, { side: 'red', won: true, expected: 0.75, choseSide: false },
     { side: 'red', won: false, expected: NaN },
   ] } } }))
-  assert.match(html, /Blue minus red after opponent adjustment · -37.5 pp/)
-  assert.match(html, /1\/2 wins .* · -12.5 pp/)
+  assert.match(html, /Blue minus red after opponent adjustment · −37.5 pp/)
+  assert.match(html, /1\/2 wins .* · −12.5 pp/)
   assert.match(html, /1\/1 wins .* · \+25.0 pp/)
   assert.match(html, /Team chose this side in 1 of 1 games/)
   assert.match(html, /Team chose this side in 0 of 1 games/)
@@ -71,7 +71,7 @@ test('dossier leaves old snapshots unestimated and discloses simultaneous transf
   } } }))
   assert.match(html, /2 simultaneous changes/)
   assert.match(html, /\+5.0 pp/)
-  assert.match(html, /95% credible interval -1.0 pp to \+15.0 pp/)
+  assert.match(html, /95% credible interval −1.0 pp to \+15.0 pp/)
 })
 
 test('alerts require five percentage points for the strength underdog on the same snapshot before play', () => {

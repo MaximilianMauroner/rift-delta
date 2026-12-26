@@ -15,14 +15,15 @@
 .rankings-view .board-heading {
   justify-content: space-between;
   align-items: center;
-  flex-wrap: nowrap;
   gap: 6px;
   padding: 0 0 4px;
 }
+/* The tools drop below the title only where a very large browser font leaves no room beside it. */
+.board-heading .app-mode-title { flex: 1 1 9rem; min-width: 0; }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
 /* Ghost buttons: the same look as Button variant ghost. */
-.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 12px; border-radius: var(--r-md); font-size: var(--type-sm); font-weight: 600; }
+.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 12px; border-radius: var(--r-md); font-size: var(--type-sm); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
 /* One line: the period control keeps its line, and the publish date shows
@@ -63,7 +64,7 @@
   min-height: var(--control-h-sm);
   padding: 0;
   color: var(--muted);
-  font-size: var(--type-caption);
+  font-size: var(--type-xs);
   font-weight: 600;
   text-align: center;
 }
@@ -227,6 +228,11 @@
   .board-row .team-mark { width: 1.5625rem; height: 1.5625rem; }
   .power-wave { width: 90%; opacity: .58; }
 }
+/* Touch layouts: the team button reaches the touch target, and the negative
+   margin keeps the row dense. */
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .board-row .team-cell { min-height: var(--touch-target); margin-block: -4px; }
+}
 
 /* One frame for every region. Size, radius and code size are driven by four
    custom properties so the `sm` variant is a token override rather than a
@@ -348,11 +354,13 @@
   border-top: 0;
 }
 
-.player-rank-table th:nth-child(2),
-.player-rank-table td:nth-child(2),
-.player-rank-table th:nth-child(3),
-.player-rank-table td:nth-child(3) {
-  width: 4.75rem;
+@media (min-width: 40em) {
+  .player-rank-table th:nth-child(2),
+  .player-rank-table td:nth-child(2),
+  .player-rank-table th:nth-child(3),
+  .player-rank-table td:nth-child(3) {
+    width: 4.75rem;
+  }
 }
 
 @media (max-width: 39.9375em) {
@@ -483,8 +491,24 @@
 }
 
 @media (max-width: 39.9375em) {
+  /* Three or four columns scroll sideways. The widths leave part of the next
+     column in view, and the edge fades while there is more. */
   .compare-table {
-    min-width: 32.5rem;
+    min-width: 26rem;
+    table-layout: fixed;
+  }
+  .compare-table[data-compare-count="4"] { min-width: 32.5rem; }
+  .compare-table thead th:first-child { width: 6.5rem; }
+  .compare-table :is(th[scope="row"], td) { white-space: normal; }
+  /* The five form marks wrap inside their column. */
+  .compare-table td [aria-label^="Recent form"] { flex-wrap: wrap; }
+  @supports (animation-timeline: scroll()) {
+    [data-slot="table-container"]:has(> .compare-table) {
+      mask-image: linear-gradient(to right, black calc(100% - var(--edge-end)), transparent);
+      /* edge-scroll is in shell.css. Scrolling drives it, not time, so it stays on under reduced motion. */
+      animation: edge-scroll linear both !important;
+      animation-timeline: scroll(self inline) !important;
+    }
   }
 
   .compare-table th,
@@ -572,6 +596,7 @@
   box-shadow: inset 0 0 0 2px var(--curve);
 }
 .team-dossier {
+  container: dossier / inline-size;
   display: grid;
   align-content: start;
   gap: 8px;
@@ -629,7 +654,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .compare-tray ~ .rankings-view { --dossier-tray: var(--tray-h); }
+  .compare-tray ~ .rankings-view { --dossier-tray: var(--bottom-bar-h); }
   /* Opaque over the panel's gap too, with an edge, so rows scrolling under
      the pager never show through it. */
   .team-dossier__nav {
@@ -644,12 +669,25 @@
   .team-dossier__back { display: none; }
 }
 @media (max-width: 79.9375em) {
-  main:has(.team-dossier) .board-chrome,
+  /* The page title stays for screen readers, so the team's h2 has its h1. */
+  main:has(.team-dossier) .board-chrome {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  main:has(.team-dossier) .board-chrome :is(.app-mode-title > p, .board-tools, #board-period, .board-intro),
   main:has(.team-dossier) .compare-tray,
   .board-layout:has(> .team-dossier) > .board-main {
     display: none;
   }
   .team-dossier__close { display: none; }
+}
+
+/* A phone at a very large browser font: rows wrap, so nothing runs off the side. */
+@container dossier (max-width: 14rem) {
+  .team-dossier__nav, .team-dossier__card > header { flex-wrap: wrap; }
 }
 
 /* Power field for the full selection across all pages. */
@@ -695,6 +733,11 @@
   white-space: nowrap;
   overflow: hidden;
   pointer-events: none;
+  container-type: inline-size;
+}
+/* A zone too narrow for "S tier" keeps the letter. */
+@container (max-width: 3.25em) {
+  .power-field__zone-word { display: none; }
 }
 .power-field__tick {
   position: absolute;
@@ -749,7 +792,7 @@
   transform: none;
 }
 .power-field.is-compact { padding: 8px 12px; }
-.power-field__selector { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption); }
+.power-field__selector { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-caption); }
 .power-field__selector > span { flex: 1; }
 .power-field__selector select { width: 100%; max-width: none; }
 .power-field__leagues { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--muted); font-size: var(--type-caption); }

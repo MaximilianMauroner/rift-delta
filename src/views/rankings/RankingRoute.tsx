@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
+import { sheetIsOpen } from '../../browser/openSheet'
 import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
@@ -35,8 +36,9 @@ import {
   regionKey,
 } from './compareAnalysisData'
 import { CompareDock, type CompareDockEntity } from './CompareDock'
-import { ComparePage } from './ComparePage'
+import { teamRankFor } from './boardFormat'
 import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
+import { ComparePage } from './ComparePage'
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { Freshness, ScopeBar } from './ScopeBar'
@@ -50,15 +52,19 @@ type MovementBaseline = {
 
 const COMPARE_LIMIT = 4
 
-/** The tray wraps to several rows on phones, so the space main reserves for it follows its real height. */
+/** True while a search field has focus: the change came from typing, so the reader keeps the field. */
+const typing = () => document.activeElement instanceof HTMLInputElement
+
+/** The tray wraps to several rows on phones, so the space kept free for it follows its real height. */
 function reserveTrayHeight(tray: HTMLDivElement | null) {
-  const main = tray?.closest('main')
-  if (!tray || !main) return undefined
-  const observer = new ResizeObserver(() => main.style.setProperty('--tray-h', `${tray.offsetHeight}px`))
+  if (!tray) return undefined
+  // On the root, where scroll padding also reads it, so focus never lands under the tray.
+  const root = document.documentElement
+  const observer = new ResizeObserver(() => root.style.setProperty('--bottom-bar-h', `${tray.offsetHeight}px`))
   observer.observe(tray)
   return () => {
     observer.disconnect()
-    main.style.removeProperty('--tray-h')
+    root.style.removeProperty('--bottom-bar-h')
   }
 }
 
@@ -156,12 +162,17 @@ export function RankingRoute() {
     // The search finds teams on the board, so typing from another view, or
     // from the comparison page, takes the reader to the board.
     if (compareKeys) compare.dismiss()
+    if (mode === 'rankings') return
+    // The board reads its filters from the address when it mounts.
+    writeAddress(scopedHref('rankings', effectiveScope, new URLSearchParams({ team: value })), 'push')
+    setTournamentFilter('All')
+    setBoardQuery(currentQuery())
     setMode('rankings')
   }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
@@ -176,7 +187,10 @@ export function RankingRoute() {
       const nextMode = readMode()
       setMode(nextMode)
       setMatchYear(queryParam('matchesYear'))
-      if (nextMode === 'regions') setLoadRegionHistory(true)
+      if (nextMode === 'regions') {
+        setLoadRegionHistory(true)
+        setTeamSearch('')
+      }
       if (nextMode === 'players') setLoadPlayers(true)
       if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
       if (nextMode === 'matches') {
@@ -210,7 +224,7 @@ export function RankingRoute() {
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     if (didMountModeRef.current) {
-      mainRef.current?.focus({ preventScroll: true })
+      if (!typing()) mainRef.current?.focus({ preventScroll: true })
     } else {
       didMountModeRef.current = true
     }
@@ -275,7 +289,7 @@ export function RankingRoute() {
   const playerLoadState = useMemo<PlayerLoadState>(() => {
     if (playersState.status === 'ready') return { status: 'ready' }
     if (playersState.status === 'idle' || playersState.status === 'loading') return { status: playersState.status }
-    return { status: playersState.status, message: playersState.message }
+    return playersState
   }, [playersState])
   const activeRegionPicks = useMemo(() => {
     if (!regionComparison.value) return reconcilePicks(regionPicks, regions, regionKey)
@@ -313,7 +327,7 @@ export function RankingRoute() {
       const top = boardScrollRef.current
       requestAnimationFrame(() => {
         window.scrollTo({ top, left: 0, behavior: 'auto' })
-        mainRef.current?.focus({ preventScroll: true })
+        if (!typing()) mainRef.current?.focus({ preventScroll: true })
       })
     }
     wasComparePage.current = comparePage
@@ -327,7 +341,11 @@ export function RankingRoute() {
 
   function compareRegions(selection: RegionStrength[]) {
     setRegionPicks(selection)
-    if (!selection.length) return regionComparison.close()
+    if (!selection.length) {
+      // The address changes before the view renders, so a second press can still arrive here.
+      if (currentQuery().has('regionCompare')) regionComparison.close()
+      return
+    }
     regionComparison.open(selection.map(regionKey).join(','), regionDrawerOpen ? 'replace' : 'push')
   }
 
@@ -351,14 +369,14 @@ export function RankingRoute() {
         id: regionKey(region),
         code: region.region,
         name: region.region,
-        meta: `${region.teamCount} flagship teams`,
+        meta: `${region.teamCount} flagship ${region.teamCount === 1 ? 'team' : 'teams'}`,
         badge: <LeagueDot league={region.region} />,
       }))
     : activeTeamPicks.map((team) => ({
         id: teamKey(team),
         code: team.code ?? team.team.slice(0, 3).toUpperCase(),
         name: team.code ?? team.team,
-        meta: `${formatRating(team.rating)}${team.rank ? ` · #${team.rank}` : ''}`,
+        meta: `${formatRating(team.rating)}${teamRankFor(team) ? ` · #${team.rank}` : ''}`,
       })), [activeRegionPicks, activeTeamPicks, mode])
   const regionColumns = useMemo(() => regionCompareColumns(activeRegionPicks), [activeRegionPicks])
   const leagueCounts = useMemo(() => {
@@ -458,20 +476,22 @@ export function RankingRoute() {
         onSearch: mode === 'matches' ? setMatchSearch : mode === 'players' ? setPlayerSearch : searchTeams,
         searchLabel: mode === 'players' ? 'Find a player or team' : 'Find a team',
         searchRef,
-        leagueCounts: mode === 'rankings' && !comparePage ? leagueCounts : undefined,
+        leagueCounts: mode === 'rankings' && !comparePage && snapshotReady ? leagueCounts : undefined,
+        leaguesPending: mode === 'rankings' && !comparePage && !snapshotReady,
         onIntent: prepareMode,
       }}
       mainRef={mainRef}
       boundary={false}
       mainClassName={cn(
         'flex min-w-0 flex-col pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]',
-        hasCompareTray && 'pb-[calc(var(--tray-h)+24px)]',
-        hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
+        hasCompareTray && 'pb-[calc(var(--bottom-bar-h)+24px)]',
+        hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--bottom-bar-h)+24px+env(safe-area-inset-bottom))]',
       )}
-      after={regionDrawerOpen && snapshotReady ? (
+      // Mounted while closed, so the sheet can slide in and out.
+      after={mode === 'regions' && snapshotReady ? (
         <Suspense fallback={null}>
           <RegionCompareDrawer
-            open
+            open={regionDrawerOpen}
             title="Region comparison"
             regions={regions}
             onChange={compareRegions}
@@ -549,15 +569,23 @@ export function RankingRoute() {
                   onRequestRegionHistory={requestRegionHistory}
                 />
               ) : null}
-              {comparePage ? (
+              {comparePage && tournamentId && (tournamentMovementState.status === 'idle' || tournamentMovementState.status === 'loading') ? (
+                // A shared link: the season's ratings must not stand in for the event's.
+                <LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label="Loading team comparison" />
+              ) : comparePage ? (
                 <ComparePage
                   teams={comparedTeams}
                   model={loadedData.model}
                   historyState={teamHistoryState}
                   scopeLabel={scopeLabel(effectiveScope)}
+                  ratedOn={snapshot?.rollingWindow?.endDate ?? loadedData.coverage?.latestMatchDate}
+                  tournament={universe.tournament}
+                  failure={tournamentId && (tournamentMovementState.status === 'error' || tournamentMovementState.status === 'missing')
+                    ? { message: tournamentMovementState.message, retry: retryTournamentMovements }
+                    : undefined}
                   pair={compare.pair}
                   onChoosePair={compare.choosePair}
-                  onClose={compare.close}
+                  onClose={() => { if (currentQuery().has('compare')) compare.close() }}
                   onRemove={(id) => {
                     setTeamPicks((current) => current.filter((team) => teamKey(team) !== id))
                     compare.update(comparedTeams.map(teamKey).filter((key) => key !== id))

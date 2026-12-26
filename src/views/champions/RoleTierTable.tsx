@@ -1,4 +1,4 @@
-import { championFocusKey } from './useChampionFocus'
+import { championFocusKey, focusIfLost } from './useChampionFocus'
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { memo, useCallback, useMemo, useState } from 'react'
@@ -15,13 +15,17 @@ import {
   championCatalogEntry,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
+import { PHONE_QUERY } from '../../shared/breakpoints'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
-import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
+import { RATE_AXIS, formatCount, formatInt, formatInterval, formatPct, formatShare } from './format'
 import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
-const ALL_ROLES_BATCH_SIZE = 120
+const BATCH_SIZE = 120
+/** More stats turns each row into a tall card on phones. */
+const PHONE_CARD_BATCH_SIZE = 40
+export type TierBatch = { key: string; count: number }
 
 type RoleEntry = PublishedChampionsIndex['roles'][number]
 type TierRow = PublishedChampionsIndex['tierRows'][number]
@@ -76,11 +80,12 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
               actions={
                 <>
                   {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
-                  {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={onShowLowSample}>Include {lowSampleCount} low-sample picks</Button> : null}
+                  {/* A search already covers low-sample picks. */}
+                  {!search.trim() && !showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={onShowLowSample}>Include {formatCount(lowSampleCount, 'low-sample pick')}</Button> : null}
                 </>
               }
             >
-              {formatInt(totalRoleRows)} champion picks were observed in {roleLabel} on patch {patch}.
+              {formatCount(totalRoleRows, 'champion pick')} {totalRoleRows === 1 ? 'was' : 'were'} observed in {roleLabel} on patch {patch}.
             </StatePlate>
           </TableCell>
         </TableRow>
@@ -101,7 +106,7 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
                 <span>
                   <span className="ch-champ-name">{champ.name}</span>
                   {all && <span className="ch-subline ch-mobile-role">{ROLE_LABELS[row.role]}</span>}
-                  <span className="ch-subline ch-mobile-games">{formatInt(row.distinctGames)} games</span>
+                  <span className="ch-subline ch-mobile-games">{formatCount(row.distinctGames, 'game')}</span>
                   {!row.supported ? (
                     <span className="ch-subline">Low sample</span>
                   ) : null}
@@ -133,10 +138,10 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
               ) : null}
             </TableCell>
             <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
-              <span>{formatPct(row.pickShare)}</span>
-              <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
+              <span>{formatShare(row.pickShare)}</span>
+              <span className="ch-subline" title="Picked in any role or banned">{formatShare(row.presence)} presence</span>
             </TableCell>
-            <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatPct(row.banRate)}</TableCell>
+            <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatShare(row.banRate)}</TableCell>
             <TableCell className="w-24 ch-mix" data-label="Damage mix">
               <DamageSplitBar
                 physicalShare={row.damage.physicalShare}
@@ -159,12 +164,17 @@ export function RoleTierTable({
   clearSearch,
   index,
   role,
+  batch,
+  setBatch,
   onSelectChampion,
 }: {
   search: string
   clearSearch: () => void
   index: PublishedChampionsIndex
   role: Role | '*'
+  /** Lives in the route, so going back shows the opened row again. */
+  batch: TierBatch
+  setBatch: (batch: TierBatch) => void
   onSelectChampion: (role: Role, championId: number) => void
 }) {
   const all = role === '*'
@@ -203,14 +213,16 @@ export function RoleTierTable({
     return sortTierRows(list, sortKey, sortDir, id => championCatalogEntry(index.champions, id).name, !q)
   }, [roleRows, index.champions, search, showLowSample, sortKey, sortDir])
 
+  const batchSize = expanded && window.matchMedia(PHONE_QUERY).matches ? PHONE_CARD_BATCH_SIZE : BATCH_SIZE
   const batchKey = `${role}:${search}:${showLowSample}:${sortKey}:${sortDir}`
-  const [batch, setBatch] = useState({ key: '', count: ALL_ROLES_BATCH_SIZE })
-  const visibleLimit = all ? (batch.key === batchKey ? batch.count : ALL_ROLES_BATCH_SIZE) : filteredRows.length
-  const visibleRows = useMemo(
-    () => (all && filteredRows.length > visibleLimit ? filteredRows.slice(0, visibleLimit) : filteredRows),
-    [all, filteredRows, visibleLimit],
-  )
-  const handleShowLowSample = useCallback(() => setShowLowSample(true), [])
+  const count = batch.key === batchKey ? Math.max(batch.count, batchSize) : batchSize
+  // A short tail comes along, so the list never ends in a button for a few rows.
+  const visibleLimit = filteredRows.length - count <= batchSize / 2 ? filteredRows.length : count
+  const visibleRows = useMemo(() => filteredRows.slice(0, visibleLimit), [filteredRows, visibleLimit])
+  const handleShowLowSample = useCallback(() => {
+    setShowLowSample(true)
+    focusIfLost(() => document.querySelector<HTMLElement>('.ch-tier-table .ch-champ-btn'))
+  }, [])
 
   function toggleSort(key: TierSortKey) {
     if (sortKey === key) {
@@ -368,10 +380,13 @@ export function RoleTierTable({
             onSelectChampion={onSelectChampion}
           />
         </Table>
-        {all && visibleLimit < filteredRows.length ? (
+        {visibleLimit < filteredRows.length ? (
           <div className="p-3">
-            <TextToggle onClick={() => setBatch({ key: batchKey, count: visibleLimit + ALL_ROLES_BATCH_SIZE })}>
-              Show more champions ({formatInt(Math.min(visibleLimit, filteredRows.length))} of {formatInt(filteredRows.length)} shown)
+            <TextToggle onClick={() => {
+              setBatch({ key: batchKey, count: visibleLimit + batchSize })
+              focusIfLost(() => document.querySelectorAll<HTMLElement>('.ch-tier-table .ch-champ-btn')[visibleLimit])
+            }}>
+              Show more champions ({formatInt(visibleLimit)} of {formatInt(filteredRows.length)} shown)
             </TextToggle>
           </div>
         ) : null}

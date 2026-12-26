@@ -33,6 +33,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
       key: series.id,
       label: series.label,
       value: point.y,
+      date: active.mixedDays ? formatChartTimestamp(point.t) : undefined,
       color: series.color,
       detail,
       influence: formatChartInfluence(detail),
@@ -47,18 +48,19 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
   if (rows.length === 0) return null
   return (
     <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm whitespace-normal">
-      <b className="mb-0.5 text-xs text-text">{formatChartTimestamp(active.t)}</b>
-      <div className="flex min-h-[76px] flex-wrap gap-x-4 gap-y-3">
+      <b className="mb-0.5 text-xs text-text">{active.mixedDays ? 'Latest point of each team' : formatChartTimestamp(active.t)}</b>
+      <div className="flex min-h-[4.75rem] flex-wrap gap-x-4 gap-y-3">
         {rows.map((row) => (
-            <div className="grid min-w-0 flex-[1_0_min(100%,225px)] content-start gap-1" key={row.key}>
-              <div className="grid grid-cols-[12px_minmax(0,1fr)_minmax(70px,auto)] items-center gap-2 text-muted">
+            <div className="grid min-w-0 flex-[1_0_min(100%,14rem)] content-start gap-1" key={row.key}>
+              <div className="grid grid-cols-[12px_minmax(min-content,1fr)_minmax(0,auto)] items-center gap-2 text-muted">
                 <i className="inline-block h-[3px] w-[11px] shrink-0 rounded-full" style={{ background: row.color }} aria-hidden="true" />
                 <em className="min-w-0 overflow-hidden text-ellipsis not-italic">{row.label}</em>
-                <div className="grid justify-items-end gap-px">
+                <div className="grid justify-items-end gap-px text-right">
                   <strong className="text-text tabular-nums">{yFormat(row.value)}</strong>
                   <PointChange detail={row.detail} />
                 </div>
               </div>
+              {row.date ? <small className="ml-5 text-xs text-muted">{row.date}</small> : null}
               {row.result ? <small className="ml-5 truncate text-xs text-muted" title={row.result}>{row.result}</small> : null}
             </div>
         ))}
@@ -66,7 +68,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
       {rows.some((row) => row.detail) ? (
         <details className="mt-1 text-xs text-muted">
           <TextSummary>Match and model details</TextSummary>
-          <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-3">
+          <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,16.25rem),1fr))] gap-x-5 gap-y-3">
             {rows.filter((row) => row.detail).map((row) => (
               <div className="grid min-w-0 content-start gap-1" key={row.key}>
                 <b className="text-text">{row.label}</b>
@@ -137,9 +139,10 @@ function TooltipModelDetail({ detail }: { detail?: ChartPointDetail }) {
 /** The per-series number beside the value: the match impact, which every view shows for a series, else the change since the previous point. */
 function PointChange({ detail }: { detail?: ChartPointDetail }) {
   if (detail?.visibleDeltaUnit === 'rank') {
-    return typeof detail.visibleDelta === 'number' && Number.isFinite(detail.visibleDelta)
-      ? <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{formatPreciseSignedDelta(detail.visibleDelta)} rank positions</span>
-      : null
+    const { visibleDelta } = detail
+    if (typeof visibleDelta !== 'number' || !Number.isFinite(visibleDelta)) return null
+    // A lower rank number is better, so a negative change is a climb.
+    return <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{visibleDelta === 0 ? 'Same rank' : `${visibleDelta < 0 ? 'Up' : 'Down'} ${formatNumber(Math.abs(visibleDelta))}`}</span>
   }
   const change = powerChangeFor(detail)
   if (typeof change?.match === 'number') {

@@ -16,6 +16,19 @@ export function teamBrandingFor(teamName: string): TeamBranding | undefined {
   return (teamBranding as Record<string, TeamBranding>)[teamName]
 }
 
+/**
+ * Codes set by hand for teams the sync has no code for. For display only: the
+ * collection builds published team IDs from `teamBrandingFor`, so a code added
+ * there would give the team a new ID.
+ */
+const handWrittenCodes: Record<string, string> = {
+  '100 Thieves': '100T',
+}
+
+export function teamDisplayCodeFor(teamName: string) {
+  return handWrittenCodes[teamName] ?? teamBrandingFor(teamName)?.code
+}
+
 export function withAuditedTeamCodes<T>(value: T): T {
   const visited = new Set<object>()
 
@@ -33,7 +46,7 @@ export function withAuditedTeamCodes<T>(value: T): T {
       : typeof record.name === 'string' && typeof record.code === 'string'
         ? record.name
         : undefined
-    const auditedCode = teamName ? teamBrandingFor(teamName)?.code : undefined
+    const auditedCode = teamName ? teamDisplayCodeFor(teamName) : undefined
     if (auditedCode && typeof record.code === 'string') record.code = auditedCode
     Object.values(record).forEach(visit)
   }

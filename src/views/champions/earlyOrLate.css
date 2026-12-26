@@ -9,13 +9,13 @@
 .ch-timing-card header { display: flex; align-items: center; gap: 12px; }
 .ch-timing-card :is(header span, output) { color: var(--muted); font-size: var(--type-xs); }
 .ch-timing-card output { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
-.ch-timing-plot { position: relative; height: 13.125rem; margin: 20px 8px 28px 36px; }
+.ch-timing-plot { --axis: 2.25rem; --foot: 1.75rem; position: relative; height: 13.125rem; margin: 20px 8px var(--foot) var(--axis); }
 .ch-timing-plot:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: 4px; border-radius: var(--r-md); }
 .ch-timing-plot svg { position: absolute; width: 100%; height: 100%; overflow: visible; }
 .ch-timing-plot :is(polyline, line) { fill: none; stroke: var(--text); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ch-timing-plot line { stroke: var(--focus); stroke-width: 1; }
 .ch-timing-plot input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; touch-action: pan-y; }
-.ch-timing-tick { position: absolute; left: -36px; right: 0; display: flex; align-items: center; gap: 6px; transform: translateY(-50%); color: var(--muted); font-size: var(--type-2xs); font-variant-numeric: tabular-nums; }
+.ch-timing-tick { position: absolute; left: calc(-1 * var(--axis)); right: 0; display: flex; align-items: center; gap: 6px; transform: translateY(-50%); color: var(--muted); font-size: var(--type-2xs); font-variant-numeric: tabular-nums; }
 .ch-timing-tick::before { content: ''; order: 1; flex: 1; height: 1px; background: var(--line); }
 .ch-timing-tick[data-average]::before { background: var(--muted); }
 .ch-timing-minute { position: absolute; top: calc(100% + 8px); transform: translateX(-50%); color: var(--muted); font-size: var(--type-2xs); }

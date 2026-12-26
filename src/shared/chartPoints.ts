@@ -86,8 +86,8 @@ export function formatChartInfluence(detail?: ChartPointDetail) {
   }
 
   if (detail.passive) return 'Passive rank movement'
-  if (detail.kind === 'current-standing') return `Current ${detail.visibleDeltaUnit === 'rank' ? 'rank' : 'Power'}, as the rankings show it`
-  if (detail.kind && isTournamentBoundaryKind(detail.kind)) return detail.event ?? tournamentBoundaryKindLabel(detail.kind)
+  if (detail.kind === 'current-standing') return `Current ${detail.visibleDeltaUnit === 'rank' ? 'rank' : 'Power'} in the rankings`
+  if (detail.kind && isTournamentBoundaryKind(detail.kind)) return detail.event ? formatEventName(detail.event) : tournamentBoundaryKindLabel(detail.kind)
   const result = formatResult(detail)
   const parts = [
     detail.opponent ? [result, `vs ${detail.opponent}`].filter(Boolean).join(' ') : result,
@@ -119,14 +119,14 @@ function tournamentBoundaryKindLabel(kind: NonNullable<ChartPointDetail['kind']>
 export function formatSignedDelta(value: number) {
   const rounded = Math.round(value)
   if (rounded === 0) return '0'
-  return rounded > 0 ? `+${rounded}` : String(rounded)
+  return rounded > 0 ? `+${rounded}` : `−${-rounded}`
 }
 
 export function formatPreciseSignedDelta(value: number, decimals = 1) {
   const factor = 10 ** decimals
   const rounded = Math.round(value * factor) / factor
   if (Object.is(rounded, -0) || rounded === 0) return '0'
-  return rounded > 0 ? `+${rounded}` : String(rounded)
+  return rounded > 0 ? `+${rounded}` : `−${-rounded}`
 }
 
 export function formatProbability(value: number) {

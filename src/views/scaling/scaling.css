@@ -180,15 +180,19 @@
   display: grid;
   gap: 4px;
   min-width: 10.5rem;
-  padding: 8px 12px;
-  background: var(--raised);
+  /* The same box as the shared chart tooltip in ui/chart.tsx. */
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
   box-shadow: var(--overlay-shadow);
   font-size: var(--type-xs);
 }
 
 .scaling-tooltip-title {
   margin: 0 0 2px;
-  color: var(--muted);
+  color: var(--text);
+  font-weight: 600;
 }
 
 .scaling-tooltip-row {
@@ -202,6 +206,7 @@
 .scaling-tooltip-row strong {
   color: var(--text);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .scaling-table-view {

@@ -93,6 +93,8 @@
   box-shadow: inset 0 -2px 0 var(--focus);
 }
 @media (max-width: 39.9375em) {
-  .segmented[data-kind="view"][data-fill] > .segmented-item { font-size: var(--type-sm); }
+  .segmented[data-kind="view"][data-fill] > .segmented-item { padding-inline: 4px; font-size: var(--type-sm); }
+  /* Equal shares, but never narrower than the label. Past that the row scrolls. */
+  .segmented[data-fill][data-size] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); }
 }
 }

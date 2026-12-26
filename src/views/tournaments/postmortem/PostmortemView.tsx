@@ -1,6 +1,6 @@
 import { TextSummary } from '../../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, type MouseEvent } from 'react'
 import {
   useTournamentReport,
   useTournamentReports,
@@ -11,21 +11,26 @@ import {
 } from '../../../browser/tournament-reports/navigation'
 import { Alert } from '../../../components/ui/alert'
 import { Button } from '../../../components/ui/button'
+import { LoadingState } from '../../../components/ui/loading'
 import { Select } from '../../../components/ui/select'
 import {
   resolveReportSelection,
   type TournamentReport,
   type TournamentReportIndex,
 } from '../../../domains/rankings/tournament-reports'
+import { useFocusHandoff } from '../../matches/useFocusHandoff'
 import { TeamRun } from './TeamRun'
 import { TeamReportCard } from './TeamReportCard'
 import { PlayerEvidence } from './PlayerEvidence'
 import { EventOverview } from './EventOverview'
 import { TeamFieldPosition, TeamGameSwings } from './TeamFieldPosition'
+import { formatDate } from '../../../shared/display'
 import { plainError } from '../../../shared/errors'
 
 export function PostmortemView({ onEditionChange }: { onEditionChange: (edition: string | undefined) => void }) {
   const { state, retry } = useTournamentReports()
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-catalog-retry], #report-event'))
+  const retryCatalog = (event: MouseEvent<HTMLElement>) => { handOffFocus(event); retry() }
   return (
     <section
       className="grid min-w-0 gap-3 px-[var(--page-x)] pt-3 pb-5"
@@ -34,29 +39,29 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
       {state.status !== 'ready' ? (
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h2 className="section-title">Tournament and split reports</h2>
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" onClick={retryCatalog}>
             Refresh reports
           </Button>
         </div>
       ) : null}
       {state.status === 'loading' ? (
-        <p role="status">Loading report catalog…</p>
+        <LoadingState presentation="inline" label="Loading report catalog…" />
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           Tournament reports are unavailable in this published generation.{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-catalog-retry onClick={retryCatalog}>
             Retry catalog
           </Button>
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
           Report catalog could not be loaded. {plainError(state.message)}{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-catalog-retry onClick={retryCatalog}>
             Retry catalog
           </Button>
         </div></Alert>
       ) : (
-        <ReportCatalog index={state.data} retryCatalog={retry} onEditionChange={onEditionChange} />
+        <ReportCatalog index={state.data} retryCatalog={retryCatalog} onEditionChange={onEditionChange} />
       )}
     </section>
   )
@@ -68,7 +73,7 @@ function ReportCatalog({
   onEditionChange,
 }: {
   index: TournamentReportIndex
-  retryCatalog: () => void
+  retryCatalog: (event: MouseEvent<HTMLElement>) => void
   onEditionChange: (edition: string | undefined) => void
 }) {
   const query = useTournamentReportAddress()
@@ -80,6 +85,7 @@ function ReportCatalog({
       ? matchingEdition ?? (scheduleEdition || query.has('scheduleEvent') ? undefined : index.tournaments[0])
       : index.tournaments.find((event) => event.id === requested)
   const { state, retry } = useTournamentReport(index, entry)
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-report-retry], #report-team'))
   const edition = entry?.id
   useEffect(() => {
     onEditionChange(edition)
@@ -119,18 +125,18 @@ function ReportCatalog({
             : 'No report is available for this competition. Choose another competition above.'}
         </Alert>
       ) : state.status === 'loading' ? (
-        <p role="status">Loading {entry.label} report…</p>
+        <LoadingState presentation="inline" label={`Loading ${entry.label} report…`} />
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           This report artifact is unavailable.{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-report-retry onClick={(event) => { handOffFocus(event); retry() }}>
             Retry report
           </Button>
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
           This report could not be loaded. {plainError(state.message)}{' '}
-          <Button variant="outline" onClick={retry}>
+          <Button variant="outline" data-report-retry onClick={(event) => { handOffFocus(event); retry() }}>
             Retry report
           </Button>
         </div></Alert>
@@ -160,7 +166,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
   const players = new Set(report.teams.flatMap((team) => team.participants.map((player) => player.playerId))).size
   const coverageCaption = <>
     {coverage.observedGames} games · {coverage.observedTeams} teams · {players} players ·{' '}
-    <time className="whitespace-nowrap">{coverage.since}</time> to <time className="whitespace-nowrap">{coverage.through}</time>
+    <time dateTime={coverage.since} className="whitespace-nowrap">{formatDate(coverage.since)}</time> to <time dateTime={coverage.through} className="whitespace-nowrap">{formatDate(coverage.through)}</time>
   </>
   return (
     <>
@@ -248,7 +254,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
           No game records in this report.
         </Alert>
       )}
-      <details className="min-w-0 break-words border-t border-line pt-3 text-xs text-muted">
+      <details className="min-w-0 wrap-anywhere border-t border-line pt-3 text-xs text-muted">
         <TextSummary>Method and source provenance</TextSummary>
         <div className="mt-3 grid gap-2">
           <p>Official event completion is unknown. Team, opponent and game context affect results.</p>

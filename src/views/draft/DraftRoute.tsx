@@ -1,5 +1,5 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw, Search, TriangleAlert, UserCheck, X } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
@@ -23,33 +23,39 @@ import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
-import { activeHistory, readDraft, remember, type PoolDraft } from '../pool/storage'
+import { counted } from '../pool/count'
+import { activeHistory, addChampion, carryFlexPool, GAME_COUNTS, readDraft, readHistory, remember, removeChampion, type PoolDraft } from '../pool/storage'
+import { usePoolEdits } from '../pool/usePoolEdits'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
 import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
+import { accountMark, isEmptyBoard, openBoard, saveBoard } from './savedBoard'
 import { SkillOrder } from '../champions/SkillOrder'
-import { client, percent, signed, useCoach } from './useCoach'
+import { client, share, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
-  const { state: lookupState, lookup, forget } = usePoolLookup()
+  const { state: lookupState, lookup, cancel, forget } = usePoolLookup()
   const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
-  const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
-  const [saved, setSaved] = useState(true)
+  const savedDraft = readDraft()
+  const profile = useMemo(() => profilePool(linkedHistory, savedDraft), [linkedHistory, savedDraft])
+  const { pool: champions, edit, saved, chosen } = usePoolEdits(profile)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  function freshBoard(pool: DraftBoardState['pool'], role = profile.primaryRole ?? 'MIDDLE') {
-    return {
-      ...emptyBoard(pool),
-      role,
-      personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined,
-    }
-  }
-  const [board, setBoard] = useState<DraftBoardState>(() => {
-    const initialRole = profile.primaryRole ?? 'MIDDLE'
-    const initialPool = linkedHistory ? profile.rolePool(initialRole) : profile.pool
-    return freshBoard(initialPool, initialRole)
-  })
+  /** The account the role was chosen for. */
+  const [owner, setOwner] = useState(() => accountMark(linkedHistory && formatRiotId(linkedHistory.account)))
+  const [placed, setPlaced] = useState(() => openBoard(profile.primaryRole, owner))
+  useEffect(() => saveBoard(placed, owner), [placed, owner])
+  // The pool belongs to the account, not to the board, so it is added here and no board change can bring back an old one.
+  // As text in a fixed order, so a pin or a refresh without new games does not ask for the same advice again.
+  const personal = useMemo(() => {
+    const { pool, personalMatches } = profile.forRole(placed.role, chosen ? champions : undefined)
+    return JSON.stringify({ pool: pool.toSorted((a, b) => a.championId - b.championId), personalMatches })
+  }, [placed.role, profile, chosen, champions])
+  const board = useMemo<DraftBoardState>(
+    () => ({ ...placed, ...JSON.parse(personal) as Pick<DraftBoardState, 'pool' | 'personalMatches'> }),
+    [placed, personal],
+  )
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
@@ -73,52 +79,44 @@ export function DraftRoute() {
     }).catch(() => {})
     return () => { active = false }
   }, [])
+  // Old advice turns inert while it updates, which would drop focus from inside it.
+  useLayoutEffect(() => {
+    if (stale && document.activeElement?.closest('[inert]')) focusAdvice()
+  }, [stale])
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
-    if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
-      const rolePool = profile.rolePool(patch.role)
-      setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.personalMatches })
-      return
-    }
-    setBoard({ ...board, ...patch })
+    setPlaced({ ...placed, ...patch })
   }
   function togglePool(championId: number) {
-    const pool = board.pool.some(p => p.championId === championId)
-      ? board.pool.filter(p => p.championId !== championId)
-      : [...board.pool, profile.roleEntry(board.role, championId)]
-    setSaved(linkedHistory ? profile.saveForRole(board.role, pool) : profile.save(pool))
-    update({ pool, personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined })
+    edit((champions.some(row => row.championId === championId) ? removeChampion : addChampion)(championId))
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
     if (!champ) return
     update({ [board.side]: board[board.side].with(board.pickSlot - 1, { championId, hover: false, flex: flexFor(champ) }) })
     // The Lock button leaves with the advice it belonged to.
-    document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
+    focusAdvice()
   }
-  async function handleLookup(input: PoolDraft) {
-    const loaded = await lookup(input)
-    if (!loaded) return undefined
-    const nextProfile = profilePool(loaded)
-    const nextRole = nextProfile.primaryRole ?? board.role
-    const nextPool = nextProfile.rolePool(nextRole)
-    setUndo(undefined)
-    setBoard(current => ({
-      ...current,
-      ...chooseRole(current, current.side, current.pickSlot - 1, nextRole),
-      pool: nextPool,
-      personalMatches: nextProfile.personalMatches,
-    }))
-    return loaded
+  /** The button leaves with its message, so focus it held moves to the panel. */
+  function retry(event: MouseEvent) {
+    if (document.activeElement === event.currentTarget) focusAdvice()
+    setPlaced({ ...placed })
   }
-  function handleForget() {
-    forget()
-    setUndo(undefined)
-    setBoard(current => ({
-      ...current,
-      pool: [],
-      personalMatches: undefined,
-    }))
+  function handleLookup(input: PoolDraft) {
+    // Flex games say nothing here, so an account known by them loads both queues.
+    const flex = input.queue === 'Flex'
+    // The role changes together with the games, so both ask for advice once.
+    return lookup(flex ? { ...input, queue: 'Both' } : input, loaded => {
+      if (flex) carryFlexPool(loaded)
+      const main = profilePool(loaded).primaryRole
+      const mark = accountMark(formatRiotId(loaded.account))
+      // Newer games of the same account are no reason to drop the old board or the role chosen for this one.
+      const same = mark === owner
+      if (!same) setUndo(undefined)
+      setOwner(mark)
+      setPlaced(current => main && main !== current.role && !(same && !isEmptyBoard(current))
+        ? { ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main) } : current)
+    })
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
@@ -126,51 +124,56 @@ export function DraftRoute() {
       state={lookupState}
       history={linkedHistory}
       profile={profile}
-      board={board}
+      poolSize={champions.length}
       onLookup={handleLookup}
-      onForget={handleForget}
+      onCancel={cancel}
+      onForget={forget}
     />
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
-          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
-        <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button ref={takeFocus} size="sm" variant="outline" onClick={() => { refocus.current = true; setPlaced(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button ref={takeFocus} size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { refocus.current = true; setUndo(placed); setPlaced({ ...emptyBoard(), role: placed.role }) }}>Reset board</Button>} />
+        <DraftBoard board={board} update={update} account={profile.account} pool={champions} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
       <Panel className="coach-block" id="draft-recommendations" role="region" tabIndex={-1} aria-label="Recommendations">
         <PanelHeader title="Recommendations" actions={result && <>
-          <span role="status" className="text-xs text-muted">{stale ? 'Updating…' : ''}</span>
+          {/* Out of the row while empty, so it adds no gap before the badge. It stays mounted to be announced. */}
+          <span role="status" className="text-xs text-muted empty:absolute">{stale ? 'Updating…' : ''}</span>
           <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
         </>} />
         {/* It needs the locked champion only, so it stays while the advice below updates. */}
         {own.championId && !own.hover ? <SkillOrder className="draft-skills" championId={own.championId} role={board.role} /> : null}
         {!response && <p role="status">Updating advice…</p>}
-        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => update({})}>Retry</Button></p>}
+        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={retry}>Retry</Button></p>}
         {result?.source === 'Local preview' && <Alert variant="warning" className="mb-4" role="status">
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>The live model is not reachable</AlertTitle>
-          <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
+          <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model.
+            <Button size="sm" variant="outline" className="mt-2 flex" onClick={retry}>Retry</Button></AlertDescription>
         </Alert>}
         {result && <div className="contents" inert={stale} aria-busy={stale}>
-          <Advice data={result.data} board={advised} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
+          <Advice data={result.data} board={advised} linked={!!linkedHistory} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
         </div>}
       </Panel>
     </div>
-    {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} stale={stale} />}
-    {result && <div className="contents" inert={stale}><NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
+    {!!result?.data.ranking.length && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} stale={stale} />}
+    {result && <div className="contents" inert={stale}><NextPick data={result.data} stale={stale} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
   </CoachPage>
 }
 
-function isEmptyBoard(board: DraftBoardState) {
-  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId && !row.roleOverride && !row.riotId)
+/** Only a reader who sees the focus ring is scrolled to it. The bar on phones locks a pick from far away. */
+function focusAdvice() {
+  const seen = document.activeElement?.matches(':focus-visible')
+  document.getElementById('draft-recommendations')?.focus({ preventScroll: !seen })
 }
 
 /**
  * On phones the board fills the screen and the recommendation sits below it,
  * so the best pick stays on a bar above the tab bar while the board changes.
  */
-function NextPick({ data, lock, patch, local }: { data: DraftRecommendationResponse; lock: (id: number) => void; patch: string; local: boolean }) {
+function NextPick({ data, stale, lock, patch, local }: { data: DraftRecommendationResponse; stale: boolean; lock: (id: number) => void; patch: string; local: boolean }) {
   const best = data.postLock ? undefined : data.ranking[0]
   if (!best) return null
   const name = championName(best.championId)
@@ -178,9 +181,9 @@ function NextPick({ data, lock, patch, local }: { data: DraftRecommendationRespo
     <a href="#draft-recommendations" className="draft-next-pick">
       <ChampionIcon championId={best.championId} patch={patch} size="md" />
       {/* The offline disclaimer sits far above on phones, so the bar carries its own marker. */}
-      <span className="min-w-0"><small>Best pick{local ? <> · <b className="draft-next-preview">Illustrative preview</b></> : null}</small><strong>{name}</strong></span>
+      <span className="min-w-0"><small>{stale ? 'Updating…' : 'Best pick'}{local ? <> · <b className="draft-next-preview">Illustrative preview</b></> : null}</small><strong>{name}</strong></span>
     </a>
-    <Button onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
+    <Button disabled={stale} onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
   </aside>
 }
 
@@ -190,25 +193,39 @@ function AccountBar({
   state,
   history,
   profile,
-  board,
+  poolSize,
   onLookup,
+  onCancel,
   onForget,
 }: {
   state: LookupState
   history?: PersonalHistory
   profile: ReturnType<typeof profilePool>
-  board: DraftBoardState
+  poolSize: number
   onLookup: (input: PoolDraft) => Promise<PersonalHistory | undefined>
+  onCancel: () => void
   onForget: () => void
 }) {
   const [editing, setEditing] = useState(false)
   const savedDraft = readDraft()
+  // A failed lookup unlinks the account but keeps its saved games, so Cancel can go back to them.
+  const saved = history ?? readHistory()
   const [riotId, setRiotId] = useState(() => (history ? formatRiotId(history.account) : savedDraft?.riotId ?? ''))
   const [platform, setPlatform] = useState<Platform | ''>(() => history?.account.platform ?? savedDraft?.platform ?? '')
   const [error, setError] = useState<string | null>(null)
   const running = state.status === 'running'
   const needsRegion = state.status === 'error' && state.needsRegion
   const showForm = !history || editing || state.status === 'error'
+  const message = error ?? (state.status === 'error' ? plainError(state.message) : null)
+  const errorId = useId()
+  const panel = useRef<HTMLDivElement>(null)
+  const formShown = useRef(showForm)
+  // The form and the summary replace each other. Focus that left with one lands on the panel.
+  useLayoutEffect(() => {
+    if (formShown.current === showForm) return
+    formShown.current = showForm
+    if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
+  }, [showForm])
 
   async function runLookup(input: PoolDraft) {
     remember('pool.draft', input)
@@ -221,8 +238,29 @@ function AccountBar({
     }
   }
 
+  function cancelEdit() {
+    setEditing(false)
+    setError(null)
+    if (saved) {
+      setRiotId(formatRiotId(saved.account))
+      setPlatform(saved.account.platform)
+    }
+    if (state.status === 'error') onCancel()
+  }
+
+  /**
+   * The pool belongs to an account and its queue, so loading the same account again keeps its queue and
+   * game count. Unlinking drops the games, and then the last entry still names both.
+   */
+  function sameLoad(riotId: string) {
+    const known = [saved && { riotId: formatRiotId(saved.account), queue: saved.queue, games: saved.requestedGames }, readDraft()]
+      .find(entry => entry?.riotId.toLowerCase() === riotId.toLowerCase())
+    return { queue: known?.queue ?? 'Solo' as const, games: known && GAME_COUNTS.includes(known.games) ? known.games : 100 }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (running) return
     const parsed = parseRiotId(riotId)
     if (!parsed.ok) {
       setError(parsed.error)
@@ -231,17 +269,13 @@ function AccountBar({
     setError(null)
     const formatted = formatRiotId(parsed.riotId)
     const chosenPlatform = platform || (needsRegion ? 'EUW1' : undefined)
-    void runLookup({ riotId: formatted, platform: chosenPlatform, queue: 'Solo', games: 100 })
+    void runLookup({ riotId: formatted, platform: chosenPlatform, ...sameLoad(formatted) })
   }
 
   function refresh() {
-    if (!history) return
-    void runLookup({
-      riotId: formatRiotId(history.account),
-      platform: history.account.platform,
-      queue: 'Solo',
-      games: 100,
-    })
+    if (!history || running) return
+    const riotId = formatRiotId(history.account)
+    void runLookup({ riotId, platform: history.account.platform, ...sameLoad(riotId) })
   }
 
   const progress = state.status === 'running' ? state.progress : null
@@ -250,13 +284,13 @@ function AccountBar({
     : progress.stage === 'account'
       ? 'Resolving Riot ID…'
       : progress.stage === 'match-ids'
-        ? 'Listing recent ranked Solo games…'
+        ? 'Listing recent ranked games…'
         : `Loading games ${progress.done} of ${progress.total}`
   const rateWait = progress && progress.waitingMs > 1500
     ? ` · waiting ${Math.ceil(progress.waitingMs / 1000)} s for Riot rate limit`
     : ''
 
-  return <Panel className="coach-block draft-account">
+  return <Panel ref={panel} role="region" tabIndex={-1} aria-label="Riot account" className="coach-block draft-account">
     {history && !showForm ? (
       <div className="draft-account-summary">
         <div className="draft-account-identity">
@@ -264,13 +298,14 @@ function AccountBar({
           <strong>{formatRiotId(history.account)}</strong>
           <Badge>{regionName(history.account.platform)}</Badge>
           <span className="text-xs text-muted">
-            {profile.soloGames} solo {profile.soloGames === 1 ? 'game' : 'games'}
+            {history.queue === 'Flex' ? 'Only Flex games loaded, Refresh adds Solo' : counted(profile.soloGames, 'solo game')}
             {profile.primaryRole ? ` · Main ${roleNames[profile.primaryRole]}` : ''}
-            {` · ${board.pool.length} in ${roleNames[board.role]} pool`}
+            {` · ${poolSize} in pool`}
           </span>
         </div>
         <div className="draft-account-actions">
-          <Button type="button" size="sm" variant="outline" disabled={running} onClick={refresh}>
+          {/* Not `disabled` while it runs: that would drop focus from the button just pressed. */}
+          <Button type="button" size="sm" variant="outline" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={refresh}>
             <RefreshCw size={14} aria-hidden="true" />{running ? 'Refreshing…' : 'Refresh'}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={running} onClick={() => setEditing(true)}>Switch</Button>
@@ -290,8 +325,10 @@ function AccountBar({
             autoComplete="off"
             spellCheck={false}
             aria-invalid={error ? true : undefined}
+            aria-describedby={message ? errorId : undefined}
           />
         </label>
+        {message && <p id={errorId} className="field-error" role="alert">{message}</p>}
         <label className="draft-account-region">
           <span>Region</span>
           <Select value={platform || (needsRegion ? 'EUW1' : '')} onChange={(event) => setPlatform(event.target.value as Platform | '')}>
@@ -300,10 +337,11 @@ function AccountBar({
           </Select>
         </label>
         <div className="draft-account-actions">
-          <Button type="submit" disabled={running}>
+          {/* Not `disabled` while it runs: that would drop focus from the button just pressed. */}
+          <Button type="submit" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
             <Search size={14} aria-hidden="true" />{running ? 'Loading…' : 'Link account'}
           </Button>
-          {history && <Button type="button" variant="ghost" disabled={running} onClick={() => setEditing(false)}>Cancel</Button>}
+          {saved && <Button type="button" variant="ghost" disabled={running} onClick={cancelEdit}>Cancel</Button>}
         </div>
       </form>
     )}
@@ -315,13 +353,19 @@ function AccountBar({
         )}
       </div>
     )}
-    {(error || state.status === 'error') && (
-      <p className="draft-account-error text-xs" role="alert">
-        <TriangleAlert size={14} aria-hidden="true" />
-        <span>{error ?? (state.status === 'error' ? plainError(state.message) : '')}</span>
-      </p>
-    )}
   </Panel>
+}
+
+/** Why no pool champion is advised. */
+function noPoolPick(board: DraftBoardState, linked: boolean) {
+  const role = roleNames[board.role]
+  if (!board.pool.length && !linked) return 'Link your Riot account above or add champions for this role to your pool.'
+  const others = [...board.Blue, ...board.Red].filter(row => row !== board[board.side][board.pickSlot - 1])
+  const taken = new Set([...board.bans, ...others.map(row => row.championId)])
+  const gone = board.pool.filter(row => taken.has(row.championId))
+  return gone.length && (gone.length === board.pool.length || gone.some(row => championById.get(row.championId)?.roles.includes(board.role)))
+    ? `Your pool champions for ${role} are banned or already picked.`
+    : `Your pool has no champion for ${role} yet. Add one with Edit pool.`
 }
 
 type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, patch: string }
@@ -331,27 +375,32 @@ type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, 
  * rules rather than the server's simulated drafts (worker/ml-serve draft.rs),
  * so the explainer describes whichever produced them.
  */
-function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock: (id: number) => void, live: boolean, local: boolean }) {
+function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps & { linked: boolean, lock: (id: number) => void, live: boolean, local: boolean }) {
   const { postLock, swap, ranking } = data
   const best = ranking[0]
   const pool = ranking.find(row => row.championId === data.bestPoolPick)
+  // The server can lock a pick without a setup for it. Then there is nothing to pick and nothing to show.
+  const own = board[board.side][board.pickSlot - 1]
+  const lockedId = postLock?.championId ?? (own.championId && !own.hover && !best ? own.championId : undefined)
+  // With every ban used there is nothing left to advise.
+  const bansLeft = board.bans.some(id => !id)
   // A level every card shares says nothing per card, so it is stated once.
-  const shown = [...(postLock ? [] : [pool, best]), data.bestOverallBan, data.bestLaneBan]
+  const shown = [...(lockedId ? [] : [pool, best]), ...(bansLeft ? [data.bestOverallBan, data.bestLaneBan] : [])]
     .flatMap(row => row ? [row.confidence] : [])
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
-  const confidence = (level: string, games: number) => sharedConfidence ? `${games.toLocaleString('en')} games` : `${level} confidence · ${games.toLocaleString('en')} games`
+  const confidence = (level: string, games: number) => sharedConfidence ? counted(games, 'game') : `${level} confidence · ${counted(games, 'game')}`
   const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
   return <div className="draft-advice">
-    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
-    {postLock ? <section className="grid gap-3">
+    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every ${[!lockedId && 'pick', bansLeft && 'ban'].filter(Boolean).join(' and ')} below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
+    {lockedId ? <section className="grid gap-3">
       <div className="draft-entity-row">
-        <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
+        <ChampionIcon championId={lockedId} patch={patch} size="lg" />
         <div className="grid gap-1">
-          <h3 className="coach-value">{championName(postLock.championId)} · Locked</h3>
-          <Badge variant={live ? 'neutral' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>
+          <h3 className="coach-value">{championName(lockedId)} · Locked</h3>
+          {postLock && <Badge variant={live ? 'neutral' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>}
         </div>
       </div>
-      <RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
+      {postLock ? <><RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
       <div className="draft-setup-group">
         <p className="text-xs text-muted">Summoner spells</p>
         <SetupChoiceStrip kind="spell" choices={postLock.spells} patch={patch} />
@@ -360,9 +409,12 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         <p className="text-xs text-muted">Build plan</p>
         <SetupChoiceStrip kind="item" choices={postLock.build} patch={patch} sequential />
       </div>
-      <p className="text-xs text-muted">{postLock.reason}</p>
+      <p className="text-xs text-muted">{postLock.reason}</p></>
+        : <p className="text-muted">No setup is available for this champion.</p>}
     </section> : <>
-      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="draft-card" data-lead={!!row && row === (pool ?? best)}>
+      {/* One champion that is both gets one card. */}
+      {(pool && pool === best ? [['Best pool pick, also best overall', pool]] as const
+        : [['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="draft-card" data-lead={!!row && row === (pool ?? best)}>
           <h3 className="text-xs text-muted">{label}</h3>
           {row ? <>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -376,14 +428,14 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
             <p>{row.reason}</p>
             <div className="flex flex-wrap gap-2">
               <Badge>{confidence(row.confidence, row.games)}</Badge>
-              {label === 'Best pool pick' && poolStats && poolStats.games > 0 && (
+              {row === pool && poolStats && poolStats.games > 0 && (
                 <Badge>
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
               {row === best && pool !== best && <Badge>Outside pool</Badge>}
             </div>
-          </> : <p className="text-muted">{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
+          </> : <p className="text-muted">{best ? noPoolPick(board, linked) : 'No eligible pick remains.'}</p>}
         </section>)}
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}
       <div className="draft-card-pair">
@@ -393,7 +445,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         <p className="draft-card"><span className="text-xs text-muted">Blind-pick risk</span><strong className="text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
       </div>
     </>}
-    <div className="draft-card-pair">
+    {!bansLeft ? <p className="text-xs text-muted">All ten bans are used.</p> : <div className="draft-card-pair">
       {[data.bestOverallBan, data.bestLaneBan].map((ban, index) => <section key={index} className="draft-card">
         <h3 className="text-xs text-muted">{index ? 'Best lane ban' : 'Best overall ban'}</h3>
         {ban ? <>
@@ -401,18 +453,18 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
             <ChampionIcon championId={ban.championId} patch={patch} size="md" />
             <strong className="text-lg">{championName(ban.championId)}</strong>
           </span>
-          <p>{percent(ban.pickRate)} {local ? 'even pick odds' : 'simulated pick rate'}</p>
+          <p>{share(ban.pickRate)} {local ? 'even pick odds' : 'simulated pick rate'}</p>
           <p className="text-xs text-muted">{ban.threat}</p>
           <p className="text-xs">{confidence(ban.confidence, ban.games)}</p>
         </> : 'Unavailable'}
       </section>)}
-    </div>
+    </div>}
     <Explain summary="What these numbers mean">
       <ExplainTerms>
         {local
           ? <ExplainTerm term="pp">In this preview, rule-of-thumb points from class matchups. They are not an estimated change in win chance.</ExplainTerm>
           : <ExplainTerm term="pp">Percentage points of win chance: +2 pp turns a 50% game into 52%.</ExplainTerm>}
-        {postLock ? null : local ? <>
+        {lockedId ? null : local ? <>
           <ExplainTerm term="Pick-order swap value">In this preview, a rule of thumb: blind-pick risk scaled by how many turns later the swap is. It is not a simulated result.</ExplainTerm>
           <ExplainTerm term="Blind-pick risk">In this preview, the average class-matchup penalty over the worst 20% of champions the enemy could answer with, shrunk as the enemy lane is revealed. Further below zero is riskier to pick early.</ExplainTerm>
         </> : <>
@@ -422,7 +474,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         {sharedConfidence
           ? <ExplainTerm term="Confidence">The adviser currently marks every recommendation {sharedConfidence.toLowerCase()} confidence, whatever its number of games, so the label does not tell picks apart.</ExplainTerm>
           : <ExplainTerm term="Confidence">The level the adviser gives each recommendation.</ExplainTerm>}
-        {local
+        {!bansLeft ? null : local
           ? <ExplainTerm term="Bans">Pick odds in this preview are an even split across the champions still available, not match data. The ban is the champion whose class counters the most of your candidate picks (for the overall ban, also your teammates' picks).</ExplainTerm>
           : <ExplainTerm term="Bans">Simulated pick rate is how often the enemy picks the champion in the adviser's simulated drafts, not a published pick rate. Replacement gain is the win chance the ban adds, weighted by those pick chances: when the enemy would have picked it, they pick something else instead.</ExplainTerm>}
       </ExplainTerms>
@@ -430,8 +482,8 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
   </div>
 }
 
-// Driver columns that are zero for every champion say nothing yet (an empty
-// board has no synergy or counter), so they are left out until they differ.
+// Driver columns that round to zero for every champion say nothing (an empty
+// board has no synergy or counter), so they are left out and named instead.
 const DRIVERS = [
   { name: 'Synergy', value: (row: RankingRow) => row.synergy, unit: '' },
   { name: 'Counter', value: (row: RankingRow) => row.counter, unit: '' },
@@ -463,7 +515,7 @@ function Ranking({ data, board, patch, local, stale }: AdviceProps & { local: bo
     <div className="draft-ranking-body" inert={stale} aria-busy={stale}>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
-      {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
+      {hidden.length ? ` ${new Intl.ListFormat('en-GB').format(hidden).replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion on this board, so ${hidden.length === 1 ? 'it has no column' : 'they have no columns'}.` : ''}
       {sharedConfidence ? ` ${sharedConfidence} confidence for every champion.` : ''}
     </p>
     {offscreen.length ? <p className="draft-ranking-more text-xs text-muted" aria-hidden="true">Scroll sideways for {offscreen.join(', ')} →</p> : null}

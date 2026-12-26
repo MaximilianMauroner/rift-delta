@@ -1,10 +1,12 @@
 .style-profiles {
   --style-a: var(--own);
   --style-b: var(--other);
-  --style-text-a: var(--up);
-  --style-text-b: var(--down);
+  /* The series colours, lifted so small text keeps 4.5:1 on the selected fill. */
+  --style-text-a: color-mix(in srgb, var(--style-a) 65%, var(--text));
+  --style-text-b: color-mix(in srgb, var(--style-b) 65%, var(--text));
   --style-fill-a: color-mix(in srgb, var(--style-a) 22%, transparent);
   --style-fill-b: color-mix(in srgb, var(--style-b) 14%, transparent);
+  container: style-page / inline-size;
   display: grid;
   gap: 16px;
   padding: 0 var(--page-x);
@@ -14,6 +16,8 @@
 }
 .style-profiles :is(p, h2, h3, h4, figure, ul) { margin: 0; }
 .style-profiles :focus-visible { outline: var(--focus-outline); outline-offset: 3px; }
+.style-back { display: inline-flex; justify-self: start; align-items: center; min-height: 1.5rem; }
+@media (max-width: 39.9375em), (pointer: coarse) { .style-back { min-height: var(--touch-target); } }
 .style-muted, .style-scope { color: var(--muted); }
 .style-controls {
   display: grid;
@@ -40,7 +44,7 @@
 .style-comparison-head { text-align: right; }
 .style-reading { font-size: var(--type-sm); max-width: 74ch; color: var(--text); }
 .style-sample-note { padding-top: 4px; font-size: var(--type-xs); color: var(--text); }
-.style-radar { --radar-size: min(100% - 48px, 640px); position: relative; aspect-ratio: 1; width: var(--radar-size); margin: 0 auto; pointer-events: none; }
+.style-radar { --radar-size: min(100% - 48px, 40rem); position: relative; aspect-ratio: 1; width: var(--radar-size); margin: 0 auto; pointer-events: none; }
 .style-radar .style-axis { pointer-events: auto; }
 .style-plot { display: contents; }
 .style-radar-canvas { position: absolute; inset: 8.5714286%; }
@@ -67,10 +71,12 @@
   top: var(--style-axis-y);
   transform: var(--style-axis-transform);
   display: grid;
+  /* A label wraps inside its button, and the button stops short of the panel edge: the ray ends at 17% and the panel adds 48px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   height: auto;
-  width: 25%;
-  max-width: 25%;
+  width: calc(17% + 40px);
+  max-width: calc(17% + 40px);
   padding: 4px 6px;
   white-space: normal;
   text-align: center;
@@ -143,6 +149,7 @@
 .style-duration-row { display: grid; grid-template-columns: 9rem minmax(3.75rem, 1fr) minmax(14rem, auto); gap: 12px; align-items: center; font-size: var(--type-xs); }
 .style-duration-row > :last-child { font-family: var(--sans); }
 .style-duration-bar { height: 10px; background: var(--down-wash); overflow: hidden; }
+.style-duration-bar[data-empty] { background: none; }
 .style-duration-bar > span { display: block; height: 100%; background: var(--up); }
 @media (min-width: 64em) { .style-stage { grid-template-columns: minmax(0, 1.75fr) minmax(21.25rem, 1fr); } }
 @media (max-width: 63.9375em) {
@@ -154,7 +161,8 @@
   .style-axis-full { align-items: center; max-width: 100%; width: max-content; }
   .style-radar:not(.style-radar-unavailable) .style-align-end .style-axis-full { flex-direction: row-reverse; }
   .style-axis-icon { margin-top: 0; }
-  .style-radar { margin-block: calc(var(--radar-size) * -0.06) calc(var(--radar-size) * -0.08); }
+  /* The top and bottom labels start 17% in from the edge. A large radar gives back what they leave empty; a small one adds what they need. */
+  .style-radar { --label-room: calc(var(--radar-size) * 0.17 - 4.5 * var(--type-base)); margin-block: calc(-1 * min(var(--label-room), var(--radar-size) * 0.06)) calc(-1 * min(var(--label-room), var(--radar-size) * 0.08)); }
   .style-radar-unavailable { margin-block: 0; }
 }
 @media (min-width: 48em) { .style-phase-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .style-phase-wide { grid-column: 1 / -1; } }
@@ -162,7 +170,7 @@
   .style-controls { grid-template-columns: minmax(7.75rem, 1.2fr) minmax(4.25rem, 0.7fr) minmax(6.25rem, 1fr); gap: 8px; padding-block: 8px; }
   .style-controls > .style-field { grid-column: span 1; }
   .style-controls > .style-field-grow { grid-column: 1 / -1; }
-  .style-controls > .style-field:not(.style-field-grow) select { min-width: 0; padding-left: 8px; padding-right: 24px; }
+  .style-controls > .style-field:not(.style-field-grow) select { --chevron: 1.5rem; min-width: 0; padding-left: 8px; padding-right: var(--chevron); }
   .style-field-view [role="group"] { width: 100%; }
   .style-field-view [role="group"] button { min-width: 0; flex: 1; padding-inline: 8px; }
   .style-controls[data-scope="all"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -227,6 +235,24 @@
 /* The three controls share the row at 320px instead of holding their wider minimums. */
 @media (max-width: 23.9375em) {
   .style-controls:not([data-scope="all"]) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr); }
+  /* "Percentile" stays whole. With a larger font the table is wider than the screen and scrolls. */
+  .style-table { --style-table-w: max(100cqw, 17.5rem); width: var(--style-table-w); }
+  .style-table[data-comparison="true"] { width: calc(2 * var(--style-table-w) - 6rem); }
+  .style-table :is(th, td) { padding-inline: 4px; }
+  .style-table .style-col-measure { width: 6rem; min-width: 6rem; }
+  .style-table .style-col-value { width: calc(var(--style-table-w) - 14.75rem); }
+  .style-table .style-col-percentile { width: 4.625rem; }
+  .style-table .style-col-games { width: 4.125rem; }
+}
+/* A large browser font on a phone: the chart keeps its icons, and the list under it names each one with its values. */
+@container style-page (max-width: 15rem) {
+  .style-controls, .style-controls:not([data-scope="all"]) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .style-controls > .style-field-view { grid-column: 1 / -1; }
+  .style-entity-head { grid-template-columns: minmax(0, 1fr); }
+  .style-axis-caption { display: none; }
+  .style-axis-symbol:has(.style-axis-short-side) { margin-top: 0; }
+  .style-radar .style-radar-canvas { margin-block: 0; }
+  .style-axis-controls { grid-template-columns: minmax(0, 1fr); }
 }
 
 .style-discovery-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

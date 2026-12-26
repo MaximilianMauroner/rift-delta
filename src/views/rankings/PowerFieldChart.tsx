@@ -74,7 +74,7 @@ const PowerFieldPlot = memo(function PowerFieldPlot({
           style={{ left: xFor(zone.from), width: xFor(zone.to) - xFor(zone.from), '--tier-color': `var(--tier-${zone.tier.toLowerCase()})` } as CSSProperties}
           aria-hidden="true"
         >
-          {zone.tier} tier
+          <span>{zone.tier}<span className="power-field__zone-word"> tier</span></span>
         </span>
       ))}
       {compact ? null : ticks.map((tick) => (
@@ -211,7 +211,7 @@ export function PowerField({
       <details open={!phone}>
         <SectionSummary className="power-field__summary">Power field</SectionSummary>
         <div className="power-field__readout">
-          <strong>{formatNumber(teams.length)} teams</strong>
+          <strong>{formatNumber(teams.length)} {teams.length === 1 ? 'team' : 'teams'}</strong>
           {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}
         </div>
         <PowerFieldPlot

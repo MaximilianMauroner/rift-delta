@@ -149,7 +149,7 @@ test('rank chart keeps Power match annotations separate from unchanged rank', ()
   assert.equal(detail?.visibleDeltaUnit, 'rank')
   assert.equal(detail?.delta, -26)
   assert.equal(powerChangeFor(detail), undefined)
-  assert.match(formatChartInfluence(detail)!, /match impact -26 Power/)
+  assert.match(formatChartInfluence(detail)!, /match impact −26 Power/)
 })
 
 test('tournament rank movement never reconciles Power attribution as rank positions', () => {
@@ -187,8 +187,8 @@ test('the Power chart and its summary end on the current standing the header sho
   assert.deepEqual(end.detail?.model?.componentAttribution?.map((entry) => [entry.key, entry.value]), [['context', 59.1]])
   assert.deepEqual(powerChangeFor(end.detail), { total: 59, other: 59 })
   assert.deepEqual(deriveDailyRankSeries({ g2 }).get('g2')?.map((point) => point.y), [6, 6, 5])
-  assert.equal(formatChartInfluence(end.detail), 'Current Power, as the rankings show it')
-  assert.equal(formatChartInfluence(deriveDailyRankSeries({ g2 }).get('g2')?.at(-1)?.detail), 'Current rank, as the rankings show it')
+  assert.equal(formatChartInfluence(end.detail), 'Current Power in the rankings')
+  assert.equal(formatChartInfluence(deriveDailyRankSeries({ g2 }).get('g2')?.at(-1)?.detail), 'Current rank in the rankings')
   assert.deepEqual(powerTimeline(g2).at(-1), ['2026-10-06', 2070, 5])
 })
 

@@ -70,7 +70,7 @@ export function FieldStrip({
   const shown = ranked ? place : null
   const verdict =
     value === null ? `No data for ${subject}`
-    : tooFew ? `${position.n} ${sampleUnit}, needs ${minSamples} to count`
+    : tooFew ? `${countOf(position.n, sampleUnit)}, needs ${minSamples} to count`
     : !ranked ? 'A style, not better or worse'
     : midpoint === 'Median' ? ''
     : standing ? standingLabel(standing, better, within)
@@ -127,6 +127,8 @@ export function FieldStrip({
 
 type TrackEntry = { id: string; value: number; n: number; name: string; place: number | null }
 
+const countOf = (n: number, unit: string) => `${n} ${n === 1 && !unit.endsWith('series') ? unit.slice(0, -1) : unit}`
+
 /** Group nearby peers in the same tooltip. */
 const STACK_DISTANCE = 3
 
@@ -167,7 +169,7 @@ function FieldTrack({
         .sort((a, b) => (a.place ?? Infinity) - (b.place ?? Infinity))
     : []
   const describe = (entry: TrackEntry) =>
-    `${entry.place ? `${ordinal(entry.place)}, ` : ''}${entry.name}, ${format(entry.value)}, ${entry.n} ${sampleUnit}`
+    `${entry.place ? `${ordinal(entry.place)}, ` : ''}${entry.name}, ${format(entry.value)}, ${countOf(entry.n, sampleUnit)}`
   const nearest = (event: PointerEvent<HTMLSpanElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const x = ((event.clientX - box.left) / box.width) * 100
@@ -238,7 +240,7 @@ function FieldTrack({
             </span>
           ))}
           {stack.length > 5 ? <span className="text-muted">and {stack.length - 5} more</span> : null}
-          {stack.length === 1 ? <span className="text-xs text-muted">{current.n} {sampleUnit}</span> : null}
+          {stack.length === 1 ? <span className="text-xs text-muted">{countOf(current.n, sampleUnit)}</span> : null}
         </span>
       ) : null}
     </span>
@@ -246,7 +248,7 @@ function FieldTrack({
 }
 
 /** The legend under a list of field strips, so each row does not repeat it. */
-export function FieldStripKey({ subject, others, children, midpoint = 'Average' }: { subject: string; others: string; children?: ReactNode; midpoint?: 'Average' | 'Median' }) {
+export function FieldStripKey({ subject, others, children, midpoint = 'Average', ticks = false }: { subject: string; others: string; children?: ReactNode; midpoint?: 'Average' | 'Median'; /** For fields of under ten entries, which show one tick each instead of a curve. */ ticks?: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
       <span className="inline-flex items-center gap-1.5">
@@ -254,7 +256,7 @@ export function FieldStripKey({ subject, others, children, midpoint = 'Average' 
         {subject}
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <i className="h-2 w-4 rounded-t-full bg-[var(--curve)] opacity-55" aria-hidden="true" />
+        <i className={ticks ? 'h-3 w-px bg-[var(--curve)] opacity-65' : 'h-2 w-4 rounded-t-full bg-[var(--curve)] opacity-55'} aria-hidden="true" />
         {others}
       </span>
       <span className="inline-flex items-center gap-1.5">

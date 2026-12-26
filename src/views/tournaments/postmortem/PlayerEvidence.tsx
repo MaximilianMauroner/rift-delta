@@ -18,6 +18,8 @@ import {
   type TournamentReportPlayer,
   type TournamentReportTeam,
 } from '../../../domains/rankings/tournament-reports'
+import { formatDate, formatEventName } from '../../../shared/display'
+import { chartRem } from './chartRem'
 import { formatMetric } from '../../rankings/playerMetricFormat'
 
 export function PlayerEvidence({
@@ -48,12 +50,12 @@ export function PlayerEvidence({
       data-first-answer="tournament-reports"
       aria-label={`Evidence for ${player.name}, ${player.role}`}
     >
-      <CardHeader className="gap-3 border-b border-line bg-raised py-4">
+      <CardHeader className="gap-3 rounded-t-lg border-b border-line bg-raised py-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h4 className="subsection-title break-words">{player.name}</h4>
             <p className="text-xs text-muted">
-              {player.role} · {player.games.length} games
+              {player.role} · {player.games.length} {player.games.length === 1 ? 'game' : 'games'}
             </p>
           </div>
         </div>
@@ -90,34 +92,32 @@ export function PlayerEvidence({
               )
             })}
           </ol>
-          <FieldStripKey subject={player.name} others={`Other ${peers}`} />
+          <FieldStripKey subject={player.name} others={`Other ${peers}`} ticks={positions.every((position) => position.field.length < 10)} />
         </section>
         <section className="min-w-0" aria-label="Gold lead at 15, game by game">
           <h5 className="text-sm font-bold">Gold lead at 15, game by game</h5>
-          <div
-            className="mt-3 h-48 min-w-0"
-            role="img"
-            aria-label={`${player.name} gold lead at 15 over ${player.games.length} games. The values are listed below.`}
-          >
+          <div className="mt-3 h-48 min-w-0">
             <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <LineChart
                 data={trend}
-                margin={{ top: 8, right: 8, bottom: 8, left: 0 }}
+                aria-label={`${player.name} gold lead at 15 over ${player.games.length} ${player.games.length === 1 ? 'game' : 'games'}. The values are listed below.`}
+                margin={{ top: chartRem(0.5), right: 8, bottom: chartRem(0.5), left: 0 }}
               >
                 <XAxis
                   dataKey="game"
+                  height={chartRem(1.875)}
                   fontSize="0.75rem"
                   tickLine={false}
                   tick={{ fill: 'var(--muted)' }}
                   label={{
                     value: 'Game',
                     position: 'insideBottom',
-                    offset: -5,
+                    offset: -chartRem(0.3125),
                     fontSize: '0.75rem',
                     fill: 'var(--muted)',
                   }}
                 />
-                <YAxis width={48} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
+                <YAxis width="auto" tickFormatter={signedGold} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
                 <ReferenceLine y={0} stroke="var(--line)" />
                 <Tooltip
                   labelFormatter={(value) => `Game ${value}`}
@@ -142,7 +142,7 @@ export function PlayerEvidence({
           </div>
         </section>
         <details className="min-w-0" aria-label="Games">
-          <SectionSummary>All {player.games.length} games</SectionSummary>
+          <SectionSummary>{player.games.length === 1 ? '1 game' : `All ${player.games.length} games`}</SectionSummary>
           <ol className="mt-2 grid min-w-0 gap-2">
             {player.games.map((game, index) => (
               <li
@@ -155,9 +155,9 @@ export function PlayerEvidence({
                       : 'bg-raised'
                 }`}
               >
-                <details className="min-w-0 break-words">
+                <details className="min-w-0 wrap-anywhere">
                   <summary className="cursor-pointer leading-6">
-                    {index + 1}. <time className="whitespace-nowrap">{game.date}</time> · <strong>{game.result}</strong> vs {game.opponent}{' '}
+                    {index + 1}. <time dateTime={game.datetimeUtc ?? game.date} className="whitespace-nowrap">{formatDate(game.datetimeUtc ?? game.date)}</time> · <strong>{game.result}</strong> vs {game.opponent}{' '}
                     · {game.champion ?? 'Champion unavailable'}
                     <span className="block text-muted tabular-nums">
                       Gold lead at 15:{' '}
@@ -184,7 +184,7 @@ export function PlayerEvidence({
                   </p>
                   <p>
                     {game.sourceProvider} ·{' '}
-                    {game.sourceFileName ?? 'File unavailable'} · {game.event}
+                    {game.sourceFileName ?? 'File unavailable'} · {formatEventName(game.event)}
                     {game.datetimeUtc ? ` · ${game.datetimeUtc}` : ''}
                   </p>
                 </details>

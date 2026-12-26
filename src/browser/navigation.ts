@@ -87,7 +87,7 @@ function commitAddress(href: string, method: 'navigate' | 'push' | 'replace', mo
     if (href === currentAddress()) return
     window.history.replaceState(window.history.state, '', href)
   } else {
-    window.history.pushState(method === 'push' || mode !== readMode() ? { riftOpener: true } : null, '', href)
+    window.history.pushState(method === 'push' || mode !== readMode() ? { riftOpener: currentAddress() } : null, '', href)
   }
   window.dispatchEvent(new Event(method === 'navigate' ? 'routevisit' : 'addresschange'))
 }
@@ -189,8 +189,31 @@ export function isKnownScope(value: string | null): value is string {
   return value === 'all' || Boolean(value?.startsWith('event:')) || /^season:\d{4}(?::(?:checkpoint:)?[A-Za-z0-9_-]+)?$/.test(value ?? '')
 }
 
-export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
-  if (!window.history.state?.riftOpener) {
+/** Names a section of the open page in the address. The page does not change, so no listener runs. */
+export function replaceFragment(hash: string) {
+  window.history.replaceState(window.history.state, '', hash)
+}
+
+let goingBack = false
+
+/** The page and its parameters, in one order. */
+function normalAddress(address: string) {
+  const { pathname, searchParams } = new URL(address, window.location.origin)
+  searchParams.sort()
+  return `${pathname}?${searchParams}`
+}
+
+/**
+ * Goes Back when that closes the detail and changes nothing else. `closed` is
+ * the address without the detail. When the reader changed the view while the
+ * detail was open, Back would undo that too, so the caller closes in place.
+ */
+export function backToOpener({ preserveBoardFilters = false, closed }: { preserveBoardFilters?: boolean; closed?: string } = {}): boolean {
+  // Back takes effect later. A second press before that must not leave the page as well.
+  if (goingBack) return true
+  const opener: unknown = window.history.state?.riftOpener
+  if (closed && typeof opener === 'string' && modeForPath(opener.split('?', 1)[0]) === readMode() && normalAddress(opener) !== normalAddress(closed)) return false
+  if (!opener) {
     const navigation = window.navigation
     const index = navigation?.currentEntry?.index ?? 0
     if (index < 1) return false
@@ -201,6 +224,10 @@ export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
     // A linked rankings board owns the filters in its URL, even if another board preceded it.
     if (preserveBoardFilters && modeForPath(url.pathname) === readMode()) return false
   }
+  goingBack = true
+  for (const arrival of ['popstate', 'pagehide']) window.addEventListener(arrival, () => { goingBack = false }, { once: true })
+  // If Back never arrives, the button must work again.
+  window.setTimeout(() => { goingBack = false }, 1000)
   window.history.back()
   return true
 }

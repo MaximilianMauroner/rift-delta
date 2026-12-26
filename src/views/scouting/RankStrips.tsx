@@ -4,7 +4,7 @@ import { Badge } from '../../components/ui/badge'
 import { Panel, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { SCOUTING_RULES, type Measure } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { formatMeasure, measureLabel, middleHalf, peerNoun, peerRange, trackPosition } from './presentation'
+import { formatMeasure, gameCount, measureLabel, middleHalf, peerNoun, peerRange, trackPosition } from './presentation'
 
 function Strip({ measure }: { measure: Measure }) {
   const { metric, band, value } = measure
@@ -27,6 +27,7 @@ export function RankStrips({ role, measures }: { role: Role; measures: Measure[]
       {measures.map(measure => <li key={measure.metric.key}>
         <span className="sc-rl">{measure.metric.label}
           {measure.band && <small>Median {formatMeasure(measure.metric, measure.band.median)}</small>}
+          {measure.rank === null && measure.value !== null && <small>From {gameCount(measure.games)}</small>}
         </span>
         <b className="sc-rv sc-num">{formatMeasure(measure.metric, measure.value)}</b>
         <Strip measure={measure} />

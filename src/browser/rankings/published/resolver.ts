@@ -6,7 +6,7 @@ export type PublicSnapshotCacheEntry =
   | { status: 'loading' }
   | { status: 'ready'; snapshot: PublicRankingShard }
   | { status: 'missing'; message: string }
-  | { status: 'error'; message: string }
+  | { status: 'error'; message: string; retry?: () => void }
 
 export type PublicSnapshotState = PublicSnapshotCacheEntry
 

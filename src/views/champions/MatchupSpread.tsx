@@ -2,7 +2,7 @@ import { championsHref } from '../../browser/champions/navigation'
 import { SectionHead } from '../../components/matchday'
 import { ROLE_LABELS, type PublishedChampionRoleDetail, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { ROLES } from '../../domains/champions/types'
-import { formatInt, formatPp, formatPpRange } from './format'
+import { formatCount, formatPp, formatPpRange } from './format'
 
 export function MatchupSpread({ detail, index }: { detail: PublishedChampionRoleDetail; index: PublishedChampionsIndex }) {
   const { role, matchupSpread } = detail
@@ -22,7 +22,7 @@ export function MatchupSpread({ detail, index }: { detail: PublishedChampionRole
               <b style={{ left: 100 * faced.spread / max + '%' }} />
             </span>
             <strong>{formatPp(faced.spread)}</strong>
-            <small>{formatInt(row.includedGames)} games · {row.includedCells} opponents · 95% CI {formatPpRange(faced.spread95)}
+            <small>{formatCount(row.includedGames, 'game')} · {formatCount(row.includedCells, 'opponent')} · 95% CI {formatPpRange(faced.spread95)}
               {row.otherRole === role && !separable && ' · Uncertain'}
             </small>
           </> : <span>Too few matchups</span>}

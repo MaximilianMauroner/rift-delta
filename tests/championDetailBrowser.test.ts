@@ -81,7 +81,7 @@ test('champion detail caches only valid shards and blind picks render from the i
       }] } })
     })
     const url = 'http://127.0.0.1:' + address.port + '/coach/champions?role=TOP&champion=1'
-    const mismatch = page.getByText(/mismatch: expected 1, got 6/)
+    const mismatch = page.getByText('The data came back in a form this page cannot read. Retry in a moment.')
     await page.goto(url)
     await mismatch.waitFor()
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
@@ -102,6 +102,13 @@ test('champion detail caches only valid shards and blind picks render from the i
     await state.getByRole('button', { name: 'Even game' }).click()
     await planner.getByText('Your pick').first().waitFor()
     assert.equal(await page.getByLabel('Pin Core slot 1').inputValue(), 'Spirit Visage')
+    // The reset buttons disappear when used, so focus moves to their section's heading.
+    const focused = (text: string) => page.waitForFunction(name => document.activeElement?.textContent === name, text)
+    await page.getByRole('button', { name: 'Reset swaps' }).press('Enter')
+    await focused('In game')
+    await state.getByRole('button', { name: 'Fed AP mage' }).click()
+    await page.getByRole('button', { name: 'Reset context' }).press('Enter')
+    await focused('Builds and runes')
     // One switch covers the build and the skill order beside it.
     const order = page.getByRole('region', { name: 'Skill order' })
     const steps = order.getByRole('group', { name: 'Max order' }).getByRole('listitem')
@@ -130,6 +137,27 @@ test('champion detail caches only valid shards and blind picks render from the i
       assert.equal(await bucket.locator('b').count(), row.winRate === null ? 0 : 1)
       assert.ok((await chart.locator('[aria-live]').innerText()).includes(`${row.window} · ${rate}`))
     }
+    // On narrow screens the section links lead to a part of the page: it keeps its state and gains no Back step.
+    await page.setViewportSize({ width: 900, height: 800 })
+    const atTop = (id: string) => page.waitForFunction(name => Math.abs((document.getElementById(name)?.getBoundingClientRect().top ?? 0) - 16) < 2, id)
+    await state.getByRole('button', { name: 'Fed tank' }).click()
+    const entries = await page.evaluate(() => window.history.length)
+    await page.getByRole('navigation', { name: 'Champion sections' }).getByRole('link', { name: 'Skills' }).click()
+    await focused('Skill order')
+    await atTop('skills')
+    assert.equal(await state.getByRole('button', { name: 'Fed tank' }).getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.evaluate(() => window.history.length), entries)
+    assert.ok(page.url().endsWith('#skills'))
+    // A shared link lands on its section, and stays there when something above it loads late.
+    await page.reload()
+    await atTop('skills')
+    await page.evaluate(() => {
+      const late = document.createElement('div')
+      late.style.height = '400px'
+      document.getElementById('build')!.prepend(late)
+    })
+    await atTop('skills')
+    await page.setViewportSize({ width: 1280, height: 720 })
     await page.getByRole('button', { name: 'Blind pick', exact: true }).click()
     const spread = page.getByRole('region', { name: 'Matchup spread by enemy role' })
     assert.equal(await spread.locator('.ch-spread').count(), role.matchupSpread.length)
@@ -168,7 +196,8 @@ test('champion detail caches only valid shards and blind picks render from the i
     }, target)
     await visit(url)
     await detail.waitFor()
-    assert.equal(requests, 2)
+    // The rejected file, its retry and the reload above. This visit adds none.
+    assert.equal(requests, 3)
     const beforeBlind = detailRequests
     await visit(url.split('&')[0] + '&view=blind')
     await page.locator('button.blind-line').first().waitFor()

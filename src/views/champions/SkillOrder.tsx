@@ -8,37 +8,31 @@ import { fullOrder, skillCell, skillPlan, SKILLS, skillOrdersSchema, type Evolve
 import { skillValuesSchema, skillVerdicts, type SkillValues, type SkillVerdict } from '../../domains/coach/skillValues'
 import { SectionHead } from '../../components/matchday'
 import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
-import { formatInt, formatPct } from './format'
+import { LoadFailure } from '../../components/ui/load-failure'
+import { formatCount, formatPct, formatShare } from './format'
+import { loadSetupFile } from './setup'
 import './skillOrder.css'
 
-async function loadSetup<T>(file: string, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, signal: AbortSignal): Promise<T | undefined> {
-  for (const base of ['/api/champion-setup/', '/data/champions/setup/']) {
-    const response = await fetch(base + file, { signal })
-    // The dev server answers a missing file with the app's HTML.
-    if (!response.ok || !response.headers.get('content-type')?.includes('json')) continue
-    const parsed = schema.safeParse(await response.json())
-    if (parsed.success) return parsed.data
-  }
-  return undefined
-}
+const load = <T,>(file: string, schema: { safeParse: (value: unknown) => { data?: T } }) =>
+  (signal: AbortSignal) => loadSetupFile<T>(file, signal, value => schema.safeParse(value).data)
 /** The build writes one file for the current patch. See tools/champions/skill-orders.ts. */
-const loadSkillOrders = (signal: AbortSignal) => loadSetup<SkillOrders>('skills.json', skillOrdersSchema, signal)
+const loadSkillOrders = load<SkillOrders>('skills.json', skillOrdersSchema)
 /** Modelled differences between orders. The panel works without them. */
-const loadSkillValues = (signal: AbortSignal) => loadSetup<SkillValues>('skill-values.json', skillValuesSchema, signal)
+const loadSkillValues = load<SkillValues>('skill-values.json', skillValuesSchema)
 
 /** Below this, a raw win rate is noise. The champion pages use the same floor. */
 const MIN_WIN_GAMES = 20
 const letters = (order: readonly number[]) => order.map(slot => SKILLS[slot - 1])
-const share = (count: number, total: number) => count / total < .005 ? '<1%' : Math.round(100 * count / total) + '%'
-const games = (count: number) => `${formatInt(count)} ${count === 1 ? 'game' : 'games'}`
+const share = (count: number, total: number) => formatShare(count / total, 0)
+const games = (count: number) => formatCount(count, 'game')
 
 export function SkillOrder({ championId, role, className = '', level = 3, shared }: {
   championId: number, role: Role, className?: string, level?: 2 | 3
   /** The page's own setting for alternatives. `set` is missing while the page shows the switch elsewhere. */
   shared?: { shown: boolean, set?: (shown: boolean) => void }
 }) {
-  const { state } = useResource(loadSkillOrders, 'Skill orders unavailable')
-  const values = useResource(loadSkillValues, 'Skill order differences unavailable').state
+  const { state, retry } = useResource(loadSkillOrders, 'Skill orders unavailable')
+  const { state: values, retry: retryValues } = useResource(loadSkillValues, 'Skill order differences unavailable')
   const [own, setOwn] = useState(true)
   const { shown, set } = shared ?? { shown: own, set: setOwn }
   const data = state.status === 'ready' ? state.data : undefined
@@ -50,11 +44,13 @@ export function SkillOrder({ championId, role, className = '', level = 3, shared
     <SectionHead level={level} title="Skill order" note={cell && data && `${games(cell.games)} · ${regionName(data.platform)} · patch ${data.patch}`}
       action={optional && set && <TextSwitch pressed={shown} onClick={() => set(!shown)}>Alternatives</TextSwitch>} />
     {state.status === 'loading' ? <p className="text-xs text-muted" role="status">Loading skill orders…</p>
+      : state.status === 'error' ? <LoadFailure failure={{ message: state.message, retry }} />
       : !data ? <p className="text-xs text-muted">No skill data is available here yet.</p>
       : !cell || !plan ? <p className="text-xs text-muted">Fewer than {data.minGames} {roleNames[role].toLowerCase()} games for {championName(championId)} on patch {data.patch}, so no order is shown.</p>
       : <>
         <Plan plan={plan} abilities={data.abilities?.[championId]} patch={data.patch} open={shown} />
         {shown && values.status === 'ready' && verdicts.length > 0 && <Verdicts rows={verdicts} values={values.data} />}
+        {shown && optional && values.status === 'error' && <LoadFailure className="mt-3" failure={{ message: values.message, retry: retryValues }} note="Until then, this cannot show which order wins more." />}
         <details className="skill-levels">
           <TextSummary>Level by level</TextSummary>
           <Orders cell={cell} abilities={data.abilities?.[championId]} patch={data.patch} />
@@ -159,7 +155,7 @@ function Verdicts({ rows, values }: { rows: SkillVerdict[]; values: SkillValues 
 }
 
 const column = (index: number) => Math.min(index + 1, 3) as 1 | 2 | 3
-const percent = (part: number) => Math.round(100 * part) + '%'
+const percent = (part: number) => formatShare(part, 0)
 
 function SkillIcon({ ability, patch }: { ability?: Ability; patch: string }) {
   const [failed, setFailed] = useState(false)

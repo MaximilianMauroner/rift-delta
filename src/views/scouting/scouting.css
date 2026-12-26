@@ -9,6 +9,10 @@
 
 .sc-crumb { display: flex; align-items: center; gap: 8px; padding: var(--page-top) var(--page-x) 12px; color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .sc-crumb a { display: inline-flex; align-items: center; gap: 6px; min-height: 1.5rem; color: var(--muted); text-decoration: none; }
+@media (max-width: 39.9375em), (pointer: coarse) {
+  .sc-crumb { padding-bottom: 2px; }
+  .sc-crumb a { min-height: var(--touch-target); padding-right: 8px; }
+}
 .sc-crumb a:hover { color: var(--text); }
 .sc-crumb [aria-current] { color: var(--text); }
 
@@ -33,6 +37,7 @@
 .sc-hero-id { min-width: 0; }
 .sc-hero h1 { color: var(--text); overflow-wrap: anywhere; }
 .sc-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); }
+.sc-page .sc-coverage { margin-top: 4px; color: var(--muted); font-size: var(--type-xs); }
 .sc-reading { grid-column: 1 / -1; max-width: 62ch; color: var(--text); }
 .sc-hero > .sc-alert { margin: 0 24px 16px; }
 .sc-poolblock { padding: 4px 24px 24px; }
@@ -42,7 +47,9 @@
 .sc-strip li:first-child { }
 .sc-strip li:last-child { }
 .sc-strip li:only-child { }
-.sc-strip li b { font-size: var(--type-sm); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A name that does not fit wraps below its one visible line, so it is left out instead of cut. The key names every block. */
+.sc-strip li b { display: flex; flex-wrap: wrap; height: 1.2em; font-size: var(--type-sm); line-height: 1.2; white-space: nowrap; overflow: hidden; }
+.sc-strip li b::before { content: ""; width: 1px; height: 100%; margin-right: -1px; }
 .sc-strip li span { font: 700 var(--type-sm) / 1 var(--sans); }
 .sc-strip li[data-other] { background: var(--raised); color: var(--muted); }
 .sc-strip li[data-size="tiny"] { padding: 0; }
@@ -94,7 +101,7 @@
 .sc-stack i { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; color: var(--ground); font-style: normal; font-size: var(--type-xs); }
 .sc-stack i:first-child { }
 .sc-stack i:last-child { }
-.sc-lrow[data-base] .sc-stack { height: 1.25rem; opacity: 0.65; }
+.sc-lrow[data-base] .sc-stack { height: 1.25rem; }
 .sc-lrow[data-base] .sc-stack b { font-weight: 600; }
 i[data-part="behind"] { background: var(--down); }
 i[data-part="even"] { background: var(--line); }
@@ -111,6 +118,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-cell [data-slot="badge"] i { font-style: normal; font-size: var(--type-xs); }
 
 /* rank strips */
+.sc-ranks { container-type: inline-size; }
 .sc-ranks li { display: grid; grid-template-columns: minmax(0, 8.5rem) 3.4rem minmax(0, 1fr) 5rem; align-items: center; gap: 12px; padding: 12px 16px; }
 .sc-ranks[data-has-chart="false"] li { grid-template-columns: minmax(0, 1fr) auto 3.6rem; }
 .sc-ranks[data-has-chart="false"] .sc-track { display: none; }
@@ -118,7 +126,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-rl { color: var(--text); font-weight: 600; line-height: 1.25; }
 .sc-rv { text-align: right; color: var(--text); font-family: var(--sans); font-weight: 700; }
 .sc-track { position: relative; height: 1.375rem; }
-.sc-band { position: absolute; bottom: 1px; height: 3px; background: var(--line); }
+.sc-band { position: absolute; bottom: 1px; height: 3px; background: var(--field-line); }
 .sc-rr { text-align: right; white-space: nowrap; }
 .sc-of { color: var(--muted); font-size: var(--type-xs); }
 .sc-rk { color: var(--muted); font: 700 var(--type-sm) var(--sans); }
@@ -126,7 +134,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-pfoot span { display: inline-flex; align-items: center; gap: 6px; }
 .sc-pfoot span:nth-of-type(3) { margin-left: auto; }
 .sc-pfoot p { flex-basis: 100%; }
-.sc-key-band { width: 1rem; height: 8px; background: var(--line); }
+.sc-key-band { width: 1rem; height: 8px; background: var(--field-line); }
 .sc-key-med { width: 2px; height: 0.75rem; background: var(--muted); }
 
 /* last games */
@@ -161,11 +169,12 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 40em) {
-  .sc-strip li[data-size="mid"] > * { display: block; }
+  .sc-strip li[data-size="mid"] > b { display: flex; }
+  .sc-strip li[data-size="mid"] > span { display: block; }
 }
 @media (min-width: 64em) {
-  .sc-strip li[data-size="low"] > * { display: block; }
-  .sc-strip-key li:is([data-size="big"], [data-size="mid"]) { display: none; }
+  .sc-strip li[data-size="low"] > b { display: flex; }
+  .sc-strip li[data-size="low"] > span { display: block; }
 }
 @media (max-width: 39.9375em) {
   .sc-hero-top { padding: 16px; }
@@ -182,7 +191,7 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-fig-sm, .sc-fig-text { font-size: var(--type-2xl); }
   .sc-field { flex: 0 0 104px; }
   .sc-field-grow { flex: 1 1 160px; max-width: none; }
-  .sc-field select { min-width: 0; padding-inline: 12px 28px; }
+  .sc-field select { --chevron: 1.75rem; min-width: 0; padding-inline: 12px var(--chevron); }
   .sc-through { margin-left: 0; }
   .sc-thead, .sc-poolrow { grid-template-columns: minmax(0, 1fr) 4.4rem 3.4rem 3.4rem 1.2rem; gap: 6px; }
   .sc-thead { padding-inline: 12px; font-size: var(--type-xs); }
@@ -209,4 +218,19 @@ i[data-part="ahead"] { background: var(--up); }
 @media (max-width: 39.9375em) {
   .sc-hero .sc-hero-top { padding: 12px; gap: 8px; }
   .sc-hero .sc-ribbon > div { padding: 8px; }
+}
+/* The champion takes its own line: beside three number columns even "Champion" does not fit. */
+@media (max-width: 23.9375em) {
+  .sc-thead, .sc-poolrow { grid-template-columns: repeat(3, minmax(0, 1fr)) 1.2rem; }
+  .sc-thead span:first-child { display: none; }
+  .sc-thead span:nth-child(3) { text-align: center; }
+  .sc-poolrow .sc-cn { grid-column: 1 / 4; }
+  .sc-poolrow .sc-chev { grid-area: 1 / 4 / span 2; }
+  .sc-poolrow .sc-all { justify-content: center; }
+}
+/* A large browser font on a phone: a measure's name takes its own line above its value. */
+@container (max-width: 15rem) {
+  .sc-ranks li { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "l l" "v r" "t t"; }
+  .sc-ranks[data-has-chart="false"] li { grid-template-areas: "l l" "v r"; }
+  .sc-rv { text-align: left; }
 }

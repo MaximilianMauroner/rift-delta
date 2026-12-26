@@ -31,12 +31,15 @@ import {
 } from './published/artifactIdentity'
 import { resolvePublicArtifactUrl } from './published/urlResolver'
 
+/** `retry` is set when a request failed, not when the data was never published. */
+type Failure<Status> = { status: Status; message: string; retry?: () => void }
+export type ArtifactFailure = Failure<'missing'> | Failure<'error'>
+
 export type PublicArtifactState<T> =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready'; data: T }
-  | { status: 'missing'; message: string }
-  | { status: 'error'; message: string }
+  | ArtifactFailure
 
 export type TeamHistoryArtifact = PublicTeamHistoryShard
 export type TeamHistoryArtifactState = PublicArtifactState<TeamHistoryArtifact>
@@ -67,8 +70,7 @@ type PublicArtifactLoadOptions = {
 type TeamHistoryCacheEntry =
   | { status: 'loading' }
   | { status: 'ready'; shard: PublicTeamHistoryShard }
-  | { status: 'missing'; message: string }
-  | { status: 'error'; message: string }
+  | ArtifactFailure
 
 type TournamentMovementCacheEntry =
   | { status: 'loading' }
@@ -83,6 +85,13 @@ const TOURNAMENT_MOVEMENT_INDEX_URL = import.meta.env.VITE_TOURNAMENT_MOVEMENT_I
 const MATCH_HISTORY_INDEX_URL = import.meta.env.VITE_MATCH_HISTORY_INDEX_URL || '/data/matches/index.json'
 
 const RECENT_MATCH_PAGES = 16
+
+/** A counter that restarts a load effect, and the function that raises it. */
+function useAttempt() {
+  const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => setAttempt((value) => value + 1), [])
+  return [attempt, retry] as const
+}
 const subscribeToNothing = () => () => {}
 
 export function useRankingManifest() {
@@ -120,11 +129,19 @@ export function useRankingSnapshot(data: PublicRankingManifest | undefined, filt
     [data, filter, key, cachedSnapshot],
   )
   useEffect(() => { snapshots?.load(key) }, [snapshots, key])
-  return snapshotState
+  return useMemo(
+    () => snapshotState.status === 'error' ? { ...snapshotState, retry: () => snapshots?.load(key) } : snapshotState,
+    [key, snapshotState, snapshots],
+  )
 }
 
 export function usePlayerDirectory(data: PublicRankingManifest | undefined, loadPlayers: boolean) {
   const [playersState, setPlayersState] = useState<PlayerDirectoryState>({ status: 'idle' })
+  const [attempt, startAttempt] = useAttempt()
+  const retry = useCallback(() => {
+    setPlayersState({ status: 'loading' })
+    startAttempt()
+  }, [startAttempt])
   useEffect(() => {
     if (!data || !loadPlayers) return
     const manifest = data
@@ -139,12 +156,13 @@ export function usePlayerDirectory(data: PublicRankingManifest | undefined, load
         setPlayersState({
           status: requestStatus(error) === 404 ? 'missing' : 'error',
           message: error instanceof Error ? error.message : 'Unable to load players',
+          retry,
         })
       }
     }
     void load()
     return () => controller.abort()
-  }, [data, loadPlayers])
+  }, [data, loadPlayers, attempt, retry])
 
   return requestedState(loadPlayers, playersState)
 }
@@ -166,6 +184,8 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   const [teamHistoryRootState, setTeamHistoryRootState] = useState<PublicArtifactState<TeamHistoryRoot>>({ status: 'idle' })
   const [teamHistoryCache, setTeamHistoryCache] = useState<Record<string, TeamHistoryCacheEntry>>({})
   const teamHistoryCacheRef = useRef(teamHistoryCache)
+  const [teamHistoryAttempt, retryTeamHistory] = useAttempt()
+  const [regionHistoryAttempt, retryRegionHistory] = useAttempt()
   const [regionHistoryState, setRegionHistoryState] = useState<PublicArtifactState<PublicRegionHistoryDirectory>>({ status: 'idle' })
   const [tournamentMovementIndexState, setTournamentMovementIndexState] = useState<TournamentMovementIndexState>({ status: 'idle' })
   const [tournamentMovementIndexAttempt, setTournamentMovementIndexAttempt] = useState(0)
@@ -173,7 +193,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   const tournamentMovementCacheRef = useRef(tournamentMovementCache)
   // The prefetch writes only into the cache of the index it started for.
   const tournamentMovementIndexRef = useRef<PublicTournamentMovementIndex | undefined>(undefined)
-  const [matchHistoryAttempt, setMatchHistoryAttempt] = useState(0)
+  const [matchHistoryAttempt, retryMatchHistory] = useAttempt()
   const [matchHistoryIndexState, setMatchHistoryIndexState] = useState<PublicArtifactState<PublicMatchHistoryIndex>>({ status: 'idle' })
   const [matchHistoryCatalogState, setMatchHistoryCatalogState] = useState<PublicArtifactState<{ catalog: PublicMatchHistoryCatalog; year?: string }>>({ status: 'idle' })
   const [matchHistoryPages, setMatchHistoryPages] = useState<Record<number, MatchHistoryPageState>>({})
@@ -239,12 +259,13 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
         setTeamHistoryRootState({
           status: requestStatus(error) === 404 ? 'missing' : 'error',
           message: error instanceof Error ? error.message : 'Unable to load team history',
+          retry: retryTeamHistory,
         })
       }
     }
     void load()
     return () => controller.abort()
-  }, [data, loadTeamHistory])
+  }, [data, loadTeamHistory, teamHistoryAttempt, retryTeamHistory])
 
   useEffect(() => {
     if (!data || !loadRegionHistory) return
@@ -261,12 +282,13 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
         setRegionHistoryState({
           status: requestStatus(error) === 404 ? 'missing' : 'error',
           message: error instanceof Error ? error.message : 'Unable to load region history',
+          retry: retryRegionHistory,
         })
       }
     }
     void load()
     return () => controller.abort()
-  }, [data, loadRegionHistory, filter])
+  }, [data, loadRegionHistory, filter, regionHistoryAttempt, retryRegionHistory])
 
   useEffect(() => {
     if (!data || !loadTournamentMovements) return
@@ -322,18 +344,19 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
         setMatchHistoryIndexState({
           status: requestStatus(error) === 404 ? 'missing' : 'error',
           message: error instanceof Error ? error.message : 'Unable to load match history index',
+          retry: retryMatchHistory,
         })
       }
     }
     void load()
     return () => controller.abort()
-  }, [data, loadMatchHistory, matchHistoryAttempt, filter, matchHistoryYear])
+  }, [data, loadMatchHistory, matchHistoryAttempt, retryMatchHistory, filter, matchHistoryYear])
 
   useEffect(() => {
     if (!loadMatchHistory) return
     matchHistoryCatalogRef.current = undefined
     if (matchHistoryIndexState.status !== 'ready') {
-      setMatchHistoryCatalogState(matchHistoryIndexState.status === 'idle' ? { status: 'idle' } : matchHistoryIndexState.status === 'loading' ? { status: 'loading' } : { status: matchHistoryIndexState.status, message: matchHistoryIndexState.message })
+      setMatchHistoryCatalogState(matchHistoryIndexState)
       return
     }
     const index = matchHistoryIndexState.data
@@ -357,16 +380,16 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
         setMatchHistoryCatalogState({ status: 'ready', data: { catalog, year: selectedMatchYear } })
       } catch (error) {
         if (isAbortError(error)) return
-        setMatchHistoryCatalogState({ status: 'error', message: error instanceof Error ? error.message : 'Unable to load match history' })
+        setMatchHistoryCatalogState({ status: 'error', message: error instanceof Error ? error.message : 'Unable to load match history', retry: retryMatchHistory })
       }
     }
     void load()
     return () => controller.abort()
-  }, [effectiveScope, filter, loadMatchHistory, matchHistoryIndexState, selectedMatchYear, matchHistoryAttempt])
+  }, [effectiveScope, filter, loadMatchHistory, matchHistoryIndexState, selectedMatchYear, matchHistoryAttempt, retryMatchHistory])
 
   const requestMatchHistoryPages = useCallback((pageNumbers: number[]) => {
     const catalog = matchHistoryCatalogRef.current
-    if (!catalog) { setMatchHistoryAttempt((attempt) => attempt + 1); return }
+    if (!catalog) { retryMatchHistory(); return }
     const pages = matchHistoryPagesRef.current
     const requested = new Set(pageNumbers)
     for (const pageNumber of requested) {
@@ -395,7 +418,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
       pages.delete(page)
     }
     setMatchHistoryPages(Object.fromEntries(pages))
-  }, [])
+  }, [retryMatchHistory])
 
   useEffect(() => {
     if (!prefetchFirstMatchPage || matchHistoryCatalogState.status !== 'ready') return
@@ -535,13 +558,13 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
         if (isAbortError(error)) return
         setTeamHistoryCache((current) => ({
           ...current,
-          [cacheKey]: { status: 'error', message: error instanceof Error ? error.message : 'Unable to load team history' },
+          [cacheKey]: { status: 'error', message: error instanceof Error ? error.message : 'Unable to load team history', retry: retryTeamHistory },
         }))
       }
     }
     void load()
     return () => controller.abort()
-  }, [effectiveScope, filter, loadTeamHistory, teamHistoryRootState, selectedTeamsKey])
+  }, [effectiveScope, filter, loadTeamHistory, teamHistoryRootState, selectedTeamsKey, retryTeamHistory])
 
   return {
     data,
@@ -699,16 +722,13 @@ function resolveTeamHistoryState(
   effectiveScope: string,
   selectedTeamsKey: string,
 ): TeamHistoryArtifactState {
-  if (rootState.status === 'idle') return { status: 'idle' }
-  if (rootState.status === 'loading') return { status: 'loading' }
-  if (rootState.status === 'missing') return { status: 'missing', message: rootState.message }
-  if (rootState.status === 'error') return { status: 'error', message: rootState.message }
+  if (rootState.status !== 'ready') return rootState
 
   const key = snapshotKey(filter)
   const root = rootState.data
   const cached = cache[`${key}\u0001${selectedTeamsKey}`]
   if (cached?.status === 'ready') return { status: 'ready', data: cached.shard }
-  if (cached) return cached.status === 'loading' ? { status: 'loading' } : { status: cached.status, message: cached.message }
+  if (cached) return cached
   if (!root.scopeIndex[key]) {
     return { status: 'missing', message: `No generated team history exists for ${scopeLabel(effectiveScope)}.` }
   }
@@ -720,10 +740,7 @@ function resolveRegionHistoryState(
   filter: SnapshotFilter,
   effectiveScope: string,
 ): RegionHistoryScopeState {
-  if (state.status === 'idle') return { status: 'idle' }
-  if (state.status === 'loading') return { status: 'loading' }
-  if (state.status === 'missing') return { status: 'missing', message: state.message }
-  if (state.status === 'error') return { status: 'error', message: state.message }
+  if (state.status !== 'ready') return state
   const key = snapshotKey(filter)
   const scoped = state.data.scopes[key]
   if (!scoped) return { status: 'missing', message: `No generated region history exists for ${scopeLabel(effectiveScope)}.` }

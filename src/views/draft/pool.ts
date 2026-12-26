@@ -1,32 +1,13 @@
-import { formatRiotId, type PersonalHistory, type Platform } from '../../domains/champions/personal'
+import { formatRiotId, type PersonalHistory } from '../../domains/champions/personal'
 import { ROLES, type Role } from '../../domains/champions/types'
-import { z } from 'zod'
 import type { DraftBoardState } from '../../domains/coach/types'
-import { activeHistory, coachMatches, readDraft } from '../pool/storage'
+import { activeHistory, coachMatches, hasSavedPool, poolKey, readChampionPool, readDraft, saveChampionPool, type ChampionPool } from '../pool/storage'
 
-const selectedIds = z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length)
 const DAY_MS = 86_400_000
 const RECENT_WINDOW_MS = 30 * DAY_MS
 
 type Pool = DraftBoardState['pool']
 type PoolEntry = Pool[number]
-
-function readSavedIds(storageKey: string): number[] | undefined {
-  try {
-    return selectedIds.safeParse(JSON.parse(localStorage.getItem(storageKey) ?? 'null')).data
-  } catch {
-    return undefined
-  }
-}
-
-function saveIds(storageKey: string, pool: Pool): boolean {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(pool.map(row => row.championId)))
-    return true
-  } catch {
-    return false
-  }
-}
 
 export function primaryRoleOf(history?: PersonalHistory): Role | undefined {
   const counts = new Map<Role, { games: number; latest: number }>()
@@ -88,18 +69,12 @@ function roleGameStats(history: PersonalHistory | undefined, role: Role): Map<nu
   return out
 }
 
-export function profilePool(history = activeHistory()) {
-  const profile = readDraft()
+export function profilePool(history = activeHistory(), profile = readDraft()) {
   const account = history ? formatRiotId(history.account) : profile?.riotId
-  const platform: Platform | undefined = history?.account.platform ?? profile?.platform
-  const queue = history?.queue ?? profile?.queue ?? 'Solo'
-  const key = JSON.stringify(['coach.pool', platform, account, queue])
-  const roleKey = (role: Role) => JSON.stringify(['coach.pool', platform, account, queue, role])
-  const stats = gameCounts(history)
-  const ids = readSavedIds(key)
-  const entry = (championId: number) => stats.get(championId) ?? { championId, games: 0, wins: 0 }
+  const key = poolKey(history, profile)
   const primaryRole = primaryRoleOf(history)
   const soloGames = (history?.matches ?? []).filter(m => (m.queueId ?? 420) === 420).length
+  const personalMatches = coachMatches(history)
   const roleStatsCache = new Map<Role, Map<number, PoolEntry>>()
   const getRoleStats = (role: Role) => {
     let map = roleStatsCache.get(role)
@@ -109,43 +84,33 @@ export function profilePool(history = activeHistory()) {
     }
     return map
   }
+  /** Games in another role or in Flex say nothing about this role, so they count as none. */
   const roleEntry = (role: Role, championId: number): PoolEntry =>
-    getRoleStats(role).get(championId) ?? entry(championId)
-  const rolePool = (role: Role): Pool => {
-    const savedRoleIds = readSavedIds(roleKey(role))
-    if (savedRoleIds) return savedRoleIds.map(id => roleEntry(role, id))
-    if (ids) return ids.map(id => roleEntry(role, id))
-    const byRole = [...getRoleStats(role).values()].sort((a, b) => b.games - a.games || b.wins - a.wins || a.championId - b.championId)
-    return byRole
-  }
+    getRoleStats(role).get(championId) ?? { championId, games: 0, wins: 0 }
+  const played = (role: Role) => [...getRoleStats(role).values()]
+    .sort((a, b) => b.games - a.games || b.wins - a.wins || a.championId - b.championId)
+  /** The whole pool, the same in My pool and in Draft. Without a saved one it is every champion played in Solo. */
+  const champions = (): ChampionPool => readChampionPool(key, role => played(role).map(row => row.championId))
   return {
+    key,
     account,
-    platform,
-    fetchedAt: history?.fetchedAt,
     soloGames,
     primaryRole,
-    entry,
-    roleEntry,
-    rolePool,
-    personalMatches: coachMatches(history),
-    pool: (ids ?? [...stats.keys()]).map(entry),
-    save(pool: Pool) {
-      return saveIds(key, pool)
+    champions,
+    /**
+     * What the adviser gets for one role, each champion with its record there. A chosen pool counts in
+     * every role; one that only comes from the games counts where it was played. An emptied pool sends no
+     * games either, or the adviser would take its pool from them again.
+     */
+    forRole(role: Role, edited?: ChampionPool): Pick<DraftBoardState, 'pool' | 'personalMatches'> {
+      const chosen = edited ?? (hasSavedPool(key) ? champions() : undefined)
+      return {
+        pool: chosen ? chosen.map(row => roleEntry(role, row.championId)) : played(role),
+        personalMatches: chosen && !chosen.length ? undefined : personalMatches,
+      }
     },
-    saveForRole(role: Role, pool: Pool) {
-      return saveIds(roleKey(role), pool)
+    save(pool: ChampionPool) {
+      return saveChampionPool(key, pool)
     },
   }
-}
-
-function gameCounts(history?: PersonalHistory) {
-  const stats = new Map<number, PoolEntry>()
-  for (const match of history?.matches ?? []) {
-    const { championId, won } = match.participants[match.selfIndex]
-    const row = stats.get(championId) ?? { championId, games: 0, wins: 0 }
-    row.games++
-    if (won) row.wins++
-    stats.set(championId, row)
-  }
-  return stats
 }

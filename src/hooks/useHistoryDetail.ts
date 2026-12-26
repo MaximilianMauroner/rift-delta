@@ -18,8 +18,9 @@ export function useHistoryDetail(key: string) {
 
   const close = useCallback(() => {
     if (value === null) return
-    if (backToOpener()) return
-    writeAddress(addressWithParam(key, null), 'replace')
+    const closed = addressWithParam(key, null)
+    if (backToOpener({ closed })) return
+    writeAddress(closed, 'replace')
     setValue(null)
   }, [key, value])
 

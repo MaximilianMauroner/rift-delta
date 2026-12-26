@@ -67,8 +67,9 @@ export function useTeamDetailAddress(
 
   function close() {
     if (detail.kind !== 'open') return
-    if (backToOpener({ preserveBoardFilters: true })) return
-    writeAddress(addressWithParam('teamDetail', null), 'replace')
+    const closed = addressWithParam('teamDetail', null)
+    if (backToOpener({ preserveBoardFilters: true, closed })) return
+    writeAddress(closed, 'replace')
     setModel((current) => ({ ...current, detail: { kind: 'closed' } }))
   }
 

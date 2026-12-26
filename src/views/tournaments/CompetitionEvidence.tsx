@@ -4,7 +4,8 @@ import { useMemo, useState } from 'react'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ForecastArtifacts } from '../../browser/tournaments/resources'
-import type { TournamentEvent, TournamentFeed } from '../../domains/tournaments/read'
+import { formatTournamentTime, type TournamentEvent, type TournamentFeed } from '../../domains/tournaments/read'
+import { formatDate } from '../../shared/display'
 import { forecastAccuracy, matchImportance, scheduleDifficulty, type ConditionalFixture } from './competitionEvidenceModel'
 
 function percent(value: number | null) { return value === null ? '—' : (100 * value).toFixed(1) + '%' }
@@ -54,7 +55,7 @@ function PublishedLeverage({ event, snapshotId, now }: { event: TournamentEvent;
   </details>
 }
 
-export function CompetitionEvidence({ event, forecasts, source, now }: { now: number; event: TournamentEvent; forecasts: ForecastArtifacts; source: TournamentFeed['source'] }) {
+export function CompetitionEvidence({ event, forecasts, source, now, timezone }: { now: number; timezone: string; event: TournamentEvent; forecasts: ForecastArtifacts; source: TournamentFeed['source'] }) {
   const { basis, ledger } = forecasts
   const schedule = useMemo(() => scheduleDifficulty(event.series, basis, source), [event, basis, source])
   const accuracy = useMemo(() => forecastAccuracy(event.series, ledger, source), [event, ledger, source])
@@ -62,7 +63,7 @@ export function CompetitionEvidence({ event, forecasts, source, now }: { now: nu
     <details className="min-w-0 py-3">
       <SectionSummary>Schedule difficulty · Reference-team standardized</SectionSummary>
       {schedule?.length && basis ? <>
-        <p className="my-2 text-xs text-muted">Higher is harder. Mean chance each opponent beats the same team with average published Power and uncertainty. Neutral side, scheduled format, current ratings through {basis.ratingDataAsOf.slice(0, 10)} · {basis.model.version}. Counts show covered series.</p>
+        <p className="my-2 text-xs text-muted">Higher is harder. Mean chance each opponent beats the same team with average published Power and uncertainty. Neutral side, scheduled format, current ratings through {formatDate(basis.ratingDataAsOf.slice(0, 10))} · {basis.model.version}. Counts show covered series.</p>
         <Table>
           <TableHeader><TableRow><TableHead>Team</TableHead><TableHead>Completed</TableHead><TableHead>Remaining</TableHead><TableHead>Unrated</TableHead></TableRow></TableHeader>
           <TableBody>{schedule.map((row, i) => <TableRow key={i}>
@@ -84,7 +85,7 @@ export function CompetitionEvidence({ event, forecasts, source, now }: { now: nu
           {[...new Set(row.missing)].map(reason => <p className="text-xs text-muted" key={reason}>{reason}</p>)}
           {!!row.forecasts.length && <details><TextSummary>Published receipts</TextSummary>
             {row.forecasts.map(({ receipt, p, result }) => <p className="py-1 text-xs" key={receipt.receiptKey}>
-              {receipt.teams[0].name} vs {receipt.teams[1].name} · {percent(p)} for {receipt.teams[0].name} · {receipt.teams[1 - result].name} won · {receipt.publishedAt} · {receipt.modelVersion}
+              {receipt.teams[0].name} vs {receipt.teams[1].name} · {percent(p)} for {receipt.teams[0].name} · {receipt.teams[1 - result].name} won · {formatTournamentTime(receipt.publishedAt, timezone)} · {receipt.modelVersion}
             </p>)}
           </details>}
         </section>) : <p>No completed series with confirmed winners in this window.</p>}

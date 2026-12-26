@@ -7,8 +7,9 @@
 /* The role switch is the shared Segmented row; the game count rides along, quieter. */
 .setup-roles { flex: 0 1 auto; }
 /* Filled on phones, but a tab never narrows below its label: at large text
-   sizes the row scrolls sideways instead of overlapping. */
+   sizes the row scrolls sideways there, and wraps on wider screens. */
 .setup-roles > .segmented-item { min-width: max-content; }
+@media (min-width: 40em) { .setup-roles { flex-wrap: wrap; } }
 .setup-roles small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
 .setup-roles [aria-pressed=true] small { color: inherit; }
 select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(--type-xs); }
@@ -120,8 +121,19 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .setup-roles small { font-size: var(--type-2xs); }
   .setup-recipe, .setup-inspect { overflow-wrap: anywhere; }
 }
+/* Two columns of four rune figures: an even split keeps the percentages apart. */
+@container setup (min-width: 43.75rem) and (max-width: 53rem) {
+  .setup-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup .setup-tree { padding-inline: 8px; }
+  .setup-later .setup-choice { flex-basis: 2rem; }
+}
+/* Four rune figures side by side need the full width here. */
+@container setup (max-width: 20rem) {
+  .setup-runes { grid-template-columns: minmax(0, 1fr); }
+}
 
-.setup-choices .setup-choice[data-empty] { opacity: .4; align-content: start; }
+.setup-choices .setup-choice[data-empty] { align-content: start; color: var(--muted); }
+.setup-choice[data-empty] .setup-icon { opacity: .4; }
 .setup-choices .setup-choice[data-empty]:hover { background: transparent; }
 .setup-builds[data-expanded=false] button:nth-child(n+5):not([aria-pressed=true]) { display: none; }
 .setup-builds[data-expanded=false]:has(button:nth-child(n+5)[aria-pressed=true]) button:nth-child(4) { display: none; }
@@ -162,9 +174,9 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 }
 .setup-keystones li > span:nth-child(2) { color: var(--text); font-weight: 600; }
 .setup-keystones .setup-icon { border-radius: 50%; }
-.setup-keystones small { display: block; font-size: var(--type-2xs); }
+.setup-keystones small { display: block; font-size: var(--type-2xs); font-weight: 400; }
 .setup-keystones li > span:nth-child(3) { font-size: var(--type-caption); }
-.setup-keystones li > span:last-child { text-align: right; min-width: 6.25rem; }
+.setup-keystones li > span:last-child { text-align: right; min-width: 6.25rem; font-size: var(--type-sm); font-weight: 600; }
 .setup-keystones li:not([data-tone=uncertain]) > span:last-child { font-weight: 700; }
 @container setup (max-width: 43.75rem) {
   .setup-keystones h3, .setup-keystones p { display: block; margin: 0 4px; }
@@ -175,6 +187,10 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .setup-keystones li > span:nth-child(3) { font-size: var(--type-2xs); }
   .setup-keystones li > span:last-child { min-width: 5.875rem; }
   .setup-keystones li + li { border-top: 1px solid var(--line); border-radius: 0; }
+}
+@container setup (max-width: 20rem) {
+  .setup-keystones li { column-gap: 6px; }
+  .setup-keystones li > span:last-child { min-width: 0; }
 }
 .setup-table th + th, .setup-table td + td { padding-left: 12px; }
 .setup-matchups h3 { margin-block: 12px 4px; font-size: var(--type-sm); font-weight: 600; }
@@ -195,7 +211,7 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .setup-rune-tables th:first-child { white-space: normal; }
 .setup-rune-tables td:first-child span { align-items: flex-start; }
 
-.setup .md-section-action { display: flex; align-items: center; gap: 12px; }
+.setup .md-section-action { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .build-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); align-items: start; gap: 8px 12px; }
 .build-context label { display: grid; gap: 4px; color: var(--muted); font-size: var(--type-xs); }
 .build-context select { min-width: 0; width: 100%; max-width: none; }
@@ -224,18 +240,24 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .build-timeline .build-choice { display: grid; justify-items: center; }
 .build-timeline .build-pick .build-choice-icons { flex-wrap: nowrap; }
 .build-timeline .build-pick .build-choice-icons img { width: 2.5rem; height: 2.5rem; min-width: 0; flex-shrink: 1; object-fit: contain; }
-.build-pick[data-changed=true] { box-shadow: var(--focus-box); }
+/* Picks without a card of their own keep the outline clear of their icons and text. */
+.build-pick[data-changed=true] { outline: var(--focus-outline); outline-offset: 6px; margin-bottom: 6px; border-radius: var(--r-xs); }
+.build-path .build-pick[data-changed=true] { margin-top: 6px; }
+.build-timeline .build-pick[data-changed=true] { outline-offset: -1px; margin: 0; border-radius: var(--r-md); }
 .build-path { display: grid; gap: 8px; margin-top: 12px; }
-.build-swaps { display: flex; flex-wrap: wrap; align-content: start; gap: 6px; min-width: 0; }
-.build-timeline .build-swaps { display: grid; }
-.build-chip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--control-h-sm); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-variant-numeric: tabular-nums; }
+.build-swaps { display: flex; flex-wrap: wrap; align-items: center; align-content: start; gap: 6px; min-width: 0; }
+.build-timeline .build-swaps { display: grid; grid-template-columns: minmax(0, 1fr); }
+.build-chip { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; min-width: 0; max-width: 100%; min-height: var(--control-h-sm); padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-variant-numeric: tabular-nums; }
 .build-chip:is(:hover, :focus-visible) { background: var(--active); color: var(--text); }
 .build-chip[aria-pressed=true] { border-color: var(--curve); background: var(--active); color: var(--text); }
 .build-chip small { display: block; font-size: var(--type-2xs); }
-.build-chip .build-choice-icons { flex-wrap: nowrap; }
-.build-chip .build-choice-icons img { width: 1.5rem; height: 1.5rem; }
+/* A set too wide for its column puts the share below it, and then narrows its icons. */
+.build-chip :is(.build-choice, .build-choice-icons) { flex-wrap: nowrap; min-width: 0; }
+.build-chip .build-choice-icons img { width: 1.5rem; height: 1.5rem; min-width: 0; flex-shrink: 1; object-fit: cover; }
 .build-chip .build-choice-icons[data-kind=rune] img + img, .build-chip .build-choice-icons[data-kind=item]:has(img:nth-child(3)) img + img { margin-left: -12px; }
-.build-swaps select { min-width: 0; width: 100%; max-width: 9rem; height: var(--control-h-sm); padding-block: 0; background: transparent; color: var(--muted); font-size: var(--type-xs); }
+/* The width belongs to the box around the select, which also places its arrow. */
+.build-swaps > span:has(select) { max-width: 9rem; }
+.build-swaps select { min-width: 0; width: 100%; max-width: none; height: var(--control-h-sm); padding-block: 0; background: transparent; color: var(--muted); font-size: var(--type-xs); }
 .build-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); align-items: start; gap: 8px 12px; }
 .build-context label { display: grid; gap: 4px; color: var(--muted); font-size: var(--type-xs); }
 .build-context select { min-width: 0; width: 100%; max-width: none; }
@@ -249,7 +271,12 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .build-choice-icons:is([data-kind=rune], [data-kind=shard]) img { border-radius: 50%; }
 .build-choice-icons[data-kind=shard] img { width: 1.375rem; height: 1.375rem; padding: 2px; }
 .build-choice-name { font-weight: 600; }
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .build-chip { min-height: var(--touch-target); }
+}
 @container setup (max-width: 38rem) {
+  .build-pick[data-changed=true] { outline-offset: 4px; }
+  .build-timeline .build-pick[data-changed=true] { outline-offset: -1px; }
   .build-loadout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .build-loadout > [data-slot-kind=runes] { grid-column: 1 / -1; }
   .build-timeline .build-chip { flex-direction: column; gap: 4px; }
@@ -260,13 +287,20 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .build-timeline { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .build-timeline > li { display: grid; grid-row: auto; grid-template: auto auto / 3.5rem minmax(0, 1fr); }
   .build-timeline .build-step { grid-row: span 2; padding: 0; text-align: left; }
-  .build-timeline .build-step::before { inset: 24px auto -16px 5px; width: 2px; height: auto; }
+  .build-timeline .build-step::before { inset: 1.5rem auto -16px 5px; width: 2px; height: auto; }
   .build-timeline > li:first-child .build-step::before { left: 5px; }
   .build-timeline > li:last-child .build-step::before { right: auto; bottom: 0; }
-  .build-timeline .build-step::after { top: 24px; bottom: auto; left: 0; }
+  .build-timeline .build-step::after { top: 1.5rem; bottom: auto; left: 0; }
   .build-timeline .build-pick { padding: 12px; text-align: left; }
   .build-timeline .build-choice { display: inline-flex; }
   .build-timeline .build-swaps { display: flex; }
   .build-timeline .build-chip { flex-direction: row; }
   .build-loadout > [data-slot-kind=runes] { grid-column: auto; }
+}
+/* Large text on a phone: the verdict and the numbers go under the keystone's name, and the core build stacks. */
+@container setup (max-width: 14rem) {
+  .setup-core { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setup-core > :first-child { grid-column: 1 / -1; }
+  .setup-keystones li { grid-template-columns: auto minmax(0, 1fr); }
+  .setup-keystones li > span:nth-child(n+3) { grid-column: 2; min-width: 0; text-align: left; }
 }

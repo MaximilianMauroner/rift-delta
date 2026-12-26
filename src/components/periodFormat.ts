@@ -2,7 +2,7 @@ export function periodLabel(value: string) {
   return value === '7d' ? 'Last 7 days' : value === '30d' ? 'Last 30 days' : 'Patch ' + value
 }
 
-const date = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const date = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 export function shortDate(value: string) {
   return date.format(new Date(value))
 }
