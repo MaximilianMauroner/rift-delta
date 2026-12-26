@@ -30,10 +30,11 @@ Lessons encoded here:
   `pipeline --colab-bundle` wrote, before a session starts. Before setup the VM must pass the
   same check, also when attaching without --bundle: it then uses the record on the VM.
 * Cost: `colab stop -s <session>` runs on success, on any error and on SIGINT, SIGTERM or
-  SIGHUP (try/finally plus signal handlers). --keep-session disables this. A session that holds
-  a finished stage without a verified download in --out is never stopped. It keeps billing, and
-  the last lines say so and give the command that stops it. Attaching without --resume refuses
-  to launch such a stage again, because that deletes its result.
+  SIGHUP (try/finally plus signal handlers). --keep-session disables this. There is one more
+  exception. A session that the runner attached to or launched a stage on is stopped only after
+  the VM has just confirmed that every finished stage has a verified download in --out. If one
+  has not, or the VM does not answer, the session keeps billing, and the last line gives the
+  command that stops it.
 
 Colab CLI assumptions (checked against colab 0.8.1 on this machine; override with --colab):
 `colab new -s NAME --gpu GPU [--high-mem]`, `colab stop -s NAME`, `colab exec -s NAME
@@ -156,7 +157,7 @@ DEFAULT_PLAN = {
 }
 
 
-RUNNING = ("running", None)
+RUNNING, ABSENT = ("running", None), ("absent", None)
 
 
 class Interrupted(Exception):
@@ -318,10 +319,8 @@ class Runner:
         self.started = False
         self.stopped = False
         self.heartbeat = None
-        # Stages the VM may have finished that --out does not hold. A name leaves this set only
-        # when its download is verified, or while the stage is `awaited` instead.
-        self.unsaved = set()
-        self.awaited = None  # The stage at work. `stop_session` asks once more how it ended.
+        self.in_use = args.attach  # Or a launch was tried: the VM may hold results.
+        self.leave = False
         self.ending = "no session was opened"
         if args.attach:  # Until `run` attaches.
             self.ending = f"session {args.session} was not touched; if it still runs, it is billing"
@@ -388,13 +387,13 @@ class Runner:
     def show(self, text):
         print(text, flush=True) if self.dry else log("$ " + text)
 
-    def call(self, argv, *, check=True, capture=False, stdin=None, timeout=None, quiet=False):
+    def call(self, argv, *, check=True, capture=False, stdin=None, timeout=None, quiet=False, retry=True):
         if not quiet:
             self.show(shlex.join(argv) + (f" < {stdin}" if stdin else ""))
         if self.dry:
             return subprocess.CompletedProcess(argv, 0, "", "")
         is_ssh = len(argv) >= 2 and argv[0] == self.args.colab and argv[1] == "ssh"
-        attempts = 3 if is_ssh and stdin is None else 1
+        attempts = 3 if is_ssh and stdin is None and retry else 1
         for attempt in range(attempts):
             with open(stdin or os.devnull, "rb") as source:
                 result = subprocess.run(
@@ -407,7 +406,7 @@ class Runner:
                 break
             if is_ssh and result.returncode == 255:
                 log("colab ssh exited 255; retrying after tunnel teardown")
-                time.sleep(5 * (attempt + 1))
+                time.sleep(min(5 * (attempt + 1), self.args.poll_s))
                 continue
             break
         if check and result.returncode:
@@ -437,7 +436,7 @@ class Runner:
                 first.wait()
         if any(codes):
             raise StageFailed(f"transfer failed with exit codes {codes}")
-        time.sleep(3)
+        time.sleep(min(3, self.args.poll_s))
 
     def stream_to_file(self, argv, path):
         self.show(f"{shlex.join(argv)} > {shlex.quote(str(path))}")
@@ -451,6 +450,11 @@ class Runner:
     # Steps --------------------------------------------------------------------------------
 
     def start_session(self):
+        # Holds from here on, until a stop is confirmed.
+        self.ending = (
+            f"session {self.args.session} is still running and billing; stop it with: "
+            + shlex.join(self.colab("stop"))
+        )
         if self.args.attach:
             log(f"attaching to existing session {self.args.session}")
             self.started = True
@@ -514,13 +518,18 @@ class Runner:
         return self.out / f"{stage['name']}.tar.gz.sha256"
 
     def downloaded(self, stage):
-        path, digest = self.tarball(stage), self.digest_path(stage)
-        if not (path.exists() and digest.exists()):
+        """Whether --out holds a verified copy. A digest that is missing, empty or unreadable means
+        no; it never raises."""
+        path = self.tarball(stage)
+        try:
+            if sha256(path) == self.digest_path(stage).read_text().split()[0]:
+                return True
+        except FileNotFoundError:
             return False
-        if sha256(path) != digest.read_text().split()[0]:
-            log(f"{path.name} fails its digest; it will be fetched again")
-            return False
-        return True
+        except (OSError, ValueError, IndexError):
+            pass
+        log(f"{path.name} fails its digest; it does not count as downloaded")
+        return False
 
     def restore(self, stage):
         """Stream a previously downloaded stage back to a VM that lacks its outputs."""
@@ -536,54 +545,89 @@ class Runner:
             if subprocess.run(consumer, stdin=source, check=False).returncode:
                 raise StageFailed(f"could not restore {stage['name']} outputs")
 
-    def status(self, name):
-        """One of ("exit", code), ("running", None) or ("absent", None); None if the poll failed."""
-        exit_file = shlex.quote(f".runner/{name}.exit")
-        pid_file = shlex.quote(f".runner/{name}.pid")
-        line = (
-            f"cd {shlex.quote(self.root)} 2>/dev/null || {{ echo ABSENT; exit 0; }}; "
-            f"if [ -f {exit_file} ]; then echo EXIT $(cat {exit_file}); "
-            f'elif [ -f {pid_file} ] && kill -0 "$(cat {pid_file})" 2>/dev/null; '
-            "then echo RUNNING; else echo ABSENT; fi"
-        )
+    def states(self, names):
+        """{name: ("exit", code), RUNNING or ABSENT} as the VM reports it now; None if it gave no
+        full answer."""
+        tests = []
+        for name in names:
+            exit_file, pid_file = (shlex.quote(f".runner/{name}.{x}") for x in ("exit", "pid"))
+            tests.append(
+                f"if [ -f {exit_file} ]; then echo EXIT $(cat {exit_file}); "
+                f'elif [ -f {pid_file} ] && kill -0 "$(cat {pid_file})" 2>/dev/null; '
+                "then echo RUNNING; else echo ABSENT; fi"
+            )
+        line = f"cd {shlex.quote(self.root)} 2>/dev/null || {{ echo NOTHING; exit 0; }}; "
         try:
             result = self.call(
-                self.ssh(line), check=False, capture=True, timeout=self.args.poll_timeout
+                self.ssh(line + "; ".join(tests)),
+                check=False,
+                capture=True,
+                timeout=self.args.poll_timeout,
             )
         except subprocess.TimeoutExpired:
             return None
-        if self.dry:
-            return ("exit", 0)
-        words = result.stdout.split()
-        if result.returncode or not words:
+        lines = [x.split() for x in result.stdout.splitlines()]
+        if result.returncode == 0 and lines == [["NOTHING"]]:
+            return dict.fromkeys(names, ABSENT)
+        if result.returncode or len(lines) != len(names):
             return None
-        if words[0] == "EXIT" and len(words) > 1:
-            return ("exit", int(words[1]))
-        return RUNNING if words[0] == "RUNNING" else ("absent", None)
+        found = {}
+        for name, words in zip(names, lines):
+            if words in (["RUNNING"], ["ABSENT"]):
+                found[name] = (words[0].lower(), None)
+            elif len(words) == 2 and words[0] == "EXIT" and words[1].isdigit():
+                found[name] = ("exit", int(words[1]))
+            else:
+                return None
+        return found
+
+    def ask(self, names, tries, pause=None):
+        """`states`, asked again while the VM does not answer."""
+        for failures in range(1, tries + 1):
+            found = self.states(names)
+            if found is not None:
+                return found
+            log(f"no answer from the VM ({failures}/{tries})")
+            if failures < tries:
+                time.sleep(pause or self.args.poll_s)
+        raise StageFailed("lost contact with the session")
 
     def launch(self, stage):
+        """Start a stage exactly once, also when the answer of the VM gets lost."""
         name = stage["name"]
         runner_dir = ".runner"
+        if not self.dry:
+            self.in_use = True
+            self.digest_path(stage).unlink(missing_ok=True)  # It belongs to an earlier result.
+            self.record(name, "launching")
         body = (
             f"{stage_script(self.plan, stage, self.root)}; "
             f"echo $? > {runner_dir}/{name}.exit.tmp && "
             f"mv {runner_dir}/{name}.exit.tmp {runner_dir}/{name}.exit"
         )
+        # First and separately: after this, whatever the VM reports comes from the launch below.
+        old = " ".join(f"{runner_dir}/{name}.{x}" for x in ("exit", "pid", "once"))
+        self.call(self.ssh(self.in_root(f"mkdir -p {runner_dir} && rm -rf {old}")))
         line = self.in_root(
-            f"mkdir -p {runner_dir} && rm -f {runner_dir}/{name}.exit && "
+            f"mkdir {runner_dir}/{name}.once && "  # Fails for a second launch.
             f"(setsid nohup bash -c {shlex.quote(body)} > {runner_dir}/{name}.log 2>&1 "
             f"< /dev/null & echo $! > {runner_dir}/{name}.pid)"
         )
-        self.call(self.ssh(line))
+        for _ in range(3):
+            if self.call(self.ssh(line), check=False, retry=False).returncode == 0:
+                return
+            log(f"{name}: the launch was not confirmed; asking the VM")
+            if self.ask([name], self.args.max_poll_failures)[name] != ABSENT:
+                return
+            time.sleep(min(5, self.args.poll_s))
+        raise StageFailed(f"{name} could not be launched")
 
     def wait(self, stage):
         name = stage["name"]
-        self.unsaved.discard(name)
-        self.awaited = name
         failures, began = 0, time.monotonic()
         absent = 0
         while True:
-            state = self.status(name)
+            state = self.states([name])
             if state is None:
                 failures += 1
                 log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
@@ -591,15 +635,13 @@ class Runner:
                     raise StageFailed(f"{name}: lost contact with the session")
             else:
                 failures = 0
-                kind, code = state
+                kind, code = state[name]
                 if kind == "exit":
-                    self.awaited = None
                     if code:
                         self.call(
                             self.ssh(self.in_root(f"tail -n 60 .runner/{name}.log")), check=False
                         )
                         raise StageFailed(f"{name} exited {code}")
-                    self.unsaved.add(name)
                     return
                 absent = absent + 1 if kind == "absent" else 0
                 if absent >= 2:
@@ -613,20 +655,20 @@ class Runner:
         """Save what an attached VM already finished. Returns the stages left to launch.
 
         This comes before every check, upload and setup line: none of them is needed to download
-        a result, and a failed one ends the session. Without --resume nothing is downloaded, and a
-        requested stage that is at work or finished but not saved ends the run here."""
+        a result. Without --resume nothing is downloaded, and a requested stage that is at work or
+        finished but not saved ends the run here."""
         if self.dry:
             if self.args.resume:
                 self.show("download each stage the VM has finished; wait for one still running")
             return todo
-        self.unsaved = {s["name"] for s in self.plan["stages"] if not self.downloaded(s)}
-        states = {name: self.known_status(name) for name in sorted(self.unsaved)}
-        self.unsaved = {n for n, state in states.items() if state in (("exit", 0), RUNNING)}
+        states = self.ask([s["name"] for s in todo], self.args.max_poll_failures)
         if not self.args.resume:
-            for name in (s["name"] for s in todo):
-                if states.get(name) == RUNNING:
+            for stage in todo:
+                name = stage["name"]
+                if states[name] == RUNNING:
+                    self.leave = True
                     raise StageFailed(f"{name} still runs there; pass --resume to await it")
-                if name in self.unsaved:
+                if states[name] == ("exit", 0) and not self.downloaded(stage):
                     raise StageFailed(
                         f"{name} is finished there, and running it again would delete the only copy. "
                         "Pass --resume to download it. To run it again on purpose, use a new session "
@@ -646,23 +688,11 @@ class Runner:
                 todo = [s for s in todo if s is not stage]
         return todo
 
-    def known_status(self, name):
-        """`status`, asked again while the VM does not answer."""
-        for failures in range(1, self.args.max_poll_failures + 1):
-            state = self.status(name)
-            if state is not None:
-                return state
-            log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
-            time.sleep(self.args.poll_s)
-        raise StageFailed(f"{name}: lost contact with the session")
-
     def run_stage(self, stage):
         name = stage["name"]
         log(f"{name}: launching")
+        self.launch(stage)
         self.record(name, "running")
-        self.launch(stage)  # Deletes an earlier result, which is saved: see `fetch_finished`.
-        if not self.dry:  # And an older download no longer stands for this stage.
-            self.digest_path(stage).unlink(missing_ok=True)
         if self.dry:
             self.show(
                 f"every {self.args.poll_s:g}s until .runner/{name}.exit exists: "
@@ -694,8 +724,10 @@ class Runner:
                     raise StageFailed(f"{stage['name']}: download failed: {error}") from error
                 time.sleep(min(30, self.args.poll_s))
         os.replace(part, path)
-        self.digest_path(stage).write_text(f"{sha256(path)}  {path.name}\n")
-        self.unsaved.discard(stage["name"])
+        digest = self.digest_path(stage)
+        new = digest.with_name(digest.name + ".tmp")
+        new.write_text(f"{sha256(path)}  {path.name}\n")
+        os.replace(new, digest)
         self.record(stage["name"], "downloaded")
         log(f"{stage['name']}: saved {path} ({path.stat().st_size} bytes)")
 
@@ -706,21 +738,32 @@ class Runner:
         state[name] = {"status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
         self.state_path.write_text(json.dumps(state, indent=2) + "\n")
 
+    def results_at_risk(self, tries=3):
+        """Finished stages of the plan that exist only on the VM, as it reports them now. Raises if
+        it does not answer. Nothing else decides whether a session may be stopped."""
+        names = [s["name"] for s in self.plan["stages"]]
+        states = self.ask(names, tries, min(10, self.args.poll_s))
+        return [
+            s["name"]
+            for s in self.plan["stages"]
+            if states[s["name"]] == ("exit", 0) and not self.downloaded(s)
+        ]
+
     def stop_session(self):
         if self.stopped or not self.started:
             return
         self.stopped = True
-        # Since the last poll it may have finished. No answer counts as finished.
-        if self.awaited and self.status(self.awaited) in (("exit", 0), None):
-            self.unsaved.add(self.awaited)
-        session, stop = self.args.session, shlex.join(self.colab("stop"))
-        if self.unsaved and not self.dry:
-            names = ", ".join(sorted(self.unsaved))
-            log(f"session {session} may hold work that is not in {self.out}: {names}")
-            log("fetch it with --attach --resume, before Colab reclaims the idle session")
-        if self.args.keep_session or (self.unsaved and not self.dry):
-            self.ending = f"session {session} is still running and billing; stop it with: {stop}"
+        if self.args.keep_session or self.leave:
             return
+        if self.in_use and not self.dry:
+            try:
+                risk = ", ".join(self.results_at_risk())
+            except Exception as error:  # Whatever went wrong, the results are not confirmed.
+                risk = f"unknown, because the check failed: {error}"
+            if risk:
+                log(f"finished stages that are not saved in {self.out}: {risk}")
+                log("fetch them with --attach --resume, before Colab reclaims the idle session")
+                return
         for attempt in range(3):
             try:
                 if self.call(self.colab("stop"), check=False, timeout=120).returncode == 0:
@@ -728,10 +771,7 @@ class Runner:
                     return
             except (subprocess.TimeoutExpired, OSError) as error:
                 log(f"colab stop failed: {error}")
-        self.ending = (
-            f"WARNING: could not confirm that session {session} stopped, so it may still be "
-            f"billing; stop it with: {stop}"
-        )
+        self.ending = f"WARNING: colab stop failed, so probably {self.ending}"
 
     # Driver -------------------------------------------------------------------------------
 
