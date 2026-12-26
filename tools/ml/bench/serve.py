@@ -8,6 +8,7 @@ On private Colab, run PYTHONPATH=tools/ml python tools/ml/bench/serve.py [--mode
 """
 
 import argparse
+from collections import Counter
 import json
 import os
 import socket
@@ -150,18 +151,27 @@ def run(kind, root, cases, warmup, repeat):
             first = time.perf_counter()
             response = client.request(method, route, json=body)
             cold = 1000 * (time.perf_counter() - first)
-            assert response.status_code == 200, (name, response.status_code, response.text[:200])
+            if response.status_code != 200:
+                raise RuntimeError(f"{name} cold request returned HTTP {response.status_code}")
             for _ in range(warmup - 1):
-                client.request(method, route, json=body)
+                response = client.request(method, route, json=body)
+                if response.status_code != 200:
+                    raise RuntimeError(f"{name} warmup returned HTTP {response.status_code}")
             times = []
+            failures = Counter()
             for _ in range(repeat):
                 t = time.perf_counter()
-                client.request(method, route, json=body)
-                times.append(1000 * (time.perf_counter() - t))
-            p50, p95, p99 = np.percentile(times, [50, 95, 99])
-            result["routes"][name] = dict(
-                cold_ms=round(cold, 2), p50_ms=round(p50, 2), p95_ms=round(p95, 2), p99_ms=round(p99, 2)
-            )
+                response = client.request(method, route, json=body)
+                elapsed = 1000 * (time.perf_counter() - t)
+                if response.status_code == 200:
+                    times.append(elapsed)
+                else:
+                    failures[str(response.status_code)] += 1
+            summary = dict(cold_ms=round(cold, 2), samples=len(times), failures=dict(failures))
+            if times:
+                p50, p95, p99 = np.percentile(times, [50, 95, 99])
+                summary.update(p50_ms=round(p50, 2), p95_ms=round(p95, 2), p99_ms=round(p99, 2))
+            result["routes"][name] = summary
             print(kind, name, result["routes"][name], flush=True)
         result["peak_rss_mb"] = round(peak_rss_mb(process.pid), 1)
         return result
