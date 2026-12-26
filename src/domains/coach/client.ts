@@ -167,6 +167,10 @@ function toServerWhatIf(change: CounterfactualRequest) {
     return { participantId, championId: change.championId, minute: change.second / 60 }
   }
   const itemId = resolveItemId(change.replacement)
+  if (change.itemId === undefined && Object.values(itemNames).filter(name =>
+    name.toLowerCase() === change.item.trim().toLowerCase()).length > 1) {
+    throw new Error('This replay is missing the purchase ID for an item with multiple versions. Reload the match to try again.')
+  }
   const fromId = change.itemId ?? resolveItemId(change.item)
   if (!itemId) {
     throw new Error(`Unknown replacement item: ${change.replacement}`)

@@ -375,3 +375,16 @@ test('a recorded jungle starter retains its purchase ID when another item shares
     assert.deepEqual(reviewed.data.simulation?.change, change)
   }
 })
+
+test('old nested replays never guess a purchase ID from an ambiguous starter name', async () => {
+  const review = previewReview(sample)
+  review.scope = 'C5 · C2 replay'
+  review.ledger = { individual: 0, shared: 0, unexplained: 0 }
+  review.players[0].purchases = [{ second: 60, item: 'Scorchclaw Pup' }]
+  const client = coachClient(async () => Response.json(review))
+  const { data } = await client.review(sample)
+  const { playerId, purchases } = data.players[0]
+  assert.throws(() => toServerReviewRequest({ ...sample, change: {
+    kind: 'item', playerId, ...purchases[0], replacement: 'Long Sword',
+  } }), /purchase ID/)
+})

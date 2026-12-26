@@ -309,6 +309,16 @@ fn observations(rows: &MatchRows, pregame: f64) -> ApiResult<Vec<Observation>> {
     Ok(out)
 }
 
+fn recorded_item(second: i64, id: Option<i64>, name: String) -> Map<String, Value> {
+    let mut item = Map::new();
+    item.insert("second".into(), json!(second));
+    item.insert("item".into(), Value::String(name));
+    if let Some(id) = id {
+        item.insert("itemId".into(), json!(id));
+    }
+    item
+}
+
 /// `ratings.review.review(model, lake, mid, replay, catalog, duo, rows)`.
 pub fn review(
     model: &Ratings,
@@ -370,7 +380,11 @@ pub fn review(
                             .unwrap_or_else(|| "None".into())
                     )
                 });
-                json!({"second": e.timestamp_ms.div_euclid(1000), "item": label})
+                Value::Object(recorded_item(
+                    e.timestamp_ms.div_euclid(1000),
+                    e.item_id,
+                    label,
+                ))
             })
             .collect();
         let mut player = Map::new();
@@ -648,7 +662,7 @@ fn simulation(
                 .ok_or_else(|| invalid("KeyError: item"))
         };
         detail.insert("kind".into(), json!("item"));
-        detail.insert("item".into(), json!(name(old)?));
+        detail.extend(recorded_item(second, Some(old), name(old)?));
         detail.insert("replacement".into(), json!(name(new)?));
         (start, new, Some(item_slot as i64))
     } else {
@@ -802,4 +816,18 @@ pub fn route(app: &App, body: &Value) -> ApiResult<Value> {
         );
     }
     Ok(Value::Object(result))
+}
+
+#[test]
+fn recorded_starters_keep_their_ids() {
+    let purchases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../tests/fixtures/reviewPurchases.json")).unwrap();
+    for purchase in purchases {
+        let id = purchase["itemId"].as_i64().unwrap();
+        let name = purchase["item"].as_str().unwrap();
+        assert_eq!(
+            Value::Object(recorded_item(60, Some(id), name.into())),
+            purchase
+        );
+    }
 }
