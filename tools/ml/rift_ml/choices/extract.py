@@ -8,6 +8,7 @@ from itertools import groupby, pairwise, repeat
 from math import log
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -716,7 +717,8 @@ def shards_dir(path):
 def read_shards(path):
     """`{(role, kind, slot): (file, rows)}` beside ``path``, or None without a complete set.
 
-    The extractor writes both metadata files last, so an interrupted run has neither.
+    The extractor writes both metadata files last, so an interrupted run has neither. Each
+    footer is read too, because a truncated copy still exists under the right name.
     """
     root = shards_dir(path)
     try:
@@ -725,11 +727,11 @@ def read_shards(path):
             (e["role"], e["kind"], int(e["slot"])): (root / e["file"], int(e["rows"]))
             for e in orjson.loads((root / "manifest.json").read_bytes())
         }
+        if any(pq.read_metadata(file).num_rows != rows for file, rows in shards.values()):
+            return None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if sum(rows for _, rows in shards.values()) != total:
-        return None
-    return shards if all(file.is_file() for file, _ in shards.values()) else None
+    return shards if sum(rows for _, rows in shards.values()) == total else None
 
 
 def decision_count(path):
@@ -774,26 +776,36 @@ def extract_native(
 
     With ``sharded``, write one file per (role, kind, slot) to ``shards_dir(out)`` instead.
     The item fits read those, so encoding the same rows again into ``out`` is wasted work.
+    Either form replaces both, and a failed run leaves neither behind.
     """
     exe = native.binary("ml-choices")
     if exe is None:
         raise FileNotFoundError("rift-ml-choices is not built")
+    out = Path(out)
+    partial = out.with_name(out.name + ".partial")
+    # Output left by an earlier run would describe other decisions, and readers prefer shards.
+    out.unlink(missing_ok=True)
+    if shards_dir(out).exists():
+        shutil.rmtree(shards_dir(out))
     with tempfile.TemporaryDirectory(prefix="c3-catalog-") as tmp:
         if catalog is None:
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
         args = [exe, "--lake", lake, "--catalog", catalog]
         if sharded:
-            # A file left by an earlier run would describe other decisions.
-            Path(out).unlink(missing_ok=True)
             args += ["--shards-dir", shards_dir(out)]
         else:
-            args += ["--out", out]
+            args += ["--out", partial]
         if oof_c2:
             args += ["--oof", oof_c2]
         if threads:
             args += ["--threads", threads]
-        subprocess.run([str(a) for a in args], check=True)
-    return Path(out)
+        try:
+            subprocess.run([str(a) for a in args], check=True)
+            if not sharded:
+                partial.replace(out)
+        finally:
+            partial.unlink(missing_ok=True)
+    return out
 
 
 def extract(lake, ddragon, oof_c2=None, *, decisions=None, catalog=None, workers=None):
