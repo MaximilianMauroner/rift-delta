@@ -27,6 +27,7 @@ import { formatCount, formatInt, formatInterval, formatPct, formatShare, formatS
 import { clearExtremes, type ChampionTier } from './ranking'
 import { focusIfLost } from './useChampionFocus'
 import { jumpToSection } from './sectionLanding'
+import { LaneMatchups } from './LaneMatchups'
 import { pairVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
@@ -410,43 +411,9 @@ export function ChampionDetailView({
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
   const minRoleGames = index.meta.thresholds.minRoleGames
-  const lane = roleDetail.enemySupported.filter(cell => cell.otherRole === role)
-  const positive = lane.filter(c => c.shrunkAssociation > 0).sort((a, b) => b.shrunkAssociation - a.shrunkAssociation)
-  const negative = lane.filter(c => c.shrunkAssociation < 0).sort((a, b) => a.shrunkAssociation - b.shrunkAssociation)
-  const thin = roleDetail.enemyInsufficient.filter(c => c.otherRole === role).sort((a, b) => b.distinctGames - a.distinctGames)
-  const opponentRow = (cell: PublishedSupportedCell) => {
-    const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
-    return <button type="button" className="setup-opponent" key={opponent.id}
-      data-verdict={pairVerdict(cell)} onClick={() => onSelectChampion(role, opponent.id)}>
-      <ChampionAvatar champion={opponent} patch={patch} />
-      <span>{opponent.name}<small>{formatCount(cell.distinctGames, 'game')}</small></span>
-      <span>{formatSignedPp(cell.shrunkAssociation)}<small>{formatSignedPpInterval(cell.shrunk95)}</small></span>
-    </button>
-  }
   const side = <div className="ch-side">
     {/* Without builds the full matchup list leads the page, so this summary would repeat it. */}
-    {!rolling && <section className="ch-panel setup-matchups" aria-label="Lane matchups">
-      <SectionHead level={2} title="Lane matchups" />
-      {lane.length > 0 ? <>
-        <p>Win chance vs expected · 95% range{lane.every(cell => cell.evidence === 'unclear') && ' · No matchup shows a clear advantage'}</p>
-        {[positive, negative].map((rows, i) => <div key={i}>
-          <h3>{i ? 'Countered by' : 'Counters'}</h3>
-          {rows.slice(0, 3).map(opponentRow)}
-          {!rows.length && <p>No estimates in this direction.</p>}
-        </div>)}
-      </> : <p>No {ROLE_LABELS[role]} opponent has {minCellGames} games yet, so there is no estimate.</p>}
-      {lane.length < 3 && thin.length > 0 && <div className="setup-thin">
-        <h3>Most faced · low sample</h3>
-        {thin.slice(0, 4).map(cell => {
-          const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
-          return <button type="button" className="setup-opponent" key={opponent.id} onClick={() => onSelectChampion(role, opponent.id)}>
-            <ChampionAvatar champion={opponent} patch={patch} />
-            <span>{opponent.name}</span>
-            <span>{formatCount(cell.distinctGames, 'game')}</span>
-          </button>
-        })}
-      </div>}
-    </section>}
+    {!rolling && <LaneMatchups index={index} roleDetail={roleDetail} onSelectChampion={onSelectChampion} />}
     <div className="ch-panel">
       <GameLengthChart key={detail.championId + activeRole} buckets={roleDetail.durationResults} minimum={minCellGames} />
     </div>
