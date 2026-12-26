@@ -100,6 +100,38 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
     })
   }
 
+  await t.test('switching and unlinking hide previous advice while the next answer loads', async () => {
+    const page = await draft([103])
+    const cards = page.locator('#draft-recommendations')
+    const pick = cards.getByText('Best pool pick', { exact: true })
+    await pick.waitFor()
+    await page.route('**/api/pool/lookup', route => route.fulfill({ json: {
+      type: 'result', history: { ...history, account: { ...account, gameName: 'Second' } },
+    } }))
+    await page.getByRole('button', { name: 'Switch', exact: true }).click()
+    await page.getByPlaceholder('gameName#tagLine').fill('Second#EUW')
+    for (const name of ['Link account', 'Unlink account']) {
+      let release!: () => void
+      const hold = new Promise<void>(resolve => { release = resolve })
+      await page.route('**/api/coach/draft/recommend', async route => {
+        await hold
+        await route.fallback()
+      }, { times: 1 })
+      const pending = page.waitForRequest(r => r.url().endsWith('/draft/recommend'))
+      await page.getByRole('button', { name, exact: true }).click()
+      await pending
+      try {
+        assert.equal(await pick.count(), 0, name)
+        assert.equal(await page.getByText(/Full pick ranking/).count(), 0, name)
+        assert.equal(await cards.getByText('Updating advice…').count(), 1, name)
+      } finally {
+        release()
+      }
+      await pick.waitFor()
+    }
+    await page.close()
+  })
+
   await t.test('a late result cannot replace a newer account selection', async () => {
     const page = await draft([103])
     const selected = { riotId: 'Third#EUW', platform: 'EUW1', queue: 'Solo', games: 100 }

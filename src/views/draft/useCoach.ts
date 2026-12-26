@@ -4,13 +4,13 @@ import { coachClient, ReviewNotFound, type CoachResult } from '../../domains/coa
 export const client = coachClient(fetch)
 
 /** While a new query loads, the last answer stays with `stale` set, so the page keeps its height and the reader's place. */
-export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) => Promise<CoachResult<T>>) {
-  const [response, setResponse] = useState<{ query: Q, result?: CoachResult<T>, error?: string, missingAt?: string }>()
+export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) => Promise<CoachResult<T>>, owner?: object) {
+  const [response, setResponse] = useState<{ query: Q, owner?: object, result?: CoachResult<T>, error?: string, missingAt?: string }>()
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     void load(query, signal).then(result => {
-      if (!signal.aborted) setResponse({ query, result })
+      if (!signal.aborted) setResponse({ query, owner, result })
     }).catch(error => {
       if (!signal.aborted) setResponse({
         query,
@@ -19,7 +19,7 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
       })
     })
     return () => controller.abort()
-  }, [load, query])
+  }, [load, owner, query])
   const generation = response?.query === query ? response?.result?.reviewGeneration ?? response?.missingAt : undefined
   useEffect(() => {
     if (!generation || typeof document === 'undefined') return
@@ -35,7 +35,7 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
           // Keep the last live answer through transient failures or another
           // switch. Never replace a live review with an offline preview.
           if (result.source === 'Live model' && result.reviewGeneration && result.reviewGeneration !== current) {
-            setResponse({ query, result })
+            setResponse({ query, owner, result })
             return
           }
         }
@@ -68,9 +68,9 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
       document.removeEventListener('visibilitychange', visibilityChanged)
       stop()
     }
-  }, [generation, load, query])
+  }, [generation, load, owner, query])
   if (response?.query === query) return { ...response, stale: false }
-  return response?.result ? { ...response, stale: true } : undefined
+  return response?.result && response.owner === owner ? { ...response, stale: true } : undefined
 }
 
 export const percent = (value: number) => +(value * 100).toFixed(1) + '%'

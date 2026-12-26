@@ -56,7 +56,8 @@ export function DraftRoute() {
   })
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
-  const response = useCoach(board, client.recommend)
+  // A previous answer can remain visible only while editing the same profile.
+  const response = useCoach(board, client.recommend, profile)
   const result = response?.result
   // Advice belongs to the board it was asked for. While a newer board loads it stays visible but cannot be used.
   const advised = response?.query ?? board
