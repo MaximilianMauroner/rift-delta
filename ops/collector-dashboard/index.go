@@ -207,6 +207,12 @@ func growSet(cache, source, kind string, files map[string]os.FileInfo, offsets m
 		return nil, err
 	}
 	names, _ := filepath.Glob(pattern)
+	if set == nil {
+		// Without the saved hashes, rows before the offsets would never count again.
+		for _, name := range names {
+			delete(offsets, name)
+		}
+	}
 	added := false
 	for _, name := range names {
 		info, ok := files[name]
