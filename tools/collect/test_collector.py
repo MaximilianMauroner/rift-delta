@@ -560,6 +560,47 @@ class FakeRiot:
 
 
 class CollectorFlow(unittest.TestCase):
+    def test_transient_failure_survives_restart(self):
+        for history in (False, True):
+            with self.subTest(history=history), tempfile.TemporaryDirectory() as tmp:
+                config = make_config(pathlib.Path(tmp), retro_per_seed=0,
+                                     history_backfill_per_player=5,
+                                     history_backfill_players_per_match=int(history))
+                riot = FakeRiot({"NA1_1": HOUR, "NA1_2": -HOUR})
+                client = collector.RiotClient("offline", riot, sleep=lambda _: None, limits=((1000, 1.0),))
+                archive = collector.Archive(config)
+                run = collector.Collector(config, client, archive, collector.new_state(config), random.Random(0))
+                run.enroll()
+                config = run.config = collector.dataclasses.replace(config, max_active_seeds=0)
+                run.check_seed(0)
+                if history:
+                    run.fetch_pending(0)
+
+                def outage(url, headers):
+                    if url.endswith("/timeline") or "/ids?" in url:
+                        return 503, {}, b""
+                    return riot(url, headers)
+
+                with patch.object(client, "transport", outage), self.assertRaises(collector.RiotHTTPError):
+                    run.step()
+                run.save(force=True)
+                archive.store.close()
+                archive = collector.Archive(config)
+                self.addCleanup(archive.store.close)
+                state = archive.store.read()
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                self.assertFalse(state.get("historyBackfilledPuuids"))
+                self.assertFalse(run.step())
+                with patch("time.time", return_value=time.time() + 3600):
+                    self.assertTrue(run.step())
+                    if history:
+                        self.assertTrue(state["historyBackfilledPuuids"])
+                        self.assertTrue(run.step())
+                    self.assertFalse(run.step())
+                rows = [json.loads(line)["matchId"] for p in archive.samples.glob("*.jsonl")
+                        for line in p.read_text().splitlines() if json.loads(line)["kind"] == "archive"]
+                self.assertCountEqual(rows, ["NA1_1", "NA1_2"] if history else ["NA1_1"])
+
     def test_startup_replaces_the_old_snapshot_soon_after_boot(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"COLLECT_OUT_ROOT": tmp}):
             config = collector.load_config(collector.parse_args(["--platform", "NA1"]))
