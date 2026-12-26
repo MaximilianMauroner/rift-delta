@@ -153,7 +153,7 @@ export function DraftRoute() {
           <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model.
             <Button size="sm" variant="outline" className="mt-2 flex" onClick={retry}>Retry</Button></AlertDescription>
         </Alert>}
-        {result && <div className="contents" inert={stale}>
+        {result && <div className="contents" inert={stale} aria-busy={stale}>
           <Advice data={result.data} board={advised} linked={!!linkedHistory} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
         </div>}
       </Panel>
@@ -511,6 +511,8 @@ function Ranking({ data, board, patch, local, stale }: AdviceProps & { local: bo
   }
   return <Panel className="coach-block"><details>
     <SectionSummary>Full pick ranking ({data.ranking.length}){stale && ' · Updating…'}</SectionSummary>
+    {/* It keeps its place, so the page does not jump, but an earlier board's ranking cannot be used. */}
+    <div className="draft-ranking-body" inert={stale} aria-busy={stale}>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
       {hidden.length ? ` ${new Intl.ListFormat('en-GB').format(hidden).replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion on this board, so ${hidden.length === 1 ? 'it has no column' : 'they have no columns'}.` : ''}
@@ -538,6 +540,7 @@ function Ranking({ data, board, patch, local, stale }: AdviceProps & { local: bo
           <TableCell className="coach-num">{row.games.toLocaleString('en')}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
+    </div>
     </div>
   </details></Panel>
 }

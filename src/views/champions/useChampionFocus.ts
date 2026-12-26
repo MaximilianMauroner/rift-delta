@@ -33,46 +33,65 @@ export function headingIn(root: ParentNode | null | undefined) {
 export const filterTrigger = (label: string) =>
   document.querySelector<HTMLElement>(`button.ch-filter-trigger[aria-label^="${label}"]`)
 
+export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
+
 /**
  * What the reader last opened. `filter` names a filter that was just changed and may reload the page under itself.
  * `roleTab` says that it was one of the champion's roles.
  * `held` is the focus at that moment; without it, none moves.
- * `nth` tells the opened row apart when two lists on one page name the champion.
+ * `nth` tells the control apart when several on one page open the same champion.
+ * `loading` is set until the champion's page has arrived and taken focus.
  */
-export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { filter?: string; roleTab?: boolean; held?: FocusOptions; nth?: number }
+export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'>
+  & { filter?: string; roleTab?: boolean; held?: FocusOptions; nth?: number; loading?: boolean }
 
-const championRows = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
+const championControls = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
 
-/** Which of the champion's rows holds focus. Read it before the list leaves. */
-export function openedRow() {
-  const row = document.activeElement?.closest<HTMLElement>('[data-champion]')
-  return row ? championRows(row.dataset.champion!).indexOf(row) : 0
+/** Which of the champion's controls holds focus. Read it before the list leaves. */
+export function openedControl() {
+  const control = document.activeElement?.closest<HTMLElement>('[data-champion]')
+  return control ? championControls(control.dataset.champion!).indexOf(control) : 0
 }
 
-export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
+const focusIsFree = () => !document.activeElement || document.activeElement.matches('body, #main-content')
 
 /**
  * Opening a champion or going back replaces the control that had focus. Moves
- * focus to the champion's name, or back to its row in the list. Focus that is
- * still somewhere, such as in the search field, stays where it is.
+ * focus to the champion's name, or back to the control that opened it. Focus
+ * that is still somewhere, such as in the search field, stays where it is.
  * A changed period or region filter gets its focus back after the reload.
- * `previous` lives in the route, because going back remounts the content.
+ * `previousRef` lives in the route, because going back remounts the content.
  */
 export function useChampionFocus(
-  { role, championId }: ChampionsRouteState, previous: RefObject<FocusedState>,
+  { role, championId }: ChampionsRouteState, previousRef: RefObject<FocusedState>,
   ready: boolean, listHeading: RefObject<HTMLHeadingElement | null>,
 ) {
   useEffect(() => {
-    const from = previous.current
-    if (!ready || (from.championId === championId && !from.filter && !from.roleTab)) return
+    const from = previousRef.current
+    const { held } = from
+    const moved = from.championId !== championId
+    if (!moved && !from.filter && !from.roleTab && !from.loading) return
+    // Noted before the page arrives, so going back early still finds the way.
+    if (moved && championId !== null) previousRef.current = { role, championId, nth: from.nth, held, loading: true }
+    if (!ready) return
+    let stopWaiting: (() => void) | undefined
+
+    /** Returns false while the list that should hold the control is still loading. */
+    function focusOpener() {
+      const controls = from.championId === null ? [] : championControls(championFocusKey(from.role, from.championId))
+      const opener = controls[from.nth ?? 0] ?? controls[0]
+      if (!opener && document.querySelector('[data-list-loading]')) return false
+      const listed = from.championId === null ? undefined : championControls(championFocusKey(role, from.championId))[0]
+      ;(opener ?? listed ?? listHeading.current)?.focus(held)
+      return true
+    }
+
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
       // Changing the role on the champion's page keeps the row it was opened from.
-      previous.current = { role: from.championId === championId ? from.role : role, championId, nth: from.nth }
-      const { held } = from
-      if (!held) return
-      if (document.activeElement && !document.activeElement.matches('body, #main-content')) return
-      const control = from.championId !== championId ? null
+      previousRef.current = { role: moved ? role : from.role, championId, nth: from.nth }
+      if (!held || !focusIsFree()) return
+      const control = moved ? null
         : from.roleTab ? document.querySelector<HTMLElement>('.setup-roles [aria-pressed="true"]')
           : from.filter && filterTrigger(from.filter)
       if (control) control.focus({ preventScroll: true })
@@ -80,12 +99,20 @@ export function useChampionFocus(
         // Without data the message takes the place of the champion's name.
         const target = headingIn(document.querySelector('.ch-detail .md-head')) ?? document.querySelector<HTMLElement>('[data-champion-failed]')
         target?.focus({ preventScroll: true })
-      } else {
-        const rows = from.championId === null ? [] : championRows(championFocusKey(from.role, from.championId))
-        const listed = from.championId === null ? undefined : championRows(championFocusKey(role, from.championId))[0]
-        ;(rows[from.nth ?? 0] ?? rows[0] ?? listed ?? listHeading.current)?.focus(held)
+      } else if (!focusOpener()) {
+        const list = new MutationObserver(() => { if (focusOpener()) stopWaiting?.() })
+        stopWaiting = () => {
+          list.disconnect()
+          document.removeEventListener('focusin', stopWaiting!)
+        }
+        list.observe(document.body, { childList: true, subtree: true })
+        // A reader who moves on in the meantime is not pulled back.
+        document.addEventListener('focusin', stopWaiting)
       }
     })
-    return () => cancelAnimationFrame(frame)
-  }, [championId, listHeading, previous, ready, role])
+    return () => {
+      cancelAnimationFrame(frame)
+      stopWaiting?.()
+    }
+  }, [championId, listHeading, previousRef, ready, role])
 }

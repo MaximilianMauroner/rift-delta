@@ -506,6 +506,7 @@
 
 /* Columns past the right edge: a fade on that edge and a line naming them. */
 .draft-ranking-scroll[data-more] { mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent); }
+.draft-ranking-body[inert] { opacity: 0.55; }
 .draft-ranking-more { margin-top: 6px; text-align: right; }
 
 /* The review timeline: half a thumb wider than the chart on each side, so the thumb's centre meets the cursor. */

@@ -1,4 +1,4 @@
-import { filterTrigger, focusIfLost, headingIn, heldFocus, openedRow, useChampionFocus, type FocusedState } from './useChampionFocus'
+import { filterTrigger, focusIfLost, headingIn, heldFocus, openedControl, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -88,7 +88,8 @@ function ChampionsContent({
   return (
     <>
       {championId === null && view === 'timing' ? (
-        <EarlyOrLate key={routeState.role} search={search} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+        <EarlyOrLate key={routeState.role} search={search} index={index} role={routeState.role} onSelectChampion={onSelectChampion}
+          picked={routeState.pick} onPick={pick => navigateChampions({ ...routeState, pick }, 'replace')} />
       ) : championId === null && view === 'blind' && index.regionalIndexes ? (
         <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
       ) : championId === null && view !== 'games' && view !== 'blind' && view !== 'timing' ? (
@@ -231,8 +232,10 @@ export function ChampionsRoute() {
       if (next.championId !== championId) {
         linkedSectionRef.current = ''
         // Opening from a list notes the row. Going back keeps the note.
-        const nth = championId === null ? openedRow() : focusedState.current.nth
-        focusedState.current = { ...focusedState.current, held: heldFocus(), nth }
+        const nth = championId === null ? openedControl() : focusedState.current.nth
+        // While a champion's page loads nothing holds focus, so going back early uses the focus from before.
+        const held = heldFocus() ?? (focusedState.current.loading ? focusedState.current.held : undefined)
+        focusedState.current = { ...focusedState.current, held, nth }
       } else if (championId !== null && next.role !== role) {
         // With all regions, each role may load another region's file, and the role buttons leave meanwhile.
         focusedState.current = { ...focusedState.current, held: heldFocus(), roleTab: true }
@@ -271,7 +274,7 @@ export function ChampionsRoute() {
 
   function selectRole(role: Role | '*') {
     navigateChampions(role === '*' ? { role: routeState.role, allRoles: true, rank, find: routeState.find }
-      : { ...routeState, role, allRoles: false, championId: null })
+      : { ...routeState, role, allRoles: false, championId: null, pick: undefined })
   }
 
   function selectChampion(role: Role, championId: number) {
