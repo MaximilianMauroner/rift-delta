@@ -736,7 +736,7 @@ class StateStore:
 
     def __init__(self, path: pathlib.Path) -> None:
         self.path = path
-        self.previous: dict[tuple[str, str], Any] = {}
+        self.previous: dict[str, dict[str, Any]] = {}
         self._conn: sqlite3.Connection | None = None
 
     def _connect(self) -> sqlite3.Connection:
@@ -761,55 +761,68 @@ class StateStore:
     def read(self) -> dict[str, Any] | None:
         if not self.path.exists():
             return None
-        if self._conn is not None:
-            db = self._conn
+        connection = (contextlib.nullcontext(self._conn) if self._conn is not None
+                      else contextlib.closing(sqlite3.connect(self.path)))
+        with connection as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoint'").fetchone():
                 return None
-            self.previous = {(section, key): json.loads(data) for section, key, data in
-                             db.execute("SELECT section, id, data FROM checkpoint")}
-        else:
-            with contextlib.closing(sqlite3.connect(self.path)) as db:
-                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoint'").fetchone():
-                    return None
-                self.previous = {(section, key): json.loads(data) for section, key, data in
-                                 db.execute("SELECT section, id, data FROM checkpoint")}
-        if not self.previous:
+            rows: dict[str, dict[str, Any]] = {}
+            for section, key, data in db.execute("SELECT section, id, data FROM checkpoint"):
+                rows.setdefault(section, {})[key] = json.loads(data)
+        self.previous = rows
+        if not rows:
             return None
-        rows = copy.deepcopy(self.previous)
-        state = {key: value for (section, key), value in rows.items() if section == "meta"}
+        state = copy.deepcopy(rows.get("meta", {}))
         for name in self.queues:
-            ordered = sorted((value for (section, _), value in rows.items() if section == name),
-                             key=lambda pair: pair[0])
-            queue = [item for _, item in ordered]
+            ordered = sorted(rows.get(name, {}).values(), key=lambda pair: pair[0])
+            queue = [copy.deepcopy(item) for _, item in ordered]
             if name != "waiting":
                 state[name] = queue
             elif state.get("lobbyRanks") is not None:
                 state["lobbyRanks"]["waiting"] = queue
-        state["historyBackfilledPuuids"] = {k: v for (section, k), v in rows.items() if section == "seen"}
+        state["historyBackfilledPuuids"] = copy.deepcopy(rows.get("seen", {}))
         return state
 
     def write(self, state: dict[str, Any]) -> None:
         meta = dict(state)
-        rows = {}
+        changed = {}
+        removed = []
         lobby = dict(meta.get("lobbyRanks") or {})
         if lobby:
             meta["lobbyRanks"] = lobby
         for name, field in self.queues.items():
             items = lobby.pop("waiting", []) if name == "waiting" else meta.pop(name, [])
-            # Monotone positions survive pops from anywhere in the queue.
-            # A normal pop/append never rewrites the remaining player IDs.
+            previous = self.previous.get(name, {})
+            keys = set()
             position = -1
             for item in items:
                 key = item[field] if field else item[0]
-                if (name, key) in rows:
+                if key in keys:
                     raise ValueError(f"duplicate entry in {name}")
-                previous = self.previous.get((name, key))
-                position = max(position + 1, previous[0] if previous else 0)
-                rows[name, key] = [position, item]
-        rows.update({("seen", k): v for k, v in meta.pop("historyBackfilledPuuids", {}).items()})
-        rows.update({("meta", k): v for k, v in meta.items()})
-        removed = self.previous.keys() - rows.keys()
-        changed = {k: copy.deepcopy(v) for k, v in rows.items() if k not in self.previous or self.previous[k] != v}
+                keys.add(key)
+                old = previous.get(key)
+                # Equivalent to max(position + 1, old position). Reorders
+                # only rewrite rows whose positions no longer fit.
+                if old and old[0] > position:
+                    position = old[0]
+                    if old[1] == item:
+                        continue
+                else:
+                    position += 1
+                changed[name, key] = [position, copy.deepcopy(item)]
+            removed.extend((name, key) for key in previous.keys() - keys)
+
+        sections = {"seen": meta.pop("historyBackfilledPuuids", {}), "meta": meta}
+        for name, values in sections.items():
+            previous = self.previous.get(name, {})
+            if previous == values:
+                continue
+            removed.extend((name, key) for key in previous.keys() - values.keys())
+            for key, value in values.items():
+                if key not in previous or previous[key] != value:
+                    changed[name, key] = copy.deepcopy(value)
+        for name in self.previous.keys() - self.queues.keys() - sections.keys():
+            removed.extend((name, key) for key in self.previous[name])
         if not changed and not removed:
             return
         db = self._connect()
@@ -817,9 +830,10 @@ class StateStore:
             db.executemany("DELETE FROM checkpoint WHERE section=? AND id=?", removed)
             db.executemany("INSERT OR REPLACE INTO checkpoint VALUES (?,?,?)",
                            ((section, key, json.dumps(v, separators=(",", ":"))) for (section, key), v in changed.items()))
-        for key in removed:
-            del self.previous[key]
-        self.previous.update(changed)
+        for name, key in removed:
+            del self.previous[name][key]
+        for (name, key), value in changed.items():
+            self.previous.setdefault(name, {})[key] = value
 
 
 def snapshot(archive: Archive, state: dict[str, Any]) -> None:
