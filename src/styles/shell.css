@@ -55,7 +55,8 @@
 }
 .app-search-overlay {
   position: fixed;
-  z-index: 60;
+  /* Above the rail at 45, below sheets at 50. */
+  z-index: 46;
   top: 8px;
   left: 8px;
   right: 8px;
@@ -344,7 +345,7 @@
   .champion-find-control[data-open] {
     display: block;
     position: fixed;
-    z-index: 60;
+    z-index: 46;
     inset: 8px 8px auto;
     padding: 8px;
     background: var(--raised);
@@ -464,7 +465,8 @@ div:has(> .site-rail) {
   padding: 12px;
   color: var(--muted);
   gap: 16px;
-  z-index: 51;
+  /* Above the compare tray (40), below sheets and their scrim (50). */
+  z-index: 45;
 }
 .rail-profiles, .rail-profiles a, .rail-pages a, .rail-toggle {
   display: flex;
