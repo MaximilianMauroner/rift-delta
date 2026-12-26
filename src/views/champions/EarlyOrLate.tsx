@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { queryParam, useQuerySync } from '../../browser/navigation'
 import { loadEarlyOrLate } from '../../browser/champions/championData'
 import { useResource } from '../../browser/useResource'
 import { Button } from '../../components/ui/button'
@@ -47,7 +48,9 @@ export function EarlyOrLate(props: Props) {
 }
 
 function Board({ search, index, role, onSelectChampion, data }: Props & { data: EarlyOrLateData }) {
-  const [picked, setPicked] = useState<number>()
+  // In the address, so the way back from the champion's page shows the same curve.
+  const [picked, setPicked] = useState(() => Number(queryParam('curve')) || undefined)
+  useQuerySync('champions', { curve: picked?.toString() })
   const card = useRef<HTMLDivElement>(null)
   const { champions, unclear } = data.roles[role]
   const name = (id: number) => championCatalogEntry(index.champions, id).name

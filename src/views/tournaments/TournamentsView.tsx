@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { forecastSourceUnavailable, forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
+import { formatDate } from '../../shared/display'
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
 import { splitEdition } from '../../shared/competition'
@@ -118,7 +119,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   const worldsPanel = selected?.competition === 'worlds' ? <WorldsTournamentPanel
     key={JSON.stringify([state.feed.source, worldsFeedEventKey(selected), forecastArtifacts.basis?.snapshotId, forecastArtifacts.basis?.model.version,
       forecastArtifacts.basis?.model.configHash, forecastArtifacts.basis?.ratingDataAsOf, forecastArtifacts.basis?.ratingPublishedAt, forecastArtifacts.basis?.identityMap.revision])}
-    event={selected} forecast={{ seriesSource: state.feed.source, basis: forecastArtifacts.basis }} fixtureFeed={state.feed.dataMode === 'synthetic-fixture'} /> : null
+    event={selected} forecast={{ seriesSource: state.feed.source, basis: forecastArtifacts.basis }} timezone={timezone} fixtureFeed={state.feed.dataMode === 'synthetic-fixture'} /> : null
   return (
     <div ref={page} className="grid min-w-0 grid-cols-1 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -193,7 +194,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           {(['results', 'unresolved'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
         </>
       )}
-      {selected && view !== 'swiss' ? <CompetitionEvidence now={now} event={selected} forecasts={forecastArtifacts} source={state.feed.source} /> : null}
+      {selected && view !== 'swiss' ? <CompetitionEvidence now={now} event={selected} timezone={timezone} forecasts={forecastArtifacts} source={state.feed.source} /> : null}
       <footer className="mt-2 grid gap-1.5 border-t border-line pt-3 text-xs leading-[1.6] text-muted">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Times in {timezone}.</span>
@@ -319,7 +320,7 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
     <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {restPercent(forecast.homeGameWinProbability)}</span>
     {conditional?.status === 'ready' ? <span>Score-conditioned series odds: {percent(conditional.homeSeriesWinProbability)} · {restPercent(conditional.homeSeriesWinProbability)}. Uses the frozen pre-series model, not in-game telemetry.</span> : null}
     {conditional?.status === 'unavailable' ? <span>Score-conditioned odds unavailable: {conditional.detail}</span> : null}
-    <span className="text-xs">Power data through {forecast.ratingDataAsOf.slice(0, 10)} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
+    <span className="text-xs">Power data through {formatDate(forecast.ratingDataAsOf.slice(0, 10))} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
     <span className="text-xs">{forecast.sideBasis} {receipt ? `Receipt published ${formatTournamentTime(receipt.publishedAt, timezone)} before the scheduled start, while source state was upcoming. Not certified for out-of-sample evaluation.` : ''}</span>
     {forecast.warnings.map((warning) => <span key={warning} className="text-xs">{warning}</span>)}
     <a href={routes.matches} className="text-link">Rating evidence ledger</a>

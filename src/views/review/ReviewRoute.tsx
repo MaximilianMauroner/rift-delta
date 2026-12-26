@@ -15,6 +15,7 @@ import { CoachPage } from '../draft/CoachPage'
 import { client, useCoach } from '../draft/useCoach'
 import { Ratings } from './Ratings'
 import { Moments, Timeline } from './Timeline'
+import { playerName } from './words'
 
 const items = [...new Set(Object.values(itemNames))].sort()
 
@@ -46,7 +47,7 @@ function Simulator({ review, simulate, running }: {
     }}>
       <label className="grow">Player
         <Select value={playerId} onChange={e => { setPlayerId(e.target.value); setPurchase(-1); setAlternative('') }}>
-          {review.players.map(p => <option key={p.playerId} value={p.playerId}>{p.side} · {p.playerId} · {championName(p.championId)}</option>)}
+          {review.players.map(p => <option key={p.playerId} value={p.playerId}>{[...new Set([p.side, playerName(p), championName(p.championId)])].join(' · ')}</option>)}
         </Select>
       </label>
       <label className="grow">Change

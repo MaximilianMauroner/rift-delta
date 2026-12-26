@@ -82,13 +82,16 @@ export function CompareTable<E>({
               <TableHead scope="row">{row.label}</TableHead>
               {entities.map((entity, index) => (
                 <TableCell key={columns[index].id} className={best.has(columns[index].id) ? 'best' : ''}>
-                  {row.cell(entity)}
-                  {row.sample?.(entity) ? <small className="ml-2 text-xs font-normal whitespace-nowrap text-muted">{row.sample(entity)}</small> : null}
+                  {/* The notes wrap below a value that fills its column. */}
+                  <span className="inline-flex max-w-full flex-wrap items-baseline gap-x-2">
+                  <span className="min-w-0">{row.cell(entity)}</span>
+                  {row.sample?.(entity) ? <small className="text-xs font-normal whitespace-nowrap text-muted">{row.sample(entity)}</small> : null}
                   {best.has(columns[index].id) ? (
-                    <span className="ml-2 text-xs font-semibold text-up">
+                    <span className="text-xs font-semibold text-up">
                       Best<span className="sr-only"> {row.label.toLowerCase()} value</span>
                     </span>
                   ) : null}
+                  </span>
                 </TableCell>
               ))}
             </TableRow>

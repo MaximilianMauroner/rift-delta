@@ -12,7 +12,7 @@ import { MiniCurve, Portrait, ScalingComparison } from './ScalingComparison'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntry, type GameRole } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { championLabel, count, decimal, interval, percent, points, remPx, share, VIZ } from './format'
+import { championLabel, count, decimal, interval, percent, points, remPx, share, VIZ, miniScale } from './format'
 
 export type RoleFilter = GameRole | 'ALL'
 type SortKey = 'games' | 'later' | 'earlier'
@@ -60,6 +60,7 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
     sort: sort === 'later' ? '' : sort,
     pair: selection?.map(entryKey).join(','),
   })
+  const curveScale = useMemo(() => miniScale(entries), [entries])
   const [held, setHeld] = useState(0)
   const chart = useRef<HTMLDivElement>(null)
   const visible = useMemo(() => {
@@ -120,7 +121,7 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
                     <span><b>{entry.championName}</b><small>{role === 'ALL' && ROLE_LABELS[entry.role] + ' · '}{count(entry.matches)}
                       {(entry.lowSample || entry.fewPlayers) && <AlertTriangle size={12} aria-label={entry.fewPlayers ? 'Few players' : 'Low sample'} />}</small></span>
                   </span>
-                  <MiniCurve entry={entry} first={firstMinute} />
+                  <MiniCurve entry={entry} first={firstMinute} scale={curveScale} />
                   <span><span className="sr-only">{shapeFrom} min </span>{probability(shapeFrom)}</span>
                   <span><span className="sr-only">{shapeTo} min </span>{probability(shapeTo)}</span>
                   <strong data-clear={verdict.clear}><span className="sr-only">Change </span>{gain === null ? '—' : points(gain).replace(' pp', '')}<VerdictMark verdict={verdict} /></strong>

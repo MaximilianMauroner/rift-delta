@@ -52,12 +52,16 @@ export function PoolRoute() {
     if (active !== document.body && !(loaded && lookupBox.current?.contains(active))) return
     lookupBox.current?.querySelector<HTMLElement>(loaded ? 'summary' : 'input')?.focus({ preventScroll: true })
   }, [loaded])
+  // The lookup finds the region, which is part of the account the pool is saved for.
   // A failed lookup leaves the saved games untouched, so the reader can go back to them.
   const [formKey, setFormKey] = useState(0)
-  function backToSaved() {
-    cancel()
+  function readAccount() {
     setAccount(readDraft())
     setFormKey(key => key + 1)
+  }
+  function backToSaved() {
+    cancel()
+    readAccount()
   }
 
   return (
@@ -71,7 +75,7 @@ export function PoolRoute() {
                 </div>}
                 <span>Switch</span>
               </summary>
-              <LookupForm key={formKey} onAccount={setAccount} state={state} onSubmit={lookup} />
+              <LookupForm key={formKey} onAccount={setAccount} state={state} onSubmit={input => void lookup(input, readAccount)} />
               {state.status === 'ready' && <Button variant="ghost" onClick={forget}>Clear saved games</Button>}
             </details>
             <LookupStatus state={state} />

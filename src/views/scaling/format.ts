@@ -1,3 +1,5 @@
+import type { ChampionScalingEntry } from '../../domains/game-state/artifacts'
+
 /** Chart series: ink for the first, grey for the second. Blue and red are kept for a side of a result.
  * The values are CSS variables from src/styles/base.css; SVG attributes resolve them. */
 export const VIZ = {
@@ -103,4 +105,10 @@ export function formatDate(iso: string): string {
 export function sentence(text: string): string {
   const trimmed = text.trim()
   return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${trimmed.endsWith('.') ? '' : '.'}`
+}
+
+/** The win chances every roster curve is drawn on: 37.5% to 62.5%, wider when a curve or the game state needs it. */
+export function miniScale(entries: ChampionScalingEntry[]): [number, number] {
+  return entries.reduce<[number, number]>(([low, high], entry) => entry.curve.reduce<[number, number]>(([a, b], p) =>
+    p.minute <= 35 ? [Math.min(a, p.p), Math.max(b, p.p)] : [a, b], [low, high]), [.375, .625])
 }

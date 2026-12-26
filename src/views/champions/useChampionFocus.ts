@@ -35,9 +35,19 @@ export const filterTrigger = (label: string) =>
 
 /**
  * What the reader last opened. `filter` names a filter that was just changed and may reload the page under itself.
+ * `roleTab` says that it was one of the champion's roles.
  * `held` is the focus at that moment; without it, none moves.
+ * `nth` tells the opened row apart when two lists on one page name the champion.
  */
-export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { filter?: string; held?: FocusOptions }
+export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { filter?: string; roleTab?: boolean; held?: FocusOptions; nth?: number }
+
+const championRows = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
+
+/** Which of the champion's rows holds focus. Read it before the list leaves. */
+export function openedRow() {
+  const row = document.activeElement?.closest<HTMLElement>('[data-champion]')
+  return row ? championRows(row.dataset.champion!).indexOf(row) : 0
+}
 
 export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
 
@@ -54,21 +64,24 @@ export function useChampionFocus(
 ) {
   useEffect(() => {
     const from = previous.current
-    if (!ready || (from.championId === championId && !from.filter)) return
+    if (!ready || (from.championId === championId && !from.filter && !from.roleTab)) return
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
-      previous.current = { role, championId }
+      previous.current = { role, championId, nth: from.nth }
       const { held } = from
       if (!held) return
       if (document.activeElement && !document.activeElement.matches('body, #main-content')) return
-      const filter = from.championId === championId && from.filter && filterTrigger(from.filter)
-      if (filter) filter.focus({ preventScroll: true })
+      const control = from.championId !== championId ? null
+        : from.roleTab ? document.querySelector<HTMLElement>('.setup-roles [aria-pressed="true"]')
+          : from.filter && filterTrigger(from.filter)
+      if (control) control.focus({ preventScroll: true })
       else if (championId !== null) {
-        headingIn(document.querySelector('.ch-detail .md-head'))?.focus({ preventScroll: true })
+        // Without data the message takes the place of the champion's name.
+        const target = headingIn(document.querySelector('.ch-detail .md-head')) ?? document.querySelector<HTMLElement>('[data-champion-failed]')
+        target?.focus({ preventScroll: true })
       } else {
-        const row = from.championId === null ? null
-          : document.querySelector<HTMLElement>(`[data-champion="${championFocusKey(from.role, from.championId)}"]`)
-        ;(row ?? listHeading.current)?.focus(held)
+        const rows = from.championId === null ? [] : championRows(championFocusKey(from.role, from.championId))
+        ;(rows[from.nth ?? 0] ?? rows[0] ?? listHeading.current)?.focus(held)
       }
     })
     return () => cancelAnimationFrame(frame)

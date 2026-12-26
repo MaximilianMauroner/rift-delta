@@ -1,5 +1,8 @@
 import type { StyleMeasure, StyleMetric } from '../../domains/style/profile'
 
+/** How many similar pairs the list shows at first, and adds each time. */
+export const PAIRS_PER_PAGE = 20
+
 export function formatStyleValue(metric: StyleMetric, value: number | null) {
   if (value === null) return 'Not recorded'
   const signed = (n: number, digits: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
@@ -13,6 +16,11 @@ export function formatStyleValue(metric: StyleMetric, value: number | null) {
     case 'minutes': return `${value.toFixed(1)} min`
     default: return value.toFixed(2)
   }
+}
+export const gameCount = (games: number) => `${games.toLocaleString('en-US')} ${games === 1 ? 'game' : 'games'}`
+/** The percentile, or why there is none in a word or two. */
+export function shortPercentile(measure: StyleMeasure) {
+  return measure.percentile ?? (measure.status === 'missing' ? 'No data' : measure.status === 'small-cohort' ? 'Small cohort' : 'Too few games')
 }
 export function ordinal(value: number) {
   const suffix = value % 100 >= 11 && value % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[value % 10] ?? 'th')

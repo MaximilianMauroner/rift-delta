@@ -121,8 +121,13 @@ test('known knockout agrees with exact enumeration; completed event uses no pres
   const complete = report(await runWorldsSimulation(worldsFixture('completed'), { seriesSource: 'lolesports-persisted-site-api', basis: null }, options))
   conservation(complete)
   assert.equal(complete.teams.find((team) => team.id === 'LCK1')!.stages.champion, 1)
+  assert.equal(complete.teams.find((team) => team.id === 'LCK1')!.state, 'Champion')
   assert.equal(complete.method, 'exact-enumeration'); assert.equal(complete.hypotheticalMatchups.length, 0)
   assert.equal(complete.model, null)
+  // Only the notes that apply: a model where one was used, sampling where trials ran, no draws after Swiss.
+  assert.match(result.assumptions.join(' '), /Frozen Power/)
+  assert.doesNotMatch(result.assumptions.join(' '), /sampled zero|Swiss/)
+  assert.doesNotMatch(complete.assumptions.join(' '), /Frozen Power|sampled zero|Swiss/)
   const futureInvalidBasis = worldsBasis()
   futureInvalidBasis.ratingPublishedAt = '2027-01-01T00:00:00Z'
   futureInvalidBasis.snapshot.standings[0].rating = Number.NaN
@@ -230,6 +235,7 @@ test('Worlds Swiss Rounds 1–4 simulate full advancement and title odds with un
     assert.equal(first.trials, 400)
     assert.equal(first.unavailable.length, 0, `Round ${roundCount} should simulate without unavailability`)
     assert.equal(first.swissDrawModel, 'uniform-legal-v1')
+    assert.match(first.assumptions.join(' '), /Frozen Power.*sampled zero/)
     assert.ok(first.assumptions.some((text) => text.includes('uniform-legal-v1')), 'Must explicitly disclose uniform-legal-v1 assumption')
     assert.ok(!first.assumptions.some((text) => text.includes('No uniform legal Swiss matching is used')))
     assert.equal(first.model?.snapshotId, basis.snapshotId)

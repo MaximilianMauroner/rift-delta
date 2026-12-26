@@ -160,7 +160,8 @@ export function TeamReportCard({
         <details className="px-4 text-xs text-muted">
           <TextSummary>About the lineup</TextSummary>
           <p className="mt-2">
-            Gold vs lane opponent at 15 minutes · Bar shows the team’s range · Tick marks the average
+            Gold vs lane opponent at 15 minutes{/* Phones show the figures without the bar. */}
+            <span className="hidden sm:inline"> · Bar shows the team’s range · Tick marks the average</span>
           </p>
         </details>
       </CardContent>

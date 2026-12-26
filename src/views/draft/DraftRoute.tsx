@@ -109,9 +109,12 @@ export function DraftRoute() {
     return lookup(flex ? { ...input, queue: 'Both' } : input, loaded => {
       if (flex) carryFlexPool(loaded)
       const main = profilePool(loaded).primaryRole
-      setUndo(undefined)
-      setOwner(accountMark(formatRiotId(loaded.account)))
-      setPlaced(current => main && main !== current.role
+      const mark = accountMark(formatRiotId(loaded.account))
+      // Newer games of the same account are no reason to drop the old board or the role chosen for this one.
+      const same = mark === owner
+      if (!same) setUndo(undefined)
+      setOwner(mark)
+      setPlaced(current => main && main !== current.role && !(same && !isEmptyBoard(current))
         ? { ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main) } : current)
     })
   }
@@ -155,20 +158,22 @@ export function DraftRoute() {
         </div>}
       </Panel>
     </div>
-    {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} />}
-    {result && <div className="contents" inert={stale}><NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
+    {!!result?.data.ranking.length && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} stale={stale} />}
+    {result && <div className="contents" inert={stale}><NextPick data={result.data} stale={stale} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
   </CoachPage>
 }
 
+/** Only a reader who sees the focus ring is scrolled to it. The bar on phones locks a pick from far away. */
 function focusAdvice() {
-  document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
+  const seen = document.activeElement?.matches(':focus-visible')
+  document.getElementById('draft-recommendations')?.focus({ preventScroll: !seen })
 }
 
 /**
  * On phones the board fills the screen and the recommendation sits below it,
  * so the best pick stays on a bar above the tab bar while the board changes.
  */
-function NextPick({ data, lock, patch, local }: { data: DraftRecommendationResponse; lock: (id: number) => void; patch: string; local: boolean }) {
+function NextPick({ data, stale, lock, patch, local }: { data: DraftRecommendationResponse; stale: boolean; lock: (id: number) => void; patch: string; local: boolean }) {
   const best = data.postLock ? undefined : data.ranking[0]
   if (!best) return null
   const name = championName(best.championId)
@@ -176,9 +181,9 @@ function NextPick({ data, lock, patch, local }: { data: DraftRecommendationRespo
     <a href="#draft-recommendations" className="draft-next-pick">
       <ChampionIcon championId={best.championId} patch={patch} size="md" />
       {/* The offline disclaimer sits far above on phones, so the bar carries its own marker. */}
-      <span className="min-w-0"><small>Best pick{local ? <> · <b className="draft-next-preview">Illustrative preview</b></> : null}</small><strong>{name}</strong></span>
+      <span className="min-w-0"><small>{stale ? 'Updating…' : 'Best pick'}{local ? <> · <b className="draft-next-preview">Illustrative preview</b></> : null}</small><strong>{name}</strong></span>
     </a>
-    <Button onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
+    <Button disabled={stale} onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
   </aside>
 }
 
@@ -374,25 +379,28 @@ function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps &
   const { postLock, swap, ranking } = data
   const best = ranking[0]
   const pool = ranking.find(row => row.championId === data.bestPoolPick)
+  // The server can lock a pick without a setup for it. Then there is nothing to pick and nothing to show.
+  const own = board[board.side][board.pickSlot - 1]
+  const lockedId = postLock?.championId ?? (own.championId && !own.hover && !best ? own.championId : undefined)
   // With every ban used there is nothing left to advise.
   const bansLeft = board.bans.some(id => !id)
   // A level every card shares says nothing per card, so it is stated once.
-  const shown = [...(postLock ? [] : [pool, best]), ...(bansLeft ? [data.bestOverallBan, data.bestLaneBan] : [])]
+  const shown = [...(lockedId ? [] : [pool, best]), ...(bansLeft ? [data.bestOverallBan, data.bestLaneBan] : [])]
     .flatMap(row => row ? [row.confidence] : [])
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
   const confidence = (level: string, games: number) => sharedConfidence ? counted(games, 'game') : `${level} confidence · ${counted(games, 'game')}`
   const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
   return <div className="draft-advice">
-    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every ${[!postLock && 'pick', bansLeft && 'ban'].filter(Boolean).join(' and ')} below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
-    {postLock ? <section className="grid gap-3">
+    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every ${[!lockedId && 'pick', bansLeft && 'ban'].filter(Boolean).join(' and ')} below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
+    {lockedId ? <section className="grid gap-3">
       <div className="draft-entity-row">
-        <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
+        <ChampionIcon championId={lockedId} patch={patch} size="lg" />
         <div className="grid gap-1">
-          <h3 className="coach-value">{championName(postLock.championId)} · Locked</h3>
-          <Badge variant={live ? 'neutral' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>
+          <h3 className="coach-value">{championName(lockedId)} · Locked</h3>
+          {postLock && <Badge variant={live ? 'neutral' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>}
         </div>
       </div>
-      <RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
+      {postLock ? <><RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
       <div className="draft-setup-group">
         <p className="text-xs text-muted">Summoner spells</p>
         <SetupChoiceStrip kind="spell" choices={postLock.spells} patch={patch} />
@@ -401,7 +409,8 @@ function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps &
         <p className="text-xs text-muted">Build plan</p>
         <SetupChoiceStrip kind="item" choices={postLock.build} patch={patch} sequential />
       </div>
-      <p className="text-xs text-muted">{postLock.reason}</p>
+      <p className="text-xs text-muted">{postLock.reason}</p></>
+        : <p className="text-muted">No setup is available for this champion.</p>}
     </section> : <>
       {/* One champion that is both gets one card. */}
       {(pool && pool === best ? [['Best pool pick, also best overall', pool]] as const
@@ -455,7 +464,7 @@ function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps &
         {local
           ? <ExplainTerm term="pp">In this preview, rule-of-thumb points from class matchups. They are not an estimated change in win chance.</ExplainTerm>
           : <ExplainTerm term="pp">Percentage points of win chance: +2 pp turns a 50% game into 52%.</ExplainTerm>}
-        {postLock ? null : local ? <>
+        {lockedId ? null : local ? <>
           <ExplainTerm term="Pick-order swap value">In this preview, a rule of thumb: blind-pick risk scaled by how many turns later the swap is. It is not a simulated result.</ExplainTerm>
           <ExplainTerm term="Blind-pick risk">In this preview, the average class-matchup penalty over the worst 20% of champions the enemy could answer with, shrunk as the enemy lane is revealed. Further below zero is riskier to pick early.</ExplainTerm>
         </> : <>
@@ -482,7 +491,7 @@ const DRIVERS = [
   { name: 'Blind risk', value: (row: RankingRow) => row.blindCvarPp, unit: ' pp' },
 ] as const
 
-function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }) {
+function Ranking({ data, board, patch, local, stale }: AdviceProps & { local: boolean; stale: boolean }) {
   const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
   const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
   // Confidence gets a column only when it differs between champions.
@@ -501,7 +510,7 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
     return entry ? <Badge>{entry.games > 0 ? `Pool · ${entry.games}g` : 'Pool'}</Badge> : null
   }
   return <Panel className="coach-block"><details>
-    <SectionSummary>Full pick ranking ({data.ranking.length})</SectionSummary>
+    <SectionSummary>Full pick ranking ({data.ranking.length}){stale && ' · Updating…'}</SectionSummary>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
       {hidden.length ? ` ${new Intl.ListFormat('en-GB').format(hidden).replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion on this board, so ${hidden.length === 1 ? 'it has no column' : 'they have no columns'}.` : ''}

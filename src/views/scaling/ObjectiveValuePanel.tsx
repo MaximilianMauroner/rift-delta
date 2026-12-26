@@ -39,13 +39,13 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
           options={[{ value: 'even', label: 'Equal numbers alive' }, { value: 'all', label: 'All takes' }]} />
       </div>
       <div className="scale-objective scale-labels">
-        <span>Objective</span><span>Change in win chance</span><span>Gain</span><span>95% range</span><span>Takes</span>
+        <span>Objective</span><span>Win chance</span><span>Change</span><span>95% range</span><span>Takes</span>
       </div>
       {rows.map(({ row, stats }) => (
         <details className="scale-take" key={row.kind}>
           <summary className="scale-objective">
             <b>{OBJECTIVE_LABELS[row.kind]}</b>
-            <span className="scale-bar"><i style={{ width: Math.abs(stats?.meanDelta ?? 0) / limit * 100 + '%' }} /></span>
+            <span className="scale-bar" data-loss={(stats?.meanDelta ?? 0) < 0 || undefined}><i style={{ width: Math.abs(stats?.meanDelta ?? 0) / limit * 100 + '%' }} /></span>
             <strong>{stats ? points(stats.meanDelta) : '—'}</strong>
             <span>{stats ? interval(stats.low, stats.high) : '—'}</span>
             <span>{stats ? count(stats.n) : '—'}</span>

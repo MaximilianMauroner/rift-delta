@@ -1,4 +1,4 @@
-import { filterTrigger, focusIfLost, headingIn, heldFocus, useChampionFocus, type FocusedState } from './useChampionFocus'
+import { filterTrigger, focusIfLost, headingIn, heldFocus, openedRow, useChampionFocus, type FocusedState } from './useChampionFocus'
 import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
@@ -61,7 +61,7 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(allRanks, routeState.championId, routeState.role)
   const championId = routeState.championId
-  useChampionFocus(routeState, focusedRef, championId === null || detailState.status === 'ready', listHeading)
+  useChampionFocus(routeState, focusedRef, championId === null || detailState.status !== 'loading', listHeading)
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
@@ -131,6 +131,8 @@ function ChampionsContent({
           {controls}
           <StatePlate
             role="alert"
+            tabIndex={-1}
+            data-champion-failed=""
             title={detailState.status === 'missing' ? 'Champion not observed in this cohort' : 'Champion detail could not be loaded'}
             actions={
               <>
@@ -211,7 +213,7 @@ export function ChampionsRoute() {
 
   useEffect(() => {
     let shown = currentAddress()
-    let { championId } = readChampionsRouteState()
+    let { championId, role } = readChampionsRouteState()
     // React may render between two listeners, so the first only notes the visit and the second updates everything at once.
     let visited = false
     const unsubscribeVisits = subscribeToVisits(() => { visited = true })
@@ -228,9 +230,15 @@ export function ChampionsRoute() {
       // The pressed control is still on the page here. The render that follows removes it.
       if (next.championId !== championId) {
         linkedSectionRef.current = ''
-        focusedState.current = { ...focusedState.current, held: heldFocus() }
+        // Opening from a list notes the row. Going back keeps the note.
+        const nth = championId === null ? openedRow() : focusedState.current.nth
+        focusedState.current = { ...focusedState.current, held: heldFocus(), nth }
+      } else if (championId !== null && next.role !== role) {
+        // With all regions, each role may load another region's file, and the role buttons leave meanwhile.
+        focusedState.current = { ...focusedState.current, held: heldFocus(), roleTab: true }
       }
       championId = next.championId
+      role = next.role
       setRouteState(next)
     })
     return () => {

@@ -637,7 +637,7 @@ div:has(> .site-rail) {
   .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }
 
-/* Rows that scroll sideways on phones (segmented switches, scope plates,
+/* Rows that scroll sideways, mostly on phones (segmented switches, scope plates,
    Players role chips) fade at the edge that has more content, so the reader
    can see the row continues. A scroll-driven animation moves the fade: none
    at rest when the row fits, the end edge at the start, both in the middle,
@@ -651,6 +651,13 @@ div:has(> .site-rail) {
   100% { --edge-start: 2rem; --edge-end: 0px; }
 }
 @supports (animation-timeline: scroll()) {
+  /* A long row of page views also outgrows a tablet. */
+  .segmented[data-kind="view"]:not([data-wrap]) {
+    mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
+    /* Driven by scrolling, not time, so it stays on under reduced motion. */
+    animation: edge-scroll linear both !important;
+    animation-timeline: scroll(self inline) !important;
+  }
   @media (max-width: 39.9375em) {
     .segmented:not([data-wrap]), .scope, .player-roles {
       mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);

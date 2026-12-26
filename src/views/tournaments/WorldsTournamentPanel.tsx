@@ -10,11 +10,12 @@ import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { WorldsForecastInput } from '../../domains/tournaments/forecast'
-import type { TournamentEvent } from '../../domains/tournaments/read'
+import { formatTournamentTime, type TournamentEvent } from '../../domains/tournaments/read'
 import { loadWorldsArtifact, type WorldsArtifact } from '../../browser/tournaments/worldsArtifacts'
 import { SwissOutlook } from './SwissOutlook'
 import { WORLDS_2026_SWISS_RULES, WORLD_FINISHES, WORLD_STAGES, worldsSamplingInterval, type WorldStage, type WorldsReport, type WorldsSimulationResult } from '../../domains/tournaments/simulation'
 import type { GroupReplayResult } from '../../domains/tournaments/simulation'
+import { formatDate } from '../../shared/display'
 import { plainError } from '../../shared/errors'
 import { startWorldsWorker } from '../../browser/tournaments/worldsWorkerClient'
 
@@ -22,7 +23,7 @@ const STAGE_LABELS: Record<WorldStage, string> = { swiss: 'Swiss', knockout: 'Kn
 const OPTIONS = { seed: 20261009, trials: 10_000 }
 
 /** The parent keys this panel by coherent schedule and model identities. */
-export function WorldsTournamentPanel({ event, forecast, fixtureFeed }: { event: TournamentEvent; forecast: WorldsForecastInput; fixtureFeed: boolean }) {
+export function WorldsTournamentPanel({ event, forecast, fixtureFeed, timezone }: { timezone: string; event: TournamentEvent; forecast: WorldsForecastInput; fixtureFeed: boolean }) {
   const { basis, seriesSource } = forecast
   const [artifact, setArtifact] = useState<WorldsArtifact | null>(null)
   const [display, setDisplay] = useState<WorldsSimulationResult | null>(null)
@@ -89,17 +90,18 @@ export function WorldsTournamentPanel({ event, forecast, fixtureFeed }: { event:
           ? <Button variant="outline" size="sm" disabled={mode === 'loading'} focusableWhenDisabled onClick={() => setRun((value) => value + 1)}>{artifact ? 'Run simulation' : 'Retry'}</Button> : null}
       </div>
       {display?.status === 'unsupported' ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {display.detail}</div></Alert> : null}
-      {display?.status === 'supported' ? <WorldsReportView report={display.report} name={name} forecast={forecast} done={mode === 'done'} /> : null}
-      {historical ? <HistoricalGroupView result={historical} name={name} asOf={artifact?.state.format === 'worlds-2022-group' ? artifact.state.asOf : ''} /> : null}
+      {display?.status === 'supported' ? <WorldsReportView report={display.report} name={name} forecast={forecast} timezone={timezone} done={mode === 'done'} /> : null}
+      {historical ? <HistoricalGroupView result={historical} name={name} asOf={artifact?.state.format === 'worlds-2022-group' ? formatTournamentTime(artifact.state.asOf, timezone) : ''} /> : null}
     </CardContent>
   </Card>
 }
 
-const WorldsReportView = memo(function WorldsReportView({ report, name, forecast, done }: { forecast: WorldsForecastInput; done: boolean; report: WorldsReport; name: (id: string) => string }) {
+const WorldsReportView = memo(function WorldsReportView({ report, name, forecast, timezone, done }: { timezone: string; forecast: WorldsForecastInput; done: boolean; report: WorldsReport; name: (id: string) => string }) {
   const championChances = report.teams.flatMap((team) =>
     team.stages.champion === null || team.stages.champion <= 0 || team.deterministicStages.champion
       ? [] : [{ id: team.id, probability: team.stages.champion }],
   ).sort((first, second) => second.probability - first.probability).slice(0, 4)
+  const winner = report.teams.find((team) => team.deterministicStages.champion && team.stages.champion === 1)?.id
   const lastSwissRound = Math.max(0, ...(report.pinnedState.swiss?.rounds.map((round) => round.round) ?? []))
   const swiss = report.currentStage.startsWith('Swiss') ? report.pinnedState.swiss : null
   const currentMatches = report.matches.filter((match) => report.currentStage === 'Play-In' ? match.label.startsWith('Play-In')
@@ -119,7 +121,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
       </li>)}</ol>
       <p className="text-xs text-muted">Forecast from the pinned Worlds state and model.</p>
     </section> : null}
-    <h3 className="text-sm font-semibold">Current stage: {report.currentStage}</h3>
+    <h3 className="text-sm font-semibold">Current stage: {report.currentStage}{winner ? ` · Champion: ${name(winner)}` : ''}</h3>
     {swiss && done && <SwissOutlook swiss={swiss} forecast={forecast} />}
     {report.unavailable.filter(reason => !swiss || reason !== WORLDS_2026_SWISS_RULES.drawUnavailable).map((reason) => <Alert key={reason} variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {reason}</div></Alert>)}
     <details className="min-w-0 text-sm">
@@ -142,7 +144,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
       </Table>
     </div>
     {/* Outside the table, which scrolls sideways and would cut the note off. */}
-    <p id="worlds-stage-note" className="mt-2 text-xs text-muted">Chance to reach each stage · 95% sampling intervals</p>
+    <p id="worlds-stage-note" className="mt-2 text-xs text-muted">Chance to reach each stage{report.trials ? ' · 95% sampling intervals' : ''}</p>
     </details>
     <details className="min-w-0 text-sm"><SectionSummary>Exclusive finish probabilities</SectionSummary>
       <Table aria-label="Exclusive finish probabilities" aria-describedby="worlds-finish-note">
@@ -160,13 +162,13 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
     {earlierMatches.length ? <details className="text-sm"><SectionSummary>Previous draws and results</SectionSummary><div className="mt-2 grid gap-2">{earlierMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div></details> : null}
     <details className="min-w-0 text-sm"><SectionSummary>Simulation basis and precision</SectionSummary>
       <div className="mt-2 grid gap-2 break-words text-muted">
-        <p>{report.method} · {report.trials.toLocaleString()} sampled trials · Seed {report.seed} · {report.elapsedMs.toFixed(0)} ms. Exact enumeration has no sampling error.</p>
-        <p>State {report.stateVersion} · Information through {report.asOf} · Engine {report.engineVersion}.</p>
-        <p><a className="underline" target="_blank" rel="noopener noreferrer" href={report.rules.source}>Riot rules v{report.rules.version}</a> · Checked {report.rules.checkedAt} · {report.rules.ids.join(' / ')}.</p>
-        <p>{report.model ? `Snapshot ${report.model.snapshotId} · Model ${report.model.version} / ${report.model.configHash} · Ratings through ${report.model.dataAsOf} · Published ${report.model.publishedAt} · Identity map ${report.model.identityRevision}.` : 'No historical or current model snapshot is assumed.'}</p>
+        <p>{report.method}{report.trials ? ` · ${report.trials.toLocaleString()} sampled trials · Seed ${report.seed}` : ''} · {report.elapsedMs.toFixed(0)} ms.{report.method === 'exact-enumeration' ? ' Exact enumeration has no sampling error.' : ''}</p>
+        <p>State {report.stateVersion} · Information through {formatTournamentTime(report.asOf, timezone)} · Engine {report.engineVersion}.</p>
+        <p><a className="underline" target="_blank" rel="noopener noreferrer" href={report.rules.source}>Riot rules v{report.rules.version}</a> · Checked {formatDate(report.rules.checkedAt.slice(0, 10))} · {report.rules.ids.join(' / ')}.</p>
+        <p>{report.model ? `Snapshot ${report.model.snapshotId} · Model ${report.model.version} / ${report.model.configHash} · Ratings through ${formatDate(report.model.dataAsOf.slice(0, 10))} · Published ${formatTournamentTime(report.model.publishedAt, timezone)} · Identity map ${report.model.identityRevision}.` : 'No historical or current model snapshot is assumed.'}</p>
         {report.assumptions.filter(assumption => !swiss || !assumption.startsWith('Future Swiss draws')).map((assumption) => <p key={assumption}>{assumption}</p>)}
         {report.hypotheticalMatchups.flatMap((match) => match.warnings).filter((warning, index, all) => all.indexOf(warning) === index).map((warning) => <p key={warning}>{warning}</p>)}
-        <p>95% Wilson intervals measure sampling error only.</p>
+        {report.trials ? <p>95% Wilson intervals measure sampling error only.</p> : null}
         <Button variant="outline" size="sm" onClick={() => downloadReport(report)}>Download pinned run</Button>
       </div>
     </details>

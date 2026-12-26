@@ -72,8 +72,6 @@ function roleGameStats(history: PersonalHistory | undefined, role: Role): Map<nu
 export function profilePool(history = activeHistory(), profile = readDraft()) {
   const account = history ? formatRiotId(history.account) : profile?.riotId
   const key = poolKey(history, profile)
-  const stats = gameCounts(history)
-  const entry = (championId: number) => stats.get(championId) ?? { championId, games: 0, wins: 0 }
   const primaryRole = primaryRoleOf(history)
   const soloGames = (history?.matches ?? []).filter(m => (m.queueId ?? 420) === 420).length
   const personalMatches = coachMatches(history)
@@ -86,8 +84,9 @@ export function profilePool(history = activeHistory(), profile = readDraft()) {
     }
     return map
   }
+  /** Games in another role or in Flex say nothing about this role, so they count as none. */
   const roleEntry = (role: Role, championId: number): PoolEntry =>
-    getRoleStats(role).get(championId) ?? entry(championId)
+    getRoleStats(role).get(championId) ?? { championId, games: 0, wins: 0 }
   const played = (role: Role) => [...getRoleStats(role).values()]
     .sort((a, b) => b.games - a.games || b.wins - a.wins || a.championId - b.championId)
   /** The whole pool, the same in My pool and in Draft. Without a saved one it is every champion played in Solo. */
@@ -114,16 +113,4 @@ export function profilePool(history = activeHistory(), profile = readDraft()) {
       return saveChampionPool(key, pool)
     },
   }
-}
-
-function gameCounts(history?: PersonalHistory) {
-  const stats = new Map<number, PoolEntry>()
-  for (const match of history?.matches ?? []) {
-    const { championId, won } = match.participants[match.selfIndex]
-    const row = stats.get(championId) ?? { championId, games: 0, wins: 0 }
-    row.games++
-    if (won) row.wins++
-    stats.set(championId, row)
-  }
-  return stats
 }

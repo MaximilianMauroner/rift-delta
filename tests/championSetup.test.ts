@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { planBuild, setupChoices } from '../src/views/champions/builds'
+import { evidenceLabel, planBuild, setupChoices } from '../src/views/champions/builds'
 import { adjustment, mergeRunePages, popular, type Catalog, type Entry, type Setup } from '../src/views/champions/setup'
 
 const row: Entry = { games: 46, wins: 29, display: true, adjustedPp: 13, interval95Pp: [2, 24], confidence: 'supported' }
@@ -52,4 +52,8 @@ test('a rune page counts once whatever the order of its secondary runes', () => 
   assert.equal(plan({})?.chosen, 'G + B + C + D + E + F')
   assert.equal(plan({ runes: reversed })?.pin, 'G + B + C + D + E + F')
   assert.equal(plan({ runes: 'A + B + C + D + F + E' })?.chosen, 'A + B + C + D + E + F')
+  const overItself = planBuild({ published, pins: {}, fallback: [], threat: () => '', remote: slot => slot === 'runes'
+    ? [{ slot, option: reversed, mostPlayed: 'G + B + C + D + E + F', confidence: 'Strong', adjustedPp: 3, interval90Pp: [1, 5] }] : [] })[0].pick!
+  assert.equal(overItself.adjustedPp, undefined, 'a page is no gain over itself')
+  assert.equal(evidenceLabel(overItself), 'Descriptive')
 })

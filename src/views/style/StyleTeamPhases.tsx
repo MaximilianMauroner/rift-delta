@@ -10,7 +10,7 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
       <section className="style-phase"><h3>First 15 minutes</h3><Badge>Gold lead at 15</Badge>
         {teams.map((team, i) => {
           const earlyGold = measures[i].find(measure => measure.metric.key === 'fullTeamGoldDiffAt15')
-          return <p key={team.id}><strong>{team.name}</strong> {earlyGold
+          return <p key={team.id}><strong>{team.name}</strong> {earlyGold && earlyGold.value !== null
             ? <>{formatStyleValue(earlyGold.metric, earlyGold.value)} gold. {earlyGold.games} of {team.games} games.</>
             : 'Gold lead at 15 not recorded.'}</p>
         })}
@@ -22,7 +22,7 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
           {DURATION_BINS.map(bin => {
             const result = team.durationWins[bin.key]
             return <div key={bin.key} className="style-duration-row"><span>{bin.label}</span>
-              <span className="style-duration-bar" aria-hidden="true">{result ? <span style={{ width: `${100 * result[0] / result[1]}%` }} /> : null}</span>
+              <span className="style-duration-bar" data-empty={!result || undefined} aria-hidden="true">{result ? <span style={{ width: `${100 * result[0] / result[1]}%` }} /> : null}</span>
               <span>{result ? `${result[0]} won, ${result[1] - result[0]} lost, ${Math.round(100 * result[0] / result[1])}%` : 'No games'} {result && result[1] < 10 ? <Badge>Small sample</Badge> : null}</span></div>
           })}
         </div>)}

@@ -8,7 +8,10 @@ import { draftRequest, previewDraft, readDraftGrade, recordedDraft, type DraftGa
 function probability(value: number) { return (100 * value).toFixed(1) + '%' }
 /** Both sides from blue's printed chance, so the two add up to 100. */
 function sideProbability(blue: number, red: number) { return red ? (100 - parseFloat(probability(blue))).toFixed(1) + '%' : probability(blue) }
-function shift(pp: number) { return (pp > 0 ? '+' : '') + pp.toFixed(1) + ' pp' }
+function shift(pp: number) {
+  const size = Math.abs(pp).toFixed(1)
+  return (Number(size) === 0 ? '' : pp > 0 ? '+' : '−') + size + ' pp'
+}
 
 export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: DraftGame[] }) {
   const [blue, setBlue] = useState('')
@@ -43,7 +46,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
           <option value="">Choose blue team</option>
           {[game.teamA, game.teamB].map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
         </Select></label>
-        {game.gameNumber > 1 && <label><input type="checkbox" checked={fearless} disabled={live === 'loading'} onChange={event => { setFearless(event.target.checked); setLive(undefined) }} /> Fearless · Exclude earlier picks by either team</label>}
+        {game.gameNumber > 1 && <label className="flex items-center gap-2"><input type="checkbox" checked={fearless} disabled={live === 'loading'} onChange={event => { setFearless(event.target.checked); setLive(undefined) }} /><span>Fearless · Exclude earlier picks by either team</span></label>}
       </>}
       {board && game.patch ? <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'} focusableWhenDisabled>Grade draft</Button>

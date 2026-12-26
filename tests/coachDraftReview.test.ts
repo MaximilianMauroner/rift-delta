@@ -11,6 +11,7 @@ import {
   type CounterfactualRequest, type DraftPick,
 } from '../src/domains/coach/types'
 import { activeHistory, coachMatches } from '../src/views/pool/storage'
+import { eventWords, playerName } from '../src/views/review/words'
 import { primaryRoleOf, profilePool } from '../src/views/draft/pool'
 import { readDraft, remember } from '../src/views/pool/storage'
 
@@ -298,6 +299,12 @@ test('primaryRoleOf and forRole isolate Solo games by role with recency stats', 
     assert.equal(pool.save(pool.champions().filter(row => row.championId !== 202)), true)
     assert.deepEqual(pool.forRole('BOTTOM').pool.find(row => row.championId === 222), { championId: 222, games: 1, wins: 1, daysSincePlayed: 76 })
     for (const role of ROLES) assert.deepEqual(pool.forRole(role).pool.map(r => r.championId).toSorted((a, b) => a - b), [64, 222])
+    // A chosen champion without Solo games in the role has no record there: not its Jungle win, nor a Flex win.
+    assert.deepEqual(pool.forRole('BOTTOM').pool.find(row => row.championId === 64), { championId: 64, games: 0, wins: 0 })
+    assert.equal(pool.save([...pool.champions(), { championId: 266, pinned: false }]), true)
+    for (const role of ['TOP', 'BOTTOM'] as const) {
+      assert.deepEqual(pool.forRole(role).pool.find(row => row.championId === 266), { championId: 266, games: 0, wins: 0 })
+    }
     // An emptied pool stays empty, and the games do not fill it again.
     assert.equal(pool.save([]), true)
     assert.deepEqual(profilePool(history).champions(), [])
@@ -363,4 +370,12 @@ test('only a new live review generation or an idle refresh hint triggers a reloa
   }
   controller.abort()
   await assert.rejects(client.waitForReviewUpdate(current, controller.signal), { name: 'AbortError' })
+})
+
+test('the live review reads in words, and a numbered player goes by the champion', () => {
+  assert.equal(eventWords('TOWER_BUILDING, CHAMPION_KILL, HORDE'), 'Turret, Champion kill, Voidgrubs')
+  assert.equal(eventWords('SOME_NEW_EVENT'), 'Some new event')
+  assert.equal(eventWords('Blue steals Baron. A CS lead for DRX.'), 'Blue steals Baron. A CS lead for DRX.')
+  assert.equal(playerName({ playerId: '4', championId: 22 }), championById.get(22)!.name)
+  assert.equal(playerName({ playerId: 'Player#EUW', championId: 22 }), 'Player#EUW')
 })

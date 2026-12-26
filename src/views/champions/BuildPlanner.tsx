@@ -6,7 +6,7 @@ import { Select } from '../../components/ui/select'
 import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { LoadFailure } from '../../components/ui/load-failure'
-import { formatCount, formatShare } from './format'
+import { formatCount, formatShare, formatSignedPp, formatSignedPpInterval } from './format'
 import { focusAfterRemoval } from '../../browser/focus'
 import { focusIfLost, headingIn } from './useChampionFocus'
 import type { Selection, useSetup } from './setup'
@@ -85,7 +85,7 @@ function Evidence({ pick }: { pick: Recommendation }) {
   return <>
     {confidence !== 'Descriptive' && <>
       <span className="build-confidence" data-level={confidence}>{confidence}</span>
-      <small>Adjusted ΔWR {pick.adjustedPp! > 0 && '+'}{pick.adjustedPp} pp · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {interval?.join(' to ')} pp</small>
+      <small>Adjusted ΔWR {formatSignedPp(pick.adjustedPp! / 100)} · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {formatSignedPpInterval(interval ? [interval[0] / 100, interval[1] / 100] : null)}</small>
       <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatCount(Math.round(pick.effectiveGames), 'effective game')}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
       {confidence === 'Toss-up' && <small>Popular options are statistically indistinguishable within 3 pp</small>}

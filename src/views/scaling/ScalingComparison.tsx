@@ -27,11 +27,12 @@ const ChampionOptions = memo(function ChampionOptions({ entries }: { entries: En
   ))
 })
 
-export function MiniCurve({ entry, first }: { entry: Entry; first: number }) {
-  const coords = entry.curve.filter(p => p.minute <= 35).map(p => `${(p.minute - first) * 100 / (35 - first)},${50 - (p.p - .5) * 400}`)
+export function MiniCurve({ entry, first, scale: [low, high] }: { entry: Entry; first: number; scale: [number, number] }) {
+  const y = (p: number) => 100 * (high - p) / (high - low)
+  const coords = entry.curve.filter(p => p.minute <= 35).map(p => `${(p.minute - first) * 100 / (35 - first)},${y(p.p)}`)
   return (
     <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+      <path d={`M0 ${y(.5)}H100`} stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
       <polyline points={coords.join(' ')} stroke="currentColor" fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   )

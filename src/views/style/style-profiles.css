@@ -149,6 +149,7 @@
 .style-duration-row { display: grid; grid-template-columns: 9rem minmax(3.75rem, 1fr) minmax(14rem, auto); gap: 12px; align-items: center; font-size: var(--type-xs); }
 .style-duration-row > :last-child { font-family: var(--sans); }
 .style-duration-bar { height: 10px; background: var(--down-wash); overflow: hidden; }
+.style-duration-bar[data-empty] { background: none; }
 .style-duration-bar > span { display: block; height: 100%; background: var(--up); }
 @media (min-width: 64em) { .style-stage { grid-template-columns: minmax(0, 1.75fr) minmax(21.25rem, 1fr); } }
 @media (max-width: 63.9375em) {
@@ -160,7 +161,8 @@
   .style-axis-full { align-items: center; max-width: 100%; width: max-content; }
   .style-radar:not(.style-radar-unavailable) .style-align-end .style-axis-full { flex-direction: row-reverse; }
   .style-axis-icon { margin-top: 0; }
-  .style-radar { margin-block: calc(var(--radar-size) * -0.06) calc(var(--radar-size) * -0.08); }
+  /* The top and bottom labels start 17% in from the edge. A large radar gives back what they leave empty; a small one adds what they need. */
+  .style-radar { --label-room: calc(var(--radar-size) * 0.17 - 4.5 * var(--type-base)); margin-block: calc(-1 * min(var(--label-room), var(--radar-size) * 0.06)) calc(-1 * min(var(--label-room), var(--radar-size) * 0.08)); }
   .style-radar-unavailable { margin-block: 0; }
 }
 @media (min-width: 48em) { .style-phase-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .style-phase-wide { grid-column: 1 / -1; } }

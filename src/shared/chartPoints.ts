@@ -86,7 +86,7 @@ export function formatChartInfluence(detail?: ChartPointDetail) {
   }
 
   if (detail.passive) return 'Passive rank movement'
-  if (detail.kind === 'current-standing') return `Current ${detail.visibleDeltaUnit === 'rank' ? 'rank' : 'Power'}, as the rankings show it`
+  if (detail.kind === 'current-standing') return `Current ${detail.visibleDeltaUnit === 'rank' ? 'rank' : 'Power'} in the rankings`
   if (detail.kind && isTournamentBoundaryKind(detail.kind)) return detail.event ? formatEventName(detail.event) : tournamentBoundaryKindLabel(detail.kind)
   const result = formatResult(detail)
   const parts = [

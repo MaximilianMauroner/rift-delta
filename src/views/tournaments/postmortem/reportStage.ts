@@ -27,6 +27,7 @@ export function reportGameTimes(report: TournamentReport) {
  */
 const SERIES_GAP_MS = 3 * 60 * 60 * 1000
 
+/** `date` is the start of the last game, as in the match list. */
 export type ReportSeries = { date: string; opponent: string; wins: number; losses: number; unknown: number }
 
 /** A team's games as series, oldest first: consecutive games against one opponent with a short wait between them. */
@@ -45,6 +46,7 @@ export function reportTeamSeries(report: TournamentReport, teamId: string): Repo
       : previous.day === game.day)
     if (!continues) series.push({ date: game.time ?? game.day, opponent: game.opponent, wins: 0, losses: 0, unknown: 0 })
     const current = series.at(-1)!
+    current.date = game.time ?? game.day
     if (game.winnerId === teamId) current.wins++
     else if (game.winnerId === game.opponent) current.losses++
     else current.unknown++

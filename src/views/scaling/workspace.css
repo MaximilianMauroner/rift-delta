@@ -190,6 +190,7 @@
 .scale-bar { height: 7px; border-radius: var(--r-md); background: var(--sunk); }
 .scale-bar i { display: block; height: 100%; background: var(--curve); border-radius: inherit; }
 .scale-money i { background: var(--second); }
+.scale-bar[data-loss] i { background: var(--down); }
 .scale-objective { grid-template-columns: 9.25rem 1fr 4.75rem 7.75rem 4.0625rem 1rem; padding: 0 16px; }
 .scale-take { background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); margin-bottom: 6px; }
 .scale-take summary { min-height: 3rem; font-size: var(--type-sm); cursor: pointer; }

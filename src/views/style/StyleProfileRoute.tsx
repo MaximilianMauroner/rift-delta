@@ -21,7 +21,7 @@ import { StyleDiscovery } from './StyleDiscovery'
 import { StyleRadar } from './StyleRadar'
 import { StyleTeamPhases } from './StyleTeamPhases'
 import { StyleThreats } from './StyleThreats'
-import { formatStyleValue, profileReading, stylePairKey } from './presentation'
+import { formatStyleValue, gameCount, PAIRS_PER_PAGE, profileReading, stylePairKey } from './presentation'
 import './style-profiles.css'
 import { formatDate } from '../../shared/display'
 import { plainError } from '../../shared/errors'
@@ -32,7 +32,7 @@ function entityKey(entity: StyleEntity) {
   return 'role' in entity ? playerKey(entity) : entity.id
 }
 function optionLabel(entity: StyleEntity) {
-  return `${entity.name} (${'role' in entity ? `${entity.team}, ` : ''}${entity.games} games${entity.games < MIN_GAMES ? ', no percentiles' : ''})`
+  return `${entity.name} (${'role' in entity ? `${entity.team}, ` : ''}${gameCount(entity.games)}${entity.games < MIN_GAMES ? ', no percentiles' : ''})`
 }
 
 export function EntityStyle({ id, role, scope }: { id: string; role?: string; scope: string }) {
@@ -124,7 +124,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
                 {row.percentile !== null && <i style={{ width: row.percentile + '%' }} />}
               </span>
               <strong>{formatStyleValue(row.metric, row.value)}</strong>
-              <small>{row.games} games</small>
+              <small>{gameCount(row.games)}</small>
             </div>)}
           </div>
         })}
@@ -132,10 +132,10 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
       <div className="style-stage">
         <Panel className="style-radar-panel" aria-labelledby="style-entity-title">
           <header className="style-entity-head"><div className="style-series-a"><h2 id="style-entity-title"><span className="style-swatch" aria-hidden="true" />{entity.name}</h2>
-            <p className="style-muted">{'role' in entity ? `${entity.role}, ${entity.team}. ` : `${entity.league ?? 'Home league not recorded'}. `}{entity.games} games.</p>
+            <p className="style-muted">{'role' in entity ? `${entity.role}, ${entity.team}. ` : `${entity.league ?? 'Home league not recorded'}. `}{gameCount(entity.games)}.</p>
             {entity.games < MIN_GAMES ? <p className="style-sample-note">Under 20 games. No percentiles.</p> : null}</div>
             {comparison ? <div className="style-comparison-head style-series-b"><p className="style-muted">Compared with</p><h3><span className="style-swatch" aria-hidden="true" />{comparison.name}</h3>
-              <p className="style-muted">{'role' in comparison ? `${comparison.team}. ` : ''}{comparison.games} games.</p>
+              <p className="style-muted">{'role' in comparison ? `${comparison.team}. ` : ''}{gameCount(comparison.games)}.</p>
               {comparison.games < MIN_GAMES ? <p className="style-sample-note">Under 20 games. No percentiles.</p> : null}</div> : null}
           </header>
           {!comparison && <p className="style-reading">{profileReading(measures)}</p>}
@@ -163,6 +163,9 @@ export function StyleProfileRoute() {
   const comparing = pair !== null
   const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null
     : document.querySelector<HTMLElement>('[data-style-retry], #style-entity-title, .style-discovery-title'))
+  /** How far the list was opened. It lives here, so going back from a pair finds that pair again. */
+  const [shown, setShown] = useState<{ list: string; limit: number }>()
+  const list = JSON.stringify(['scope', 'view', 'role', 'q'].map(key => query.get(key)))
   /** The pair last opened from the list, while its profile is shown. */
   const opened = useRef(pair)
   useEffect(() => {
@@ -191,6 +194,6 @@ export function StyleProfileRoute() {
             action={<Button variant="outline" data-style-retry onClick={event => { handOffFocus(event); retry() }}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />
-              : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}
+              : <StyleDiscovery limit={shown?.list === list ? shown.limit : PAIRS_PER_PAGE} setLimit={limit => setShown({ list, limit })} searchRef={searchRef} artifact={state.data} query={query} />}
   </RouteFrame>
 }

@@ -64,7 +64,7 @@ export function GoldValuePanel({ gold: base, strata, minute = 30, onMinute = () 
           {rows.toSorted((a, b) => (b.sample?.deltaWinProbability ?? -Infinity) - (a.sample?.deltaWinProbability ?? -Infinity)).map(({ role, sample }) => (
             <div className="scale-money" key={role}>
               <b>{ROLE_LABELS[role]}</b>
-              <span className="scale-bar"><i style={{ width: Math.abs(sample?.deltaWinProbability ?? 0) / limit * 100 + '%' }} /></span>
+              <span className="scale-bar" data-loss={(sample?.deltaWinProbability ?? 0) < 0 || undefined}><i style={{ width: Math.abs(sample?.deltaWinProbability ?? 0) / limit * 100 + '%' }} /></span>
               <strong>{sample ? points(sample.deltaWinProbability) : '—'}
                 {sample && <small>{interval(sample.low, sample.high)}</small>}
               </strong>

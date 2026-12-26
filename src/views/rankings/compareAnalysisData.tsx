@@ -104,7 +104,7 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
     label: 'Opponent power',
     cell: (r) => formatRating(r.averageOpponentRating),
   },
-  { key: 'connectivity', label: 'Connectivity', cell: (r) => formatRatio(r.connectivity) },
+  { key: 'connectivity', label: 'International sample', cell: (r) => formatRatio(r.connectivity) },
 ]
 
 export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
@@ -149,7 +149,7 @@ export const REGION_PROFILE_METRICS: CompareProfileMetric<RegionStrength>[] = [
   { key: 'adjusted', label: 'Vs opponent strength', value: (r) => r.opponentAdjustedWinRate, format: formatRatio },
   { key: 'expected', label: 'Vs expected', value: (r) => r.winsOverExpected, format: formatSignedDecimal },
   { key: 'opponent', label: 'Opponent power', value: (r) => r.averageOpponentRating, format: formatRating, better: null },
-  { key: 'connectivity', label: 'Connectivity', value: (r) => r.connectivity, format: formatRatio, better: null },
+  { key: 'connectivity', label: 'International sample', value: (r) => r.connectivity, format: formatRatio, better: null },
 ]
 
 export function regionKey(region: RegionStrength) {

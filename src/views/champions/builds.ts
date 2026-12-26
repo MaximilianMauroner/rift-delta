@@ -3,6 +3,7 @@ import { runeAsset, runeIdFromValue, shardAsset, shardIdFromValue, spellAsset } 
 import { analogsSchema, personalizationSchema } from '../../domains/coach/types.ts'
 import { z } from 'zod'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { formatSignedPp } from './format'
 import { popular, runePageKey, type Asset, type Catalog, type Selection, type Setup } from './setup'
 
 export const slotLabels = {
@@ -152,7 +153,14 @@ export function planBuild({ published, remote, fallback, threat, pins }: PlanInp
       const key = runePageKey(name.split(' + '))
       return options.find(option => runePageKey(option.name.split(' + ')) === key)?.name ?? key
     }
-    const same = (row?: Recommendation) => row && { ...row, option: listed(row.option), mostPlayed: row.mostPlayed && listed(row.mostPlayed) }
+    const same = (row?: Recommendation) => {
+      if (!row) return
+      const option = listed(row.option), mostPlayed = row.mostPlayed && listed(row.mostPlayed)
+      // Two orders of one page: the estimate would be a gain of the page over itself.
+      return row.option !== row.mostPlayed && option === mostPlayed
+        ? { ...row, option, mostPlayed, adjustedPp: undefined, interval90Pp: undefined, interval95Pp: undefined }
+        : { ...row, option, mostPlayed }
+    }
     const model = same(remote(slot).find(row => row.slot === slot))
     const base = same(published?.picks.find(row => row.slot === slot) ?? fallback.find(row => row.slot === slot))
     const pin = pins[slot] && listed(pins[slot])
@@ -288,7 +296,7 @@ function readRecommendationRows(raw: unknown, catalog?: Catalog): Recommendation
       mostPlayed: row.coldStart ? undefined : row.mostPlayed?.optionName,
       confidence: choice.confidenceTier, analogs: choice.analogs?.length ? choice.analogs : row.analogs,
       adjustedPp: choice.adjustedPp, interval90Pp: choice.ci90, effectiveGames: choice.effectiveN,
-      reason: choice.contextShiftPp ? 'Draft adjustment ' + choice.contextShiftPp.toFixed(2) + ' pp' : undefined,
+      reason: choice.contextShiftPp ? 'Draft adjustment ' + formatSignedPp(choice.contextShiftPp / 100, 2) : undefined,
     })
   }
   if (pathComparison) {

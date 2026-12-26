@@ -12,10 +12,10 @@ function report(games: Game[]) {
   return { games: rows, teams: [{ participants: [{ games: played }] }] } as unknown as TournamentReport
 }
 
-test('a series across midnight UTC is one result, dated by its first game', () => {
+test('a series across midnight UTC is one result, dated by its last game like the match list', () => {
   assert.deepEqual(reportTeamSeries(report([
     ['2025-07-06T00:40:00Z', 'them', 'us'], ['2025-07-05T22:50:00Z', 'them', 'us'], ['2025-07-05T23:45:00Z', 'them', 'them'],
-  ]), 'us'), [{ date: '2025-07-05T22:50:00Z', opponent: 'them', wins: 2, losses: 1, unknown: 0 }])
+  ]), 'us'), [{ date: '2025-07-06T00:40:00Z', opponent: 'them', wins: 2, losses: 1, unknown: 0 }])
 })
 
 test('a long wait or another opponent starts a new series', () => {

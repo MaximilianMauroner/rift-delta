@@ -118,7 +118,7 @@ export async function runWorldsSimulation(input: Worlds2026EventInput, forecastI
     }
     for (const state of replay.teams) {
       const row = report.teams.find((row) => row.id === state.id)!
-      row.state = state.eliminatedAt ? `Eliminated · ${state.eliminatedAt}` : `Reached ${state.reached}`
+      row.state = state.eliminatedAt ? `Eliminated · ${state.eliminatedAt}` : state.reached === 'champion' ? 'Champion' : `Reached ${state.reached}`
       if (state.reached !== 'quarterfinal') row.stages.semifinal = 1
       if (state.reached === 'final' || state.reached === 'champion') row.stages.final = 1
       if (state.reached !== 'quarterfinal') row.deterministicStages.semifinal = true
@@ -156,6 +156,9 @@ export async function runWorldsSimulation(input: Worlds2026EventInput, forecastI
   return finishReport(report, started)
 }
 
+const MODEL_ASSUMPTION = 'Frozen Power, uncertainty, roster and model/config; independent neutral games from the existing shared probability provider. Side/pick and draft choices are not modeled.'
+const SAMPLING_ASSUMPTION = 'Monte Carlo sampling error measures finite trials only. It is separate from model uncertainty and calibration. A sampled zero does not prove elimination.'
+
 function initialReport(input: Worlds2026EventInput, options: SimulationOptions): WorldsReport {
   const field = [...input.directEntrants, ...input.playIn.entrants]
   return {
@@ -171,10 +174,11 @@ function initialReport(input: Worlds2026EventInput, options: SimulationOptions):
     matches: [], unavailable: [], method: 'observed-state', engineVersion: 'worlds-2026-composition-v1',
     trials: 0, seed: options.seed, elapsedMs: 0, counts: [], hypotheticalMatchups: [],
     model: null,
+    // finishReport drops the ones that do not apply to the calculation that was made.
     assumptions: [
       'Conditional on the supplied observations. Evidence tags are caller assertions, not official-source certification.',
-      'Frozen Power, uncertainty, roster and model/config; independent neutral games from the existing shared probability provider. Side/pick and draft choices are not modeled.',
-      'Monte Carlo sampling error measures finite trials only. It is separate from model uncertainty and calibration. A sampled zero does not prove elimination.',
+      MODEL_ASSUMPTION,
+      SAMPLING_ASSUMPTION,
       'Future Swiss draws are unavailable until the sequential displacement/look-ahead and waiver procedure is established. No uniform legal Swiss matching is used.',
     ],
   }
@@ -253,6 +257,11 @@ function zeroFinishes(): Record<WorldFinish, number> {
 }
 function finishReport(report: WorldsReport, started: number): WorldsSimulationResult {
   report.elapsedMs = performance.now() - started
+  const swissOver = ['Knockout draw pending', 'Knockout', 'Completed'].includes(report.currentStage)
+  report.assumptions = report.assumptions.filter((assumption) =>
+    assumption === MODEL_ASSUMPTION ? report.model !== null
+      : assumption === SAMPLING_ASSUMPTION ? report.trials > 0
+        : !swissOver || !assumption.startsWith('Future Swiss'))
   return { status: 'supported', report }
 }
 
