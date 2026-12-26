@@ -718,6 +718,37 @@ class CollectorFlow(unittest.TestCase):
             self.assertEqual(state["seeds"], [])
             self.assertEqual(state["strata"][stratum]["seedsPolled"], 1)
 
+    def test_a_403_on_one_ladder_lets_the_other_ranks_enroll(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp), retro_per_seed=0, max_active_seeds=100)
+            riot = FakeRiot({})
+            ladders: list[str] = []
+            master_open = False
+
+            def transport(url, headers):
+                if "/lol/league/" in url:
+                    ladders.append(url)
+                if "/masterleagues/" in url and not master_open:
+                    return 403, {}, b""
+                return riot(url, headers)
+
+            client = collector.RiotClient("offline", transport, sleep=lambda _: None, limits=((1000, 1.0),))
+            archive = collector.Archive(config)
+            self.addCleanup(archive.store.close)
+            run = collector.Collector(config, client, archive, collector.new_state(config), random.Random(0))
+            with patch("time.monotonic", return_value=1000.0) as clock:
+                with self.assertRaisesRegex(collector.RiotHTTPError, "HTTP 403"):
+                    run.enroll()
+                self.assertTrue(run.enroll())
+                self.assertEqual(len(ladders), 2)
+                self.assertNotIn("/masterleagues/", ladders[1])
+                self.assertTrue(run.state["seeds"])
+
+                master_open = True
+                clock.return_value = 1000.0 + 601
+                run.enroll()
+                self.assertIn("/masterleagues/", ladders[2])
+
     def test_history_backfill_fetches_prior_matches_without_recursing_or_leaking_future(self):
         # Forward match at +2h; prior match at -3h; future match at +5h (must be excluded by backfill window).
         riot = FakeRiot({"NA1_fwd": 2 * HOUR, "NA1_prior": -3 * HOUR, "NA1_later": 5 * HOUR})
