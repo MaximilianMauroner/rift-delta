@@ -255,6 +255,19 @@ test('spread grid batches match scalar sums exactly across all tail lengths', ()
   }
 })
 
+test('spread fits with NaN likelihoods match the scalar sums exactly', () => {
+  const overflow = { observed: 0.0001, noise: 0, quadratic: 1e-312, linear: 0 }
+  const flat = { observed: 0, noise: 0, quadratic: 0, linear: 0 }
+  for (const group of [[overflow], [overflow, flat, flat, flat], [flat, flat, overflow, flat, flat]]) {
+    for (const needPosteriors of [true, false]) {
+      assert.deepStrictEqual(
+        fitSpreadPopulation(group, { needPosteriors }),
+        fitSpreadPopulation(group, { needPosteriors, scalarReference: true }),
+      )
+    }
+  }
+})
+
 test('shrunken matchup spreads stay small without lane effects and cover the simulated spread with them', () => {
   const options = { minCellGames: 20, minCells: 3, minCoverage: 0.5 }
   const lanes = (sim: ReturnType<typeof laneSimulation>) => matchupSpreads(sim.counted, sim.inference, options).spreads

@@ -264,11 +264,11 @@ export function fitSpreadPopulation(
 ): { posteriors: SpreadPosterior[]; typical: number; typical95: [number, number] } {
   const needPosteriors = options.needPosteriors ?? true
   const count = observations.length
-  // The scalar tail also serves as the reference implementation in exact parity tests.
-  const grouped = options.scalarReference ? 0 : count - count % 4
   const likelihood = new Float64Array(count * GRID_SIZE)
   const lStart = new Int32Array(count)
   const lEnd = new Int32Array(count)
+  // The scalar loops also serve as the reference implementation in exact parity tests.
+  let scalar = options.scalarReference ?? false
   for (let i = 0; i < count; i++) {
     const off = i * GRID_SIZE
     likelihoodInto(observations[i]!, likelihood, off)
@@ -278,11 +278,15 @@ export function fitSpreadPopulation(
       if (likelihood[off + j]! > 0) {
         if (j < s) s = j
         e = j + 1
+      } else if (likelihood[off + j] !== 0) {
+        // Extreme moments can overflow to NaN. The shortcuts below need exact zeros here.
+        scalar = true
       }
     }
     lStart[i] = s
     lEnd[i] = e
   }
+  const grouped = scalar ? 0 : count - count % 4
 
   // Marginal likelihood of every champion under every prior, and the prior's posterior weight.
   const marginal = needPosteriors ? new Float64Array(PRIOR_COUNT * count) : null
@@ -377,8 +381,8 @@ export function fitSpreadPopulation(
         const h = kept[k]!
         const factor = weight[h]! / marginal![h * count + i]!
         const pOff = h * GRID_SIZE
-        const jStart = options.scalarReference ? PRIOR_START[h]! : Math.max(PRIOR_START[h]!, lStart[i]!)
-        const jEnd = options.scalarReference ? PRIOR_END[h]! : Math.min(PRIOR_END[h]!, lEnd[i]!)
+        const jStart = scalar ? PRIOR_START[h]! : Math.max(PRIOR_START[h]!, lStart[i]!)
+        const jEnd = scalar ? PRIOR_END[h]! : Math.min(PRIOR_END[h]!, lEnd[i]!)
         for (let j = jStart; j < jEnd; j++) mass[j]! += factor * PRIOR_MASS[pOff + j]! * likelihood[lOff + j]!
       }
       let sum = 0
