@@ -242,6 +242,22 @@ describe('proPosterior history and checkpoints', () => {
     assert.equal(metrics.accuracy, 1)
   })
 
+  it('excludes unmatched games regardless of final calibration', () => {
+    const predictions = [
+      { id: 'missing', date: '2026-03-02', teamA: 'Gen.G', teamB: 'T1' },
+    ] as PregamePrediction[]
+    const matches = [{ id: 'missing', sourceGameId: 'absent' }] as MatchRecord[]
+    for (const raw of [0, 0.2]) {
+      const pro = {
+        ...samplePro,
+        gamePredictions: {},
+        history: { 'Gen.G': { '2026-03-01': 1550 }, T1: { '2026-03-01': 1500 } },
+        meta: [0, raw, 0],
+      }
+      assert.deepEqual(projectWalkForwardPredictions(predictions, matches, pro), [])
+    }
+  })
+
   it('uses dated uncertaintyHistory on checkpoints and priorDefault for unseen teams', () => {
     const pro: ProPublication = {
       ...samplePro,

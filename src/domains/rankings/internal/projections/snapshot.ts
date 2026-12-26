@@ -1,4 +1,4 @@
-import { posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
+import { matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -1448,8 +1448,9 @@ export function createStaticRankingData({
   const walkForwardModel = pro?.gamePredictions
     ? { version: pro.modelVersion, configHash: pro.modelConfigHash }
     : { version: transparentGprModelMetadata.version, configHash: transparentGprModelMetadata.configHash }
+  const probabilities = pro?.gamePredictions ? matchedGameProbabilities(matches, pro) : undefined
   const walkForwardPredictions = pro?.gamePredictions
-    ? projectWalkForwardPredictions(globalRanking.predictions, matches, pro)
+    ? projectWalkForwardPredictions(globalRanking.predictions, matches, pro, probabilities)
     : globalRanking.predictions
 
   const result: StaticRankingData = {
@@ -1497,6 +1498,7 @@ export function createStaticRankingData({
       ratingProof: playerRatingProof,
     },
     replayEvidence: createReplayEvidence({ matches, predictions: walkForwardPredictions,
+      replayIds: probabilities ? new Set(probabilities.keys()) : undefined,
       model: walkForwardModel, dataMode: resolvedDataMode }),
     walkForward: {
       metrics: summarizePredictions(walkForwardPredictions, walkForwardModel),
