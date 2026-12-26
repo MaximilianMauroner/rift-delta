@@ -93,6 +93,8 @@ let sitemapCache
 const appShellCache = new Map()
 const BUCKET_READINESS_CACHE_TTL_MS = 5_000
 let bucketReadinessCache
+const SCHEDULER_STATUS_CACHE_TTL_MS = 15_000
+let schedulerStatusCache
 
 const server = createServer(async (request, response) => {
   try {
@@ -331,7 +333,17 @@ async function readinessStatus() {
   }
 }
 
-async function schedulerStatus() {
+/** Answers every request within the TTL from one read, including requests that arrive while it runs. */
+function schedulerStatus() {
+  const now = Date.now()
+  if (schedulerStatusCache && schedulerStatusCache.expiresAt > now) return schedulerStatusCache.value
+  const entry = { value: readSchedulerStatus(), expiresAt: now + SCHEDULER_STATUS_CACHE_TTL_MS }
+  schedulerStatusCache = entry
+  entry.value.catch(() => { if (schedulerStatusCache === entry) schedulerStatusCache = undefined })
+  return entry.value
+}
+
+async function readSchedulerStatus() {
   const remote = await readBucketJson(process.env.RANKING_TRIGGER_STATE_KEY ?? 'raw/refresh-trigger-state.json', bucketStorage)
   let state = remote.found ? remote.value : null
   if (!state) {
