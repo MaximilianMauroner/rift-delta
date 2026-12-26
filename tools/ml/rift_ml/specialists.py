@@ -12,7 +12,14 @@ import pyarrow.parquet as pq
 
 from . import entities, native
 from .choices.estimator import estimate
-from .choices.extract import _kits, extract, extract_native, load_decisions
+from .choices.extract import (
+    _kits,
+    decision_count,
+    extract,
+    extract_native,
+    load_decisions,
+    read_shards,
+)
 from .choices.serve import fit_choices, fit_choices_parquet
 from .choices.validation import hidden_champion_ll, lead_balance, random_item_placebo
 from .draft.model import fit, kit_matrix
@@ -24,7 +31,7 @@ from .ratings.world import replay
 from .world_model import Runtime
 
 
-def _load_legendary_slot1_arrays(decisions_parquet):
+def _load_legendary_slot1_arrays(decisions_parquet, lake):
     """Read `kind == 'legendary' and slot == 1` columns directly as compact arrays (no Decision objects)."""
     cols = [
         "match",
@@ -49,23 +56,17 @@ def _load_legendary_slot1_arrays(decisions_parquet):
         "z0",
         "skill",
     ]
-    dp = Path(decisions_parquet)
-    pre_dir = dp.with_name(dp.name + ".shards")
-    pre_manifest = pre_dir / "manifest.json"
-    tbl = None
-    if pre_manifest.is_file():
-        try:
-            entries = json.loads(pre_manifest.read_text())
-            leg1_files = [
-                pre_dir / e["file"]
-                for e in entries
-                if e["kind"] == "legendary" and int(e["slot"]) == 1 and int(e["rows"]) > 0
-            ]
-            if leg1_files:
-                tbl = pa.concat_tables([pq.read_table(p, columns=cols) for p in leg1_files])
-        except Exception:
-            tbl = None
-    if tbl is None:
+    shards = read_shards(decisions_parquet)
+    if shards is not None:
+        files = [
+            file
+            for (_, kind, slot), (file, rows) in shards.items()
+            if kind == "legendary" and slot == 1 and rows > 0
+        ]
+        if not files:
+            return None
+        tbl = pa.concat_tables([pq.read_table(p, columns=cols) for p in files])
+    else:
         tbl = pq.read_table(
             decisions_parquet,
             columns=cols,
@@ -73,6 +74,15 @@ def _load_legendary_slot1_arrays(decisions_parquet):
         )
     if tbl.num_rows == 0:
         return None
+    ids = pq.read_table(Path(lake) / "matches.parquet", columns=["match_id"])["match_id"]
+    position = pc.index_in(tbl["match"], value_set=ids.combine_chunks())
+    if position.null_count:
+        raise ValueError("Decisions name matches that are not in the lake")
+    # Shards group rows by role. Put them back in extraction order, see `_in_order`.
+    order = np.lexsort((
+        np.array(tbl["role"].to_pylist()), tbl["ts"].to_numpy(), position.to_numpy()
+    ))
+    tbl = tbl.take(pa.array(order))
     action_col = tbl["action"].combine_chunks()
     # Every legendary action is a 1-element list; extract int64 directly.
     act_offs = action_col.offsets.to_numpy(zero_copy_only=False)
@@ -120,22 +130,37 @@ def _load_legendary_slot1_arrays(decisions_parquet):
     }
 
 
+def _in_order(items):
+    """Rows by match, time and role. The seeded placebo and the float32 GPU sums depend on row
+    order, so both paths need the same one. Extraction order is by match and time already, but
+    shards do not record which of two roles came first within a millisecond."""
+    match = {}
+    for r in items:
+        match.setdefault(r.match, len(match))
+    return sorted(items, key=lambda r: (match[r.match], r.ts, r.role))
+
+
+def _top_pair(actions):
+    """The two most bought items. The lower item id wins a tie, whatever the row order."""
+    values, counts = np.unique(np.asarray(actions, dtype=np.int64), return_counts=True)
+    first, second = values[np.argsort(-counts, kind="stable")[:2]]
+    return int(first), int(second)
+
+
 def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
     embeddings = root / "c1_entities/embeddings.npz"
     workers_env = os.getenv("RIFT_ML_WORKERS", "").strip()
     workers = int(workers_env) if workers_env else None
     if decisions_parquet is not None:
         kits = _kits(lake, ddragon, oof)
-        total_decisions = pq.ParquetFile(decisions_parquet).metadata.num_rows
+        total_decisions = decision_count(decisions_parquet)
         print("C3 decisions (parquet)", total_decisions, flush=True)
         model = fit_choices_parquet(decisions_parquet, kits, embeddings, progress=progress)
         model.export(root / "c3_choices")
-        leg1 = _load_legendary_slot1_arrays(decisions_parquet)
+        leg1 = _load_legendary_slot1_arrays(decisions_parquet, lake)
         if leg1 is None:
             raise ValueError("No legendary slot 1 decisions found")
-        vals, cnts = np.unique(leg1["action0"], return_counts=True)
-        top2 = vals[np.argsort(-cnts, kind="stable")[:2]]
-        a_id, b_id = int(top2[0]), int(top2[1])
+        a_id, b_id = _top_pair(leg1["action0"])
         a, b = (a_id,), (b_id,)
         sel = (leg1["action0"] == a_id) | (leg1["action0"] == b_id)
         sel_idx = np.flatnonzero(sel)
@@ -187,9 +212,8 @@ def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
         print("C3 decisions", total_decisions, flush=True)
         model = fit_choices(rows, kits, embeddings)
         model.export(root / "c3_choices")
-        items = [r for r in rows if r.kind == "legendary" and r.slot == 1]
-    actions = Counter(r.action for r in items).most_common(2)
-    a, b = [v for v, _ in actions]
+        items = _in_order([r for r in rows if r.kind == "legendary" and r.slot == 1])
+    a, b = ((v,) for v in _top_pair([r.action[0] for r in items]))
     pair = [r for r in items if r.action in (a, b)]
     args = (
         [r.controls() for r in pair],
@@ -236,11 +260,10 @@ def train(lake, ddragon, root, work):
     # The file-backed path keeps only a few (role, kind, slot) groups
     # resident. Always extract from this run's fresh out-of-fold predictions.
     if os.getenv("RIFT_ML_MMAP_DIR") and native.binary("ml-choices"):
-        out_pq = work / "c3_decisions.parquet"
         decisions = extract_native(
-            lake, ddragon, oof, out=out_pq,
+            lake, ddragon, oof, out=work / "c3_decisions.parquet",
             threads=int(os.getenv("RIFT_ML_THREADS") or 2),
-            shards_dir=out_pq.with_name(out_pq.name + ".shards"),
+            sharded=True,
         )
         report = {"c3": choices(lake, ddragon, root, oof, decisions_parquet=decisions)}
     else:
