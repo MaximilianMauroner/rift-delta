@@ -73,11 +73,13 @@ def store(rows, folder):
             n: [list(getattr(r, n)) if isinstance(getattr(r, n), tuple) else getattr(r, n) for r in part]
             for n in names
         }
-        pq.write_table(pa.table(columns), shards / f"{role}.parquet", row_group_size=97)
+        label = {extract.SHARD_LABEL: f"run|{role}|legendary|1".encode()}
+        table = pa.table(columns).replace_schema_metadata(label)
+        pq.write_table(table, shards / f"{role}.parquet", row_group_size=97)
         entries.append(dict(role=role, kind="legendary", slot=1, file=f"{role}.parquet", rows=len(part)))
     (shards / "manifest.json").write_text(json.dumps(entries))
     (shards / "meta.json").write_text(json.dumps({"sourceRows": len(rows)}))
-    extract._seal_shards(shards)
+    extract._seal_shards(shards, "run")
     return path
 
 

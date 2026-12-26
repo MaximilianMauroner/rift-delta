@@ -40,9 +40,30 @@ def _patch_files_missing(lake, ddragon):
         except OSError:
             missing.append(f"{ddragon}/{patch}")
             continue
+        if folder == Path(ddragon):  # Copying it would lose the version in its name.
+            missing.append(f"{ddragon} (a single patch; pass the folder that holds the patches)")
+            continue
         files = (folder / "championFull.json", folder / "item.json")
         missing += [str(p) for p in files if not _filled(p)]
     return patches, missing
+
+
+def _structure_problem(lake):
+    """Why an existing structure.parquet cannot be bundled, or None. Without one it is built."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    path = lake / "structure.parquet"
+    if not path.exists():
+        return None
+    try:
+        ids = pq.read_table(path, columns=["match_id", "timestamp_ms", "code"])["match_id"]
+        known = pq.read_table(lake / "matches.parquet", columns=["match_id"])["match_id"]
+    except (OSError, ValueError, KeyError):
+        return f"{path} (unreadable; delete it to build it again)"
+    if not len(ids) or not pc.all(pc.is_in(ids, value_set=known.combine_chunks())).as_py():
+        return f"{path} (empty or from another lake; delete it to build it again)"
+    return None
 
 
 def bundle(lake, root, target, ddragon):
@@ -55,7 +76,10 @@ def bundle(lake, root, target, ddragon):
     require_clean(target)
     verify_manifest(root / "c1_entities", "c1_entities")
     tables = [lake / f"{t}.parquet" for t in ("matches", "history", "frames", "events")]
-    missing, patches = [str(p) for p in tables if not _filled(p)], []
+    needed = [*tables, root / "c1_entities/embeddings.npz"]
+    missing, patches = [str(p) for p in needed if not _filled(p)], []
+    if _filled(tables[0]) and (problem := _structure_problem(lake)):
+        missing.append(problem)
     if not ddragon.is_dir():
         missing.append(f"{ddragon} (not a folder)")
     elif _filled(tables[0]):

@@ -86,6 +86,7 @@ DEFAULT_PLAN = {
     "requires": {
         "rift_ml/native.py": "file",
         "c1_entities/manifest.json": "file",
+        "c1_entities/embeddings.npz": "file",
         "lake/matches.parquet": "file",
         "lake/history.parquet": "file",
         "lake/frames.parquet": "file",
@@ -179,9 +180,18 @@ def bundle_problems(bundle, requires):
     try:
         spec = json.loads(record.read_text())
         files, patches = dict(spec["files"]), list(spec["patches"])
+        lake, entities = dict(spec["lake"]), spec["entities"]
     except (OSError, ValueError, TypeError, KeyError):
-        return ["lake/bundle.json (missing or without a file list; build the bundle again)"]
+        return ["lake/bundle.json (missing or incomplete; build the bundle again)"]
     problems = []
+    # Stage c2 compares both sections with the files, but only after the upload.
+    if lake != {n.removeprefix("lake/"): d for n, d in files.items() if n.startswith("lake/")}:
+        problems.append("lake/bundle.json (its table digests differ from its file list)")
+    try:
+        if entities != json.loads((bundle / "c1_entities/manifest.json").read_text()):
+            problems.append("lake/bundle.json (written for another c1_entities)")
+    except (OSError, ValueError):
+        problems.append("c1_entities/manifest.json (missing or unreadable)")
     for name, kind in requires.items():
         path = bundle / name
         if kind == "folder":
@@ -307,7 +317,8 @@ class Runner:
             raise StageFailed(f"bundle {self.args.bundle}: {'; '.join(problems[:20])}{more}")
 
     def check_remote_files(self, entries):
-        """An upload adds files but removes none, so leftovers of another bundle would mix in."""
+        """The VM must hold exactly the bundled files. An upload removes no leftovers of another
+        bundle, and a file that did not arrive could be missed until a late stage."""
         find = f"find {shlex.join(entries)} -name __pycache__ -prune -o ! -type d -print"
         result = self.call(self.ssh(self.in_root(find)), capture=True)
         if self.dry:
@@ -317,7 +328,11 @@ class Runner:
             for p in self.args.bundle.rglob("*")
             if not p.is_dir()
         }
-        extra = sorted(set(result.stdout.splitlines()) - local)
+        remote = set(result.stdout.splitlines())
+        missing = sorted(p for p in local - remote if "__pycache__" not in Path(p).parts)
+        if missing:
+            raise StageFailed(f"{self.root} lacks bundled files: {', '.join(missing[:20])}")
+        extra = sorted(remote - local)
         if extra:
             raise StageFailed(
                 f"{self.root} holds files that are not in this bundle: {', '.join(extra[:20])}. "
@@ -425,7 +440,16 @@ class Runner:
     def upload_bundle(self):
         bundle = self.args.bundle
         if bundle is None:
-            log("no --bundle given; assuming the remote root is already populated")
+            log("no --bundle given; the remote root must be populated already")
+            tests = {"file": "-s", "folder": "-d", "program": "-x"}
+            line = "; ".join(
+                f"test {tests[kind]} {shlex.quote(name)} || echo {shlex.quote(name)}"
+                for name, kind in self.plan.get("requires", {}).items()
+            )
+            if line:
+                absent = self.call(self.ssh(self.in_root(line)), capture=True).stdout.split()
+                if absent:
+                    raise StageFailed(f"{self.root} lacks {', '.join(absent)}; pass --bundle")
             return
         entries = sorted(p.name for p in bundle.iterdir())
         consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xf -"))

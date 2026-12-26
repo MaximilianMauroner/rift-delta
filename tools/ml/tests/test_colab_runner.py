@@ -40,7 +40,10 @@ if args[0] == "stop":
 if args[0] == "ssh":
     line = " ".join(args[args.index("--") + 1:])
     sys.stdout.flush()
-    sys.exit(subprocess.run(["bash", "-c", line]).returncode)
+    code = subprocess.run(["bash", "-c", line]).returncode
+    if "tar -xf -" in line and "FAKE_LOSES" in os.environ:
+        (Path(os.environ["FAKE_REMOTE"]) / os.environ["FAKE_LOSES"]).unlink()
+    sys.exit(code)
 sys.exit(int(os.environ.get("FAKE_FAIL_" + args[0].upper().replace("-", "_"), "0")))
 """
 
@@ -52,6 +55,8 @@ def env(tmp_path):
     fake = bin_dir / "colab"
     fake.write_text(FAKE)
     fake.chmod(0o755)
+    (bin_dir / "pip").write_text("#!/bin/sh\nexit 1\n")  # The default setup must install nothing here.
+    (bin_dir / "pip").chmod(0o755)
     remote = tmp_path / "remote"
     bundle = tmp_path / "bundle"
     (bundle / "lake").mkdir(parents=True)
@@ -286,6 +291,18 @@ def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypa
 
 
 
+def structure(ids):
+    import pyarrow as pa
+
+    return pa.table(
+        {
+            "match_id": pa.array(ids, pa.string()),
+            "timestamp_ms": pa.array(range(len(ids)), pa.int64()),
+            "code": pa.array([0] * len(ids), pa.int8()),
+        }
+    )
+
+
 def sources(tmp_path, monkeypatch):
     """Small stand-ins for everything `pipeline --colab-bundle` collects."""
     import pyarrow as pa
@@ -295,12 +312,16 @@ def sources(tmp_path, monkeypatch):
     lake, root, dd, binaries = (tmp_path / n for n in ("lake", "models", "dd", "native"))
     for folder in (lake, root / "c1_entities", dd / "16.1.1", binaries):
         folder.mkdir(parents=True)
-    pq.write_table(pa.table({"patch": ["16.1", "16.1"]}), lake / "matches.parquet")
-    for t in ("history", "frames", "events", "structure"):
+    pq.write_table(
+        pa.table({"match_id": ["M1", "M2"], "patch": ["16.1", "16.1"]}), lake / "matches.parquet"
+    )
+    pq.write_table(structure(["M1", "M2"]), lake / "structure.parquet")
+    for t in ("history", "frames", "events"):
         (lake / f"{t}.parquet").write_bytes(t.encode())
     for name in ("championFull.json", "item.json"):
         (dd / "16.1.1" / name).write_text("{}")
-    (root / "c1_entities/manifest.json").write_text("{}")
+    (root / "c1_entities/embeddings.npz").write_bytes(b"embeddings")
+    (root / "c1_entities/manifest.json").write_text('{"slot": "c1_entities"}')
     for name in ("rift-ml-encode", "rift-ml-choices"):
         (binaries / name).write_text("#!/bin/sh\n")
         (binaries / name).chmod(0o755)
@@ -355,9 +376,28 @@ def change_table(bundle):
     path.write_bytes(b"F" * path.stat().st_size)
 
 
+def edit_record(bundle, change):
+    path = bundle / "lake/bundle.json"
+    spec = json.loads(path.read_text())
+    change(spec)
+    path.write_text(json.dumps(spec))
+
+
+def drop_embeddings(bundle):
+    """As built from a C1 folder whose own manifest never listed them."""
+    (bundle / "c1_entities/embeddings.npz").unlink()
+    edit_record(bundle, lambda spec: spec["files"].pop("c1_entities/embeddings.npz"))
+
+
 @pytest.mark.parametrize(
     ("damage", "named"),
     [
+        (drop_embeddings, "c1_entities/embeddings.npz"),
+        # The C2 stage reads both sections, long after the upload.
+        (lambda b: edit_record(b, lambda s: s.pop("lake")), "lake/bundle.json"),
+        (lambda b: edit_record(b, lambda s: s.pop("entities")), "lake/bundle.json"),
+        (lambda b: edit_record(b, lambda s: s["lake"].pop("structure.parquet")), "lake/bundle.json"),
+        (lambda b: edit_record(b, lambda s: s.update(entities={"slot": "x"})), "lake/bundle.json"),
         (empty_files, "lake/frames.parquet"),
         (ddragon_file, "ddragon"),
         (patch_dir_file, "ddragon/16.1.1"),
@@ -407,6 +447,67 @@ def test_files_left_on_the_vm_by_another_bundle_stop_the_run(env, bundle):
     assert result.returncode == 1 and "ddragon/16.1.2/item.json" in result.stderr
     assert (left / "item.json").exists()  # Reported, never deleted.
     assert not any("pip install" in line for line in ssh_lines(env))
+
+
+def test_a_file_that_did_not_arrive_stops_the_run(env, bundle):
+    """`tar` can only be trusted as far as the listing afterwards agrees."""
+    env["env"]["FAKE_LOSES"] = "rift_ml/specialists.py"
+    result = default_run(env, bundle, "--attach")
+    assert result.returncode == 1 and "rift_ml/specialists.py" in result.stderr, result.stderr
+    assert not any("pip install" in line for line in ssh_lines(env))
+
+
+def test_attaching_without_a_bundle_checks_what_the_vm_holds(env, bundle):
+    shutil.copytree(bundle, env["remote"])
+    (env["remote"] / "lake/events.parquet").unlink()
+    command = argv(env, *QUIET, "--attach")
+    for flag in ("--plan", "--bundle"):
+        at = command.index(flag)
+        del command[at : at + 2]
+    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
+    assert result.returncode == 1 and "lake/events.parquet" in result.stderr
+    assert not any("pip install" in line for line in ssh_lines(env))
+
+
+def test_builder_needs_the_embeddings_not_only_a_valid_manifest(tmp_path, monkeypatch):
+    from rift_ml import pipeline
+    from rift_ml.contracts.manifest import verify_manifest, write_manifest
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    monkeypatch.setattr(pipeline, "verify_manifest", verify_manifest)
+    shutil.rmtree(root / "c1_entities")
+    (root / "c1_entities").mkdir()
+    (root / "c1_entities/notes.json").write_text("{}")
+    write_manifest(root / "c1_entities", "c1_entities")
+    with pytest.raises(FileNotFoundError, match="embeddings.npz"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    assert not (tmp_path / "built").exists()
+
+
+@pytest.mark.parametrize("content", ["empty", "damaged", "no rows", "other matches"])
+def test_builder_refuses_an_unusable_structure_file(tmp_path, monkeypatch, content):
+    import pyarrow.parquet as pq
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    path = lake / "structure.parquet"
+    if content in ("empty", "damaged"):
+        path.write_bytes(b"" if content == "empty" else path.read_bytes()[:-9])
+    else:
+        pq.write_table(structure([] if content == "no rows" else ["M1", "M9"]), path)
+    with pytest.raises(FileNotFoundError, match="structure.parquet"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    assert not (tmp_path / "built").exists()
+
+
+def test_builder_refuses_a_single_patch_folder_as_the_catalog(tmp_path, monkeypatch):
+    """Copying it would lose the version in its name."""
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    with pytest.raises(FileNotFoundError, match="16.1.1"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd / "16.1.1")
+    assert not (tmp_path / "built").exists()
 
 
 def test_builder_names_every_missing_input_and_writes_nothing(tmp_path, monkeypatch):
