@@ -256,12 +256,15 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
   const shards = rows.find(row => row.slot === 'shards')
   return rows.map((pick): Recommendation => {
     if (pick.slot === 'shards') return { ...pick, confidence: 'Descriptive', adjustedPp: undefined, interval90Pp: undefined }
-    if (pick.confidence === 'Toss-up') return { ...pick, adjustedPp: undefined, interval90Pp: undefined }
-    if (pick.slot === 'runes' && pick.adjustedPp != null) {
-      if (pick.option.split(' + ').length !== 6 || shards?.option.split(' + ').length !== 3) return { ...pick, adjustedPp: undefined, interval90Pp: undefined }
-      return { ...pick, pageShards: shards.option, reason: 'Estimate includes the complete rune page and all three shards.' }
+    const toss = pick.confidence === 'Toss-up'
+    const verdict = toss ? { ...pick, adjustedPp: undefined, interval90Pp: undefined, reason: undefined } : pick
+    if (pick.slot === 'runes' && (toss || pick.adjustedPp != null)) {
+      if (pick.option.split(' + ').length !== 6 || shards?.option.split(' + ').length !== 3) {
+        return { ...pick, confidence: 'Descriptive', adjustedPp: undefined, interval90Pp: undefined, reason: undefined }
+      }
+      return { ...verdict, pageShards: shards.option, reason: 'Estimate includes the complete rune page and all three shards.' }
     }
-    return pick
+    return verdict
   })
 }
 

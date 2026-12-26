@@ -185,3 +185,18 @@ test('core pins take priority over model picks and exhausted slots stay empty', 
   assert.deepEqual(plan({ core1: 'Trinity Force', core2: 'Trinity Force' }), ['Trinity Force', undefined, 'Black Cleaver'])
   assert.deepEqual(plan({ core2: 'Black Cleaver' }, []), ['Trinity Force', 'Black Cleaver', undefined])
 })
+
+test('changing shards removes the entire rune toss-up until the page matches again', () => {
+  const page = { confidence: 'Toss-up', effectiveGames: 500, adjustedPp: 1, interval90Pp: [-.6, 2.6] }
+  const picks = readRecommendations({ recommendations: [
+    { ...page, slot: 'runes', option: '8005 + 8009 + 9104 + 8014 + 8473 + 8451' },
+    { ...page, slot: 'shards', option: '5005 + 5008 + 5001' },
+  ] })
+  const verdict = (shards: string) => planBuild({
+    remote: () => picks, fallback: [], threat: () => '', pins: { shards },
+  }).find(row => row.slot === 'runes')?.pick
+  assert.equal(verdict(picks[1].option)?.effectiveGames, 500)
+  assert.equal(verdict('Different shards'), undefined)
+  assert.equal(verdict(picks[1].option)?.confidence, 'Toss-up')
+  assert.equal(verdict(picks[1].option)?.adjustedPp, undefined)
+})
