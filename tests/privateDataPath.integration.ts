@@ -132,7 +132,7 @@ async function leaks(port: number) {
   const found: string[] = []
   for (const path of ALIASES) for (const method of ['GET', 'HEAD']) {
     const result = await read(port, path, {}, method)
-    if (result.body.includes(SECRET) || (result.status < 400 && !result.body.includes('<p>app</p>'))) found.push(`${method} ${path} -> ${result.status}`)
+    if (result.body.includes(SECRET) || ![400, 401, 404].includes(result.status)) found.push(`${method} ${path} -> ${result.status}`)
   }
   return found
 }

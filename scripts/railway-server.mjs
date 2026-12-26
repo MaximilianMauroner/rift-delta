@@ -35,7 +35,7 @@ import {
 import { collectLeaguepediaTournamentFeed, createTournamentFeedService } from './leaguepedia-tournament-feed.ts'
 import { proxyNativeData } from './native-data-proxy.mjs'
 import { classifyInferenceRoute, createModelInferenceSupervisor } from './model-inference-supervisor.mjs'
-import { requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from './railway-request-guards.mjs'
+import { requestClientIp, requiresSession, reuseResult, sessionTokenFromCookie, trustedProxyHops } from './railway-request-guards.mjs'
 
 const port = Number(process.env.PORT ?? 4173)
 const host = process.env.HOST ?? '0.0.0.0'
@@ -93,8 +93,7 @@ let sitemapCache
 const appShellCache = new Map()
 const BUCKET_READINESS_CACHE_TTL_MS = 5_000
 let bucketReadinessCache
-const SCHEDULER_STATUS_CACHE_TTL_MS = 15_000
-let schedulerStatusCache
+const schedulerStatus = reuseResult(15_000, () => readSchedulerStatus())
 
 const server = createServer(async (request, response) => {
   try {
@@ -331,16 +330,6 @@ async function readinessStatus() {
   } catch (error) {
     return { ok: false, app: false, data: 'unknown', error: error instanceof Error ? error.message : String(error) }
   }
-}
-
-/** Answers every request within the TTL from one read, including requests that arrive while it runs. */
-function schedulerStatus() {
-  const now = Date.now()
-  if (schedulerStatusCache && schedulerStatusCache.expiresAt > now) return schedulerStatusCache.value
-  const entry = { value: readSchedulerStatus(), expiresAt: now + SCHEDULER_STATUS_CACHE_TTL_MS }
-  schedulerStatusCache = entry
-  entry.value.catch(() => { if (schedulerStatusCache === entry) schedulerStatusCache = undefined })
-  return entry.value
 }
 
 async function readSchedulerStatus() {

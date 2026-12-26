@@ -14,13 +14,18 @@ export function isPrivateDataPath(path: string): boolean {
   return accessPaths(path).some((spelling) => PRIVATE_DATA_PREFIXES.some((prefix) => spelling.startsWith(prefix)))
 }
 
+/** Coach pages in any spelling. */
+export function isPrivatePagePath(path: string): boolean {
+  return accessPaths(path).some(isCoachPath)
+}
+
 /** Keeps the SoloQ pages and their data behind the access password. */
 export async function handleDpsRequest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
   const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
   const path = url.pathname
   const page = path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
   const isApi = path === '/api/dps' || path.startsWith('/api/dps/')
-  const isSoloqPage = accessPaths(page).some(isCoachPath)
+  const isSoloqPage = isPrivatePagePath(page)
   const isPrivateData = isPrivateDataPath(path)
   if (!isApi && page !== '/login' && !isSoloqPage && !isPrivateData) return false
   if (isPrivateData) {

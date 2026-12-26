@@ -73,3 +73,21 @@ export function requestClientIp(request, { trustedHops = 1 } = {}) {
   // leftmost entry, which a trusted proxy still wrote.
   return entries[Math.max(0, entries.length - trustedHops)]
 }
+
+/**
+ * Shares one result of `read` between callers: while it runs, and for `ttlMs` after it succeeds.
+ * A failure is not kept, so the next call reads again.
+ */
+export function reuseResult(ttlMs, read, now = Date.now) {
+  let running
+  let latest
+  return () => {
+    if (running) return running
+    if (latest && now() < latest.until) return Promise.resolve(latest.value)
+    running = Promise.resolve().then(read).then((value) => {
+      latest = { value, until: now() + ttlMs }
+      return value
+    }).finally(() => { running = undefined })
+    return running
+  }
+}
