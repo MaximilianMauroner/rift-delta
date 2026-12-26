@@ -48,6 +48,9 @@ from .runtime import Runtime, _ml_threads, calibrate, calibrate_pregame, fit_ble
 
 log = logging.getLogger(__name__)
 
+# From this many training games on, a GPU fit boosts the trees beside the Transformer.
+OVERLAP_GAMES = 5_000
+
 # Contiguous column blocks for compact GPU-resident packing (exact partition of FIELDS).
 _N_FIELDS = len(FIELDS)
 _ROLE_START, _ROLE_STOP = ROLE_COLUMNS.start, ROLE_COLUMNS.stop
@@ -279,19 +282,17 @@ class _Cancelled(Exception):
 class _Beside:
     """Run `work(self)` on a background thread next to the `with` body; either failure ends both.
 
-    The work calls `tick()` regularly: that shows progress and raises once the body has failed. The
-    body calls `check()` regularly, which raises the work's error. Whichever side fails first is the
-    error the caller sees. Work that shows no progress for `STALL` seconds is an error too. A thread
-    stuck in native code cannot be stopped, so it is left behind rather than waited for.
+    The work calls `tick()` regularly, which raises once the body has failed. The body calls
+    `check()` regularly, which raises the work's error. Whichever side fails first is the error the
+    caller sees. After a failure, a thread stuck in native code is left behind rather than waited
+    for. A side that hangs without failing is not detected.
     """
 
-    STALL = 1800.0
     GRACE = 30.0
 
     def __init__(self, work):
         self._ready, self._done, self._stop = (threading.Event() for _ in range(3))
         self._error = self._value = None
-        self._beat = time.monotonic()
         self._thread = threading.Thread(target=self._run, args=(work,), name="beside", daemon=True)
 
     def _run(self, work):
@@ -308,7 +309,6 @@ class _Beside:
             self._ready.set()
 
     def tick(self):
-        self._beat = time.monotonic()
         if self._stop.is_set():
             raise _Cancelled
 
@@ -321,17 +321,13 @@ class _Beside:
         if self._error is not None:
             raise self._error
 
-    def _wait(self, event):
-        while not event.wait(min(1.0, self.STALL)):
-            if time.monotonic() - self._beat > self.STALL:
-                raise TimeoutError(f"Background work made no progress for {self.STALL:.0f} s")
+    def wait_ready(self):
+        self._ready.wait()
         self.check()
 
-    def wait_ready(self):
-        self._wait(self._ready)
-
     def result(self):
-        self._wait(self._done)
+        self._done.wait()
+        self.check()
         return self._value
 
     def __enter__(self):
@@ -2179,6 +2175,18 @@ def tree_dataset_from_packed(
     return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
 
 
+def trees_accepted(started, finished):
+    """Called on the main thread once a fit keeps its trees, with `time.monotonic()` bounds of
+    building the rows and boosting. Trees dropped after a failure never get here."""
+    log.info("tree fit took %.1fs", finished - started)
+
+
+def _timed_trees(*args, **kwargs):
+    started = time.monotonic()
+    booster = train_trees(*args, **kwargs)
+    return booster, started, time.monotonic()
+
+
 def train_trees(
     train, valid, rng, trees, *, packed_all=None, train_idx=None, valid_idx=None, beside=None
 ):
@@ -2338,7 +2346,7 @@ def fit(
         packed_train = packed_all.slice(train_idx, device, include_targets=True)
         packed_valid = packed_all.slice(valid_idx, device, include_targets=False)
 
-        overlap = device == "cuda" and torch.cuda.is_available() and len(train_idx) >= 5_000
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train_idx) >= OVERLAP_GAMES
 
         def neural_side(check=None):
             model = train_neural(
@@ -2354,7 +2362,7 @@ def fit(
             ]
 
         def tree_side(beside=None):
-            return train_trees(
+            return _timed_trees(
                 None, None, tree_rng, trees,
                 packed_all=packed_all, train_idx=train_idx, valid_idx=valid_idx, beside=beside,
             )
@@ -2369,10 +2377,11 @@ def fit(
                         # Building rows and the training loop would fight over the interpreter lock.
                         side.wait_ready()
                         neural, neural_z = neural_side(side.check)
-                        booster = side.result()
+                        booster, *took = side.result()
                 else:
                     neural, neural_z = neural_side()
-                    booster = tree_side()
+                    booster, *took = tree_side()
+                trees_accepted(*took)
             finally:
                 del packed_train, packed_valid
                 gc.collect()
@@ -2414,18 +2423,19 @@ def fit(
         prior = fit_role_prior(train)
         for game in games:
             assign_roles(game, prior)
-        overlap = device == "cuda" and torch.cuda.is_available() and len(train) >= 5_000
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train) >= OVERLAP_GAMES
         if overlap:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                tree_fut = pool.submit(train_trees, train, valid, tree_rng, trees)
+                tree_fut = pool.submit(_timed_trees, train, valid, tree_rng, trees)
                 neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
-                booster = tree_fut.result()
+                booster, *took = tree_fut.result()
         else:
             neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
-            booster = train_trees(train, valid, tree_rng, trees)
+            booster, *took = _timed_trees(train, valid, tree_rng, trees)
+        trees_accepted(*took)
         runtime = Runtime(neural, booster)
         runtime.role_prior = prior
         parts, valid_y, valid_live = blend_rows(runtime, valid, device)

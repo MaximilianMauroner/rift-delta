@@ -828,23 +828,78 @@ def test_first_failure_ends_both_sides():
         assert side.result() == 7
 
 
-def test_hanging_background_work_is_reported(monkeypatch):
+def test_failure_does_not_wait_for_stuck_background_work(monkeypatch):
     from rift_ml.world_model.train import _Beside
 
-    monkeypatch.setattr(_Beside, "STALL", 0.2)
     monkeypatch.setattr(_Beside, "GRACE", 0.2)
     release = threading.Event()
+    start = time.monotonic()
     try:
-        with pytest.raises(TimeoutError, match="no progress"):
-            with _Beside(lambda side: release.wait(30)) as side:
-                side.result()
-        start = time.monotonic()
         with pytest.raises(RuntimeError, match="scoring failed"):
             with _Beside(lambda side: release.wait(30)):
                 raise RuntimeError("scoring failed")
         assert time.monotonic() - start < 10
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("neural_fails", [False, True])
+def test_only_accepted_trees_are_timed(neural_fails, monkeypatch):
+    """Trees that finish after the fit has failed must not appear in the timing report."""
+    from bench.train_to_client import Clock
+    from rift_ml.world_model import train
+
+    games, data = _world_corpus(160)
+    packed = _PackedGames(games, "cpu", include_targets=True)
+    clock = object.__new__(Clock)
+    clock.start, clock.report = time.monotonic(), {"details": []}
+    release, sides = threading.Event(), []
+
+    class Beside(train._Beside):
+        GRACE = 0.2
+
+        def __enter__(self):
+            sides.append(self)
+            return super().__enter__()
+
+    def trees(*args, beside, **kwargs):
+        beside.ready()
+        if neural_fails:
+            release.wait(30)  # ignores the stop signal, then finishes normally
+        return None
+
+    def neural(*args, **kwargs):
+        if neural_fails:
+            raise RuntimeError("neural failed")
+        return torch.nn.Linear(1, 1)
+
+    def logits(indices, *args, **kwargs):
+        return np.random.default_rng(0).normal(size=int(packed.lengths_np[indices].sum()))
+
+    monkeypatch.setattr(train, "_Beside", Beside)
+    monkeypatch.setattr(train, "train_trees", trees)
+    monkeypatch.setattr(train, "train_neural", neural)
+    monkeypatch.setattr(train, "OVERLAP_GAMES", 1)
+    monkeypatch.setattr(train.torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(train.torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(packed, "slice", lambda *a, **k: None)
+    monkeypatch.setattr(packed, "neural_neutral_packed", logits)
+    monkeypatch.setattr(packed, "tree_neutral_packed", logits)
+
+    def run():
+        return train.fit(games, data, packed_all=packed, game_indices=np.arange(120), epochs=1, trees=1, device="cuda")
+
+    with clock.measure_accepted(train, "trees_accepted", "C2 tree fit"):
+        if neural_fails:
+            with pytest.raises(RuntimeError, match="neural failed"):
+                run()
+            release.set()
+            assert sides[0]._done.wait(10)
+            assert clock.report["details"] == []
+        else:
+            run()
+            assert [d["name"] for d in clock.report["details"]] == ["C2 tree fit"]
+    assert len(sides) == 1  # the overlapping branch ran
 
 
 @pytest.mark.parametrize("fails", [None, "neural", "trees", "scoring", "validation"])
