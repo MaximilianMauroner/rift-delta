@@ -164,6 +164,8 @@ function Ghost({ item, championId, role, turn, patch }: { item: DragItem, champi
 
 function BoardEditor({ edit, board, closing, update, close, pool, togglePool, account, patch, spotName }: Props & { edit: Edit, closing: boolean, close: () => void, spotName: (spot: Spot) => string }) {
   const [search, setSearch] = useState('')
+  // The champions chosen on opening come first. The order then holds, so a pressed champion never moves away from the reader.
+  const [listedFirst] = useState(() => new Set(pool.map(row => row.championId)))
   const pick = edit.kind === 'pick' ? board[edit.side][edit.index] : undefined
   const [hover, setHover] = useState(pick?.hover ?? false)
   const mine = edit.kind === 'pick' && edit.side === board.side && edit.index + 1 === board.pickSlot
@@ -208,7 +210,7 @@ function BoardEditor({ edit, board, closing, update, close, pool, togglePool, ac
     const spot = edit.kind === 'pool' || id === current ? undefined : findChampion(board, id)
     return spot && spotName(spot)
   }
-  if (edit.kind === 'pool') options.sort((a, b) => +inPool(b.id) - +inPool(a.id))
+  if (edit.kind === 'pool') options.sort((a, b) => +listedFirst.has(b.id) - +listedFirst.has(a.id))
   // Typing finds a champion at once. On touch the sheet itself takes focus, so no keyboard covers the list.
   return <SheetContent ref={sheet} className="gap-3 px-4 pb-4 data-[side=right]:w-full" initialFocus={() => matchMedia('(pointer: coarse)').matches ? sheet.current : searchField.current}>
     <SheetHeader className="px-0 pb-0">

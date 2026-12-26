@@ -24,21 +24,19 @@ export type SeriesRatingChange =
 
 type SeriesScore = Pick<PublicMatchHistoryEntry, 'bestOf' | 'seriesWinsA' | 'seriesWinsB'>
 
-/** The side with more series wins. A level score has no winner. */
-export function seriesWinner(match: Pick<SeriesScore, 'seriesWinsA' | 'seriesWinsB'>): SeriesSide | undefined {
-  if (match.seriesWinsA === match.seriesWinsB) return undefined
+/** The side with the majority its format asks for. A lead short of that has not won: the series may still be running. */
+export function seriesWinner(match: SeriesScore): SeriesSide | undefined {
+  if (Math.max(match.seriesWinsA, match.seriesWinsB) <= match.bestOf / 2 || match.seriesWinsA === match.seriesWinsB) return undefined
   return match.seriesWinsA > match.seriesWinsB ? 'A' : 'B'
 }
 
 /**
- * A level score in an odd best-of cannot be a final result. The series state
- * comes from the score, so it cannot tell a live series from one with a
- * missing game. An even best-of can end level. A lead short of the majority
- * counts as a result: the stored format can be wrong, as for the single-game
- * EWC 2025 group stage, which is stored as best of five.
+ * The score neither decides its format nor fills it with a draw. That can be a
+ * live series, a missing game or a wrong stored format. The score cannot tell
+ * which, so it is shown without a winner. Wrong formats are put right in the source.
  */
 export function isUnresolvedSeries(match: SeriesScore) {
-  return !seriesWinner(match) && match.bestOf % 2 === 1
+  return !seriesFormat(match.bestOf, match.seriesWinsA, match.seriesWinsB)
 }
 
 /** "Bo5", or nothing when the score neither reaches its majority nor fills it, because the stored format may be wrong. */

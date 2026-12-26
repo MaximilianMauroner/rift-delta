@@ -113,6 +113,7 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
   const change = seriesRatingChange(match)
   const chances = seriesChances(change)
   const upset = change.kind === 'applied' && change.upset
+  const noDelta = change.kind === 'held' ? 'Power held until the series ends' : 'Power change not available'
   const flags = <>
     <UnresolvedTag match={match} />
     {change.kind === 'held' ? <Badge>Power held until the series ends</Badge> : null}
@@ -123,8 +124,8 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
       <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={(event) => { if (!(event.target as Element).closest('a')) onToggle() }}>
         <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
         <div className="sl-teams">
-          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chances?.A} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} />
-          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chances?.B} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} />
+          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chances?.A} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} noDelta={noDelta} />
+          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chances?.B} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} noDelta={noDelta} />
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
@@ -137,8 +138,8 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
   )
 }
 
-/** `chance` is a percent label. An upset marks the winner's own long-odds chance instead of adding a line. */
-function TeamLine({ team, result, score, chance, delta, upset = false }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: string; delta?: number; upset?: boolean }) {
+/** `chance` is a percent label. `noDelta` says why there is no `delta`. An upset marks the winner's own long-odds chance instead of adding a line. */
+function TeamLine({ team, result, score, chance, delta, noDelta, upset = false }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: string; delta?: number; noDelta: string; upset?: boolean }) {
   return (
     <span className="sl-team" data-result={result}>
       <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
@@ -152,7 +153,7 @@ function TeamLine({ team, result, score, chance, delta, upset = false }: { team:
         <span className="sl-team-chance">{chance === undefined ? null : <>{chance}<span className="sr-only"> pre-match chance,</span></>}</span>
       )}
       <b className="sl-team-score"><span className="sr-only">Score </span>{score}</b>
-      {delta === undefined ? <span className="sl-team-delta text-muted"><span aria-hidden="true">–</span><span className="sr-only">No Power change</span></span> : <RatingDelta delta={delta} />}
+      {delta === undefined ? <span className="sl-team-delta text-muted"><span aria-hidden="true">–</span><span className="sr-only">{noDelta}</span></span> : <RatingDelta delta={delta} />}
     </span>
   )
 }

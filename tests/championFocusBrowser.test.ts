@@ -150,20 +150,21 @@ test('Back returns a keyboard reader to the control that opened the champion', {
       ['blind', '.blind-highlights button >> nth=0'], ['blind', '.blind-highlights button >> nth=1'], ['blind', 'button.blind-line >> nth=0'],
       ['timing', '.ch-timing-card footer > button'], ['games', '.ch-table-scroll button[data-champion] >> nth=1'],
     ]
-    for (const [view, control] of cases) for (const leave of ['page', 'browser']) {
+    for (const [view, control] of cases) for (const [leave, width] of [['page', 1440], ['browser', 390], ['browser', 768], ['browser', 1440]] as const) {
       const page = await open(`${list}&view=${view}`)
+      await page.setViewportSize({ width, height: 844 })
       const opener = await openByKeyboard(page, page.locator(control))
       await page.reload()
       await back(page).waitFor()
       if (leave === 'page') await back(page).press('Enter')
       else await page.goBack()
-      await waitForFocus(page, opener, `${control} after a reload and ${leave} Back`)
+      await waitForFocus(page, opener, `${control} after a reload and ${leave} Back at ${width}px`)
       await page.close()
     }
   })
 
   await t.test('from a list that is still loading after Back', async () => {
-    for (const moves of [false, true]) {
+    for (const leave of ['page', 'browser']) for (const moves of [false, true]) {
       served = older
       let finish = () => {}
       const page = await open(list + '&view=blind')
@@ -172,7 +173,8 @@ test('Back returns a keyboard reader to the control that opened the champion', {
       await page.reload()
       await back(page).waitFor()
       hold = new Promise(resolve => { finish = resolve })
-      await back(page).press('Enter')
+      if (leave === 'page') await back(page).press('Enter')
+      else await page.goBack()
       await page.getByRole('status').filter({ hasText: 'Comparing' }).waitFor()
       const role = page.getByRole('group', { name: 'Role filter' }).getByRole('button', { name: 'Top' })
       if (moves) await role.focus()

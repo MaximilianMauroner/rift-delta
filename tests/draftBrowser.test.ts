@@ -24,7 +24,7 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
   const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' })
   t.after(() => browser.close())
 
-  for (const width of [390, 1440]) {
+  for (const width of [390, 768, 1440]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
     page.setDefaultTimeout(10_000)
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
@@ -88,10 +88,33 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     hold = undefined
     await page.waitForFunction(() => !document.querySelector('table.draft-ranking')?.closest('[inert]'))
     const next = await first()
-    await page.getByRole('button', { name: /^Lock/ }).first().click()
+    // On phones the last Lock is the bar at the bottom, far from the advice.
+    await page.locator('button:visible').filter({ hasText: /^Lock/ }).last().press('Enter')
     assert.match(await own.innerText(), new RegExp(next))
     assert.match(await own.innerText(), /Locked/)
-    await page.waitForFunction(() => document.activeElement?.id === 'draft-recommendations')
+    const heading = page.getByRole('heading', { name: 'Recommendations', exact: true })
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Recommendations' && !document.querySelector('table.draft-ranking')?.closest('[inert]'))
+    await page.waitForLoadState('networkidle')
+    const top = await heading.evaluate(node => node.getBoundingClientRect().top)
+    assert.ok(top >= 0 && top < 450, `the heading of the new advice is in the upper half at ${width}px, not at ${top}`)
+    assert.ok(await heading.evaluate(node => {
+      const { left, top, height } = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(left + 4, top + height / 2))
+    }), 'nothing covers it')
+
+    // A champion taken out of the pool again keeps its place, and so does focus.
+    await page.getByRole('button', { name: /Edit pool/ }).click()
+    const last = sheet.locator('button[aria-pressed]').last()
+    const name = await last.innerText()
+    for (const pressed of ['true', 'false']) {
+      await last.press('Enter')
+      assert.equal(await last.innerText(), name, 'the list keeps its order while it is open')
+      assert.equal(await last.getAttribute('aria-pressed'), pressed)
+      assert.ok(await last.evaluate(node => {
+        const { top, bottom } = node.getBoundingClientRect()
+        return node === document.activeElement && top >= 0 && bottom <= innerHeight
+      }), 'the pressed champion is in sight')
+    }
     await page.close()
   }
 })

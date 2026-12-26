@@ -33,6 +33,7 @@ import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
 import { accountMark, isEmptyBoard, openBoard, saveBoard } from './savedBoard'
 import { SkillOrder } from '../champions/SkillOrder'
+import { headingIn } from '../champions/useChampionFocus'
 import { client, share, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
@@ -83,6 +84,11 @@ export function DraftRoute() {
   useLayoutEffect(() => {
     if (stale && document.activeElement?.closest('[inert]')) focusAdvice()
   }, [stale])
+  // The board above and the advice below change height after a Lock, so the heading is put in place again until the advice is there.
+  useLayoutEffect(() => {
+    alignAdvice()
+    if (response && !stale) stopAligning()
+  }, [response, stale, placed])
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
     setPlaced({ ...placed, ...patch })
@@ -163,10 +169,33 @@ export function DraftRoute() {
   </CoachPage>
 }
 
-/** Only a reader who sees the focus ring is scrolled to it. The bar on phones locks a pick from far away. */
+const adviceHeading = () => headingIn(document.getElementById('draft-recommendations'))
+const READER_MOVES = ['keydown', 'wheel', 'touchmove', 'pointerdown'] as const
+let aligning = false
+
+function stopAligning() {
+  aligning = false
+  for (const type of READER_MOVES) document.removeEventListener(type, stopAligning)
+}
+
+function alignAdvice() {
+  const heading = adviceHeading()
+  if (aligning && heading && heading === document.activeElement) heading.scrollIntoView({ block: 'start' })
+}
+
+/**
+ * Moves focus to the heading of the advice. Only a reader who sees the focus ring is scrolled to it, because
+ * the bar on phones locks a pick from far away. The heading then stays in place until the advice has
+ * arrived or the reader does something else.
+ */
 function focusAdvice() {
   const seen = document.activeElement?.matches(':focus-visible')
-  document.getElementById('draft-recommendations')?.focus({ preventScroll: !seen })
+  adviceHeading()?.focus({ preventScroll: true })
+  stopAligning()
+  if (!seen) return
+  aligning = true
+  for (const type of READER_MOVES) document.addEventListener(type, stopAligning, { passive: true })
+  alignAdvice()
 }
 
 /**
