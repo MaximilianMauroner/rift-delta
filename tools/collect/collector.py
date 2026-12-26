@@ -61,6 +61,8 @@ DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
 # 100 per 120 s key limit for the league pages the main loop fetches on the same host.
 LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
+# Longest wait taken from a provider. Longer ones are errors that would stop a host for good.
+MAX_RETRY_AFTER_SEC = 86_400.0
 FORBIDDEN_STREAK_LIMIT = 3
 # Riot's regional hosts can take minutes to accept a newly issued key. Retry HTTP 401 for this long after startup.
 KEY_ROLLOUT_GRACE_SEC = 300.0
@@ -269,8 +271,8 @@ def retry_delay(status: int, retry_after: str | None, attempt: int) -> float | N
             seconds = float(retry_after) if retry_after is not None else None
         except ValueError:
             seconds = None
-        if seconds is not None and seconds >= 0:
-            return seconds + 0.25
+        if seconds is not None and 0 <= seconds < float("inf"):
+            return min(seconds, MAX_RETRY_AFTER_SEC) + 0.25
         return min(60.0, 2.0 * 2**attempt)
     if status == 0 or status >= 500:
         return min(60.0, 1.5 * 2**attempt)
@@ -473,8 +475,12 @@ class RiotClient:
         self.retry_after = state.setdefault("retryAfterByHost", {})
         now = time.time()
         for host, deadline in self.retry_after.copy().items():
-            if deadline > now:
-                self._block(host, deadline - now)
+            # An infinite deadline was saved as null. A clock set back makes a normal one far away.
+            if not isinstance(deadline, (int, float)) or not now < deadline < float("inf"):
+                del self.retry_after[host]
+                continue
+            self.retry_after[host] = min(deadline, now + MAX_RETRY_AFTER_SEC)
+            self._block(host, self.retry_after[host] - now)
 
     def _block(self, host: str, delay: float) -> None:
         until = self.clock() + delay

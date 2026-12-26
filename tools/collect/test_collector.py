@@ -204,6 +204,22 @@ class Http(unittest.TestCase):
         self.assertEqual(collector.retry_delay(503, None, 0), 1.5)
         self.assertEqual(collector.retry_delay(0, None, 10), 60.0)
         self.assertIsNone(collector.retry_delay(400, None, 0))
+        for absurd in ("inf", "nan", "-1"):
+            self.assertEqual(collector.retry_delay(429, absurd, 0), 2.0)
+        self.assertEqual(collector.retry_delay(429, "999999999", 0), collector.MAX_RETRY_AFTER_SEC + 0.25)
+
+    def test_restored_waits_are_finite_and_capped(self):
+        clock = FakeClock()
+        with patch("time.time", clock):
+            client = collector.RiotClient("k", scripted([])[0], clock, clock.sleep)
+            now, cap = clock(), collector.MAX_RETRY_AFTER_SEC
+            state = {"retryAfterByHost": {"null": None, "inf": float("inf"), "nan": float("nan"), "text": "soon",
+                                          "past": now - 1, "soon": now + 300, "far": now + 10 * cap, "huge": 10**400}}
+            client.restore_retry_after(state)
+        waits = {"soon": now + 300, "far": now + cap, "huge": now + cap}
+        self.assertEqual(client.blocked_until, waits)
+        self.assertEqual(state["retryAfterByHost"], waits)
+        self.assertIs(client.retry_after, state["retryAfterByHost"])
 
     def test_limiter_wait(self):
         limits = ((2, 1.0), (3, 10.0))
