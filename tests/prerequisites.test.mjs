@@ -40,7 +40,7 @@ test('Node outside the package.json engines range names the major to install', (
   for (const nodeVersion of ['29.9.9', '31.0.0']) {
     const problems = missingPrerequisites(['node'], { root, ...ready, nodeVersion })
     assert.equal(problems.length, 1)
-    assert.match(problems[0], new RegExp(`^Node ${nodeVersion.replaceAll('.', '\\.')} does not satisfy ">=30 <31".* Fix: pnpm runtime set node 30 --global$`))
+    assert.match(problems[0], new RegExp(`^Node ${nodeVersion.replaceAll('.', '\\.')} does not satisfy ">=30 <31".* Fix: prefix the command with npx -y -p node@30 --$`))
   }
   assert.deepEqual(missingPrerequisites(['node'], { root, ...ready, nodeVersion: '30.0.0' }), [])
 })
@@ -114,7 +114,7 @@ test('the command fails before setup with one line for each missing prerequisite
   assert.equal(result.stdout, '')
   assert.deepEqual(result.stderr.trimEnd().split('\n'), [
     'Missing prerequisites:',
-    `- Node ${process.versions.node} does not satisfy ">=30 <31" from package.json. Fix: pnpm runtime set node 30 --global`,
+    `- Node ${process.versions.node} does not satisfy ">=30 <31" from package.json. Fix: prefix the command with npx -y -p node@30 --`,
     '- node_modules is missing. Fix: pnpm install --frozen-lockfile',
   ])
 })

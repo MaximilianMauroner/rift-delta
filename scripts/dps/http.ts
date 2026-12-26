@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
 import { SESSION_COOKIE, verifySessionToken } from './auth/session.ts'
 import { login, sessionCookie } from './auth/login.ts'
+import { accessPaths } from '../railway-request-guards.mjs'
 
 /** Published data that only the SoloQ pages read. */
 const PRIVATE_DATA_PREFIXES = ['/data/champions/', '/data/game-state/']
@@ -10,7 +11,12 @@ const PRIVATE_DATA_PREFIXES = ['/data/champions/', '/data/game-state/']
 export const PRIVATE_DATA_CACHE_CONTROL = 'private, no-cache'
 
 export function isPrivateDataPath(path: string): boolean {
-  return PRIVATE_DATA_PREFIXES.some((prefix) => path.startsWith(prefix))
+  return accessPaths(path).some((spelling) => PRIVATE_DATA_PREFIXES.some((prefix) => spelling.startsWith(prefix)))
+}
+
+/** Coach pages in any spelling. */
+export function isPrivatePagePath(path: string): boolean {
+  return accessPaths(path).some(isCoachPath)
 }
 
 /** Keeps the SoloQ pages and their data behind the access password. */
@@ -19,7 +25,7 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
   const path = url.pathname
   const page = path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
   const isApi = path === '/api/dps' || path.startsWith('/api/dps/')
-  const isSoloqPage = isCoachPath(page)
+  const isSoloqPage = isPrivatePagePath(page)
   const isPrivateData = isPrivateDataPath(path)
   if (!isApi && page !== '/login' && !isSoloqPage && !isPrivateData) return false
   if (isPrivateData) {
