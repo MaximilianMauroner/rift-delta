@@ -220,6 +220,21 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
     playerKeySecretPath: secretPath,
   })
   const datasetJson: unknown = JSON.parse(await readFile(jsonOut, 'utf8'))
+
+  // Every converted game carries its weight, and one without a positive weight stops the build.
+  const ids = (datasetJson as { matches: Array<{ matchId: string }> }).matches.map(m => m.matchId)
+  const convertWeighted = async (weights: number[]) => {
+    const weighted: Array<number | undefined> = []
+    await convertArchiveToChampions({
+      archiveDir, outputPath: '', writeOutput: false, platform: 'EUW1', patch: '16.23', minCellGames: 2,
+      playerKeySecretPath: secretPath, weightsByMatchId: new Map(weights.map((w, i) => [ids[i]!, w])),
+      onMatch: match => { weighted.push(match.weight) },
+    })
+    return weighted
+  }
+  assert.deepEqual((await convertWeighted([0.5, 1, 1.5])).sort(), [0.5, 1, 1.5])
+  await assert.rejects(convertWeighted([0, 1, 2]), /has no positive weight/)
+  await assert.rejects(convertWeighted([1, 1]), /has no positive weight/)
   const directAnalysis = analyzeChampions(datasetJson)
   const { analysis: streamedAnalysis } = await analyzeNormalizedStream(ndjsonOut)
   assert.deepEqual(streamedAnalysis.championRoles, directAnalysis.championRoles)

@@ -722,8 +722,12 @@ function checkSupport(
   const thin: string[] = []
   for (const k of POSTSTRAT_STRATA) {
     const share = targets[k] ?? 0
-    if (!(share > 0)) continue
     const n = counts.get(k) ?? 0
+    if (!(share > 0)) {
+      // These games would get weight zero while still counting as used.
+      if (n > 0) thin.push(`${k} (${n} games, no ladder share)`)
+      continue
+    }
     if (n < minStratumGames) thin.push(`${k} (${n})`)
   }
   return thin

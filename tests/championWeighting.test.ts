@@ -574,6 +574,39 @@ test('computePeriodWeights splits L and S with consistent targets, combines by K
   assert.ok(apexOnly.reason && apexOnly.reason.includes('Cannot weight'))
 })
 
+test('a label subset with games in a stratum that has no ladder share is not used for weights', () => {
+  const equal = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, 1 / POSTSTRAT_STRATA.length]))
+  // No finished seed led to an Iron lobby, so the lobby target gives Iron nothing.
+  const medianTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map(k => [k, k === 'IRON' ? 0 : 1 / (POSTSTRAT_STRATA.length - 1)]))
+  const population = {
+    platform: 'EUW1', seedTarget26: equal, medianTarget26, medianTargetReason: null, limits: null, totalGameVolume: 1, totalPlayers: 1,
+  } as unknown as LadderPopulation
+  const raw = (k: string) => k === 'IRON' ? 'IRON_IV' : k === 'APEX' ? 'MASTER' : k
+  const make = (prefix: string) => POSTSTRAT_STRATA.flatMap(k => Array.from({ length: 10 }, (_, i) => ({ id: `${prefix}_${k}_${i}`, k })))
+  const lobby = make('L')
+  const seed = make('S')
+  const rankSources: MatchRankSources = {
+    lobbyStratum: new Map(lobby.map(g => [g.id, raw(g.k)])),
+    sampleStratum: new Map(seed.map(g => [g.id, { stratum: raw(g.k), regime: 'forward_stratified' }])),
+    forwardAppearances: new Map(), excludedActiveSeedAppearances: 0, transitionCounts: new Map(), transitionRowTotals: new Map(),
+  }
+  const weigh = (games: Array<{ id: string }>) => computePeriodWeights({
+    games: games.map(({ id }) => ({ id, design: 'rank-stratified' as const, start: 0 })), population, rankSources,
+  })
+
+  const lobbyOnly = weigh(lobby)
+  assert.equal(lobbyOnly.weighted, false)
+  assert.match(lobbyOnly.reason!, /IRON \(10 games, no ladder share\)/)
+
+  const both = weigh([...lobby, ...seed])
+  assert.equal(both.summary.gamesUsed, seed.length)
+  assert.equal(both.summary.excludedGames, lobby.length)
+  assert.ok([...both.weightsByMatchId!.values()].every(w => w > 0))
+
+  // An empty stratum without a share does not matter.
+  assert.equal(weigh(lobby.filter(g => g.k !== 'IRON')).weighted, true)
+})
+
 test('simulated lobby-median vs seed-rank mismatch: T_median recovers true ladder rate where mismatched T_seed fails', () => {
   // Construct a ladder where true game outcomes depend on lobby median rank, and seeds cross strata
   // into adjacent lobby medians 40% of the time (asymmetric shift at boundaries so T_median != T_seed).
