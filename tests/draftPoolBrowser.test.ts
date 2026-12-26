@@ -130,13 +130,24 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
 
   await t.test('an inferred pool winner is never described as outside the pool', async () => {
     const match = history.matches[0]
-    const participants = match.participants.map((p, i) => i === match.selfIndex ? { ...p, championId: first, role: 'TOP' } : p)
-    const page = await draft(undefined, { 'pool.history': { ...history, matches: [{ ...match, participants }] } })
-    await page.locator('label').filter({ hasText: 'Your role' }).locator('select').selectOption('MIDDLE')
-    const cards = page.locator('#draft-recommendations')
-    await cards.getByText('Best pool pick', { exact: true }).waitFor()
-    assert.equal(await cards.getByText('Outside pool').count(), 0)
-    await page.close()
+    const matches = (ids: number[]) => ids.map((id, n) => ({ ...match, matchId: `EUW1_${200 + n}`,
+      participants: match.participants.map((p, i) => i === match.selfIndex ? { ...p, championId: id, role: 'TOP' } : p) }))
+    // One champion that is best in both ways gets one card. With two, the best overall pick has its own.
+    for (const [ids, label] of [[[first], 'Best pool pick, also best overall'], [[first, second], 'Best overall pick']] as const) {
+      const page = await draft(undefined, { 'pool.history': { ...history, matches: matches([...ids]) } })
+      const asked = page.waitForRequest(r => {
+        if (!r.url().endsWith('/draft/recommend')) return false
+        const { userRole, pool } = r.postDataJSON()
+        return userRole === 'MIDDLE' && !pool.length
+      })
+      await page.locator('label').filter({ hasText: 'Your role' }).locator('select').selectOption('MIDDLE')
+      await asked
+      const cards = page.locator('#draft-recommendations')
+      await cards.getByText(label, { exact: true }).waitFor()
+      await page.waitForFunction(() => !document.querySelector('.draft-advice')?.closest('[inert]'))
+      assert.equal(await cards.getByText('Outside pool').count(), 0)
+      await page.close()
+    }
   })
 
   await t.test('removing the last champion keeps history from rebuilding the pool on reload', async () => {
