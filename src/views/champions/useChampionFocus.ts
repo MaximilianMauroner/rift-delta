@@ -23,17 +23,17 @@ const focusIsFree = () => !document.activeElement || document.activeElement === 
  * Opening a champion or going back replaces the control that had focus. Moves
  * focus to the champion's name, or back to the control that opened it. Focus
  * that is still somewhere, such as in the search field, stays where it is.
- * `previous` lives in the route, because going back remounts the content.
+ * `previousRef` lives in the route, because going back remounts the content.
  */
 export function useChampionFocus(
-  { role, championId }: ChampionsRouteState, previous: RefObject<FocusedState>,
+  { role, championId }: ChampionsRouteState, previousRef: RefObject<FocusedState>,
   ready: boolean, listHeading: RefObject<HTMLHeadingElement | null>,
 ) {
   useEffect(() => {
-    const from = previous.current
+    const from = previousRef.current
     if (from.championId === championId && !from.loading) return
     // Noted before the page arrives, so going back early still finds the way.
-    if (championId !== null) previous.current = { role, championId, nth: from.nth, loading: true }
+    if (championId !== null) previousRef.current = { role, championId, nth: from.nth, loading: true }
     if (!ready) return
     let stopWaiting: (() => void) | undefined
 
@@ -48,7 +48,7 @@ export function useChampionFocus(
 
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
-      previous.current = { role, championId, nth: from.nth }
+      previousRef.current = { role, championId, nth: from.nth }
       if (!focusIsFree()) return
       if (championId !== null) {
         // Without data the message takes the place of the champion's name.
@@ -70,5 +70,5 @@ export function useChampionFocus(
       cancelAnimationFrame(frame)
       stopWaiting?.()
     }
-  }, [championId, listHeading, previous, ready, role])
+  }, [championId, listHeading, previousRef, ready, role])
 }
