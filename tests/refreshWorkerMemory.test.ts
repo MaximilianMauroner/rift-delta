@@ -144,3 +144,36 @@ test('Linux executable peak fails closed when procfs high-water data is missing 
   `
   execFileSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', timeout: 12_000 })
 })
+
+test('Linux executable peak tolerates a slightly low high-water mark and refuses invalid readings', {
+  skip: process.platform !== 'linux', timeout: 15_000,
+}, () => {
+  const memoryModule = new URL('../scripts/refresh-worker-memory.mjs', import.meta.url).href
+  const script = `
+    import assert from 'node:assert/strict'
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    import { readProcessPeakRssBytes } from ${JSON.stringify(memoryModule)}
+    const originalRead = fs.readFileSync
+    const rssKb = 200 * 1024
+    let rssBytes = rssKb * 1024
+    let status = ''
+    process.memoryUsage = () => ({ rss: rssBytes })
+    fs.readFileSync = (path, ...args) => path === '/proc/self/status' ? status : originalRead(path, ...args)
+    syncBuiltinESMExports()
+    const peakFor = (peakKb) => { status = 'VmHWM: ' + peakKb + ' kB'; return readProcessPeakRssBytes() }
+
+    for (const lowKb of [4, 1500, 16 * 1024]) assert.equal(peakFor(rssKb - lowKb), rssBytes, lowKb + ' kB low')
+    for (const highKb of [0, 4, 500 * 1024]) assert.equal(peakFor(rssKb + highKb), (rssKb + highKb) * 1024)
+    for (const invalid of [rssKb - 16 * 1024 - 4, rssKb / 2, 1, 0, -4, 'NaN', '', 9007199254740991]) {
+      assert.throws(() => peakFor(invalid), /Invalid executable peak RSS/, String(invalid))
+    }
+    for (const invalid of [0, -1, NaN, Infinity, undefined]) {
+      rssBytes = invalid
+      assert.throws(() => peakFor(rssKb), /Invalid executable peak RSS/, String(invalid))
+      // A small high-water mark is within the tolerance of zero, but still no measurement.
+      assert.throws(() => peakFor(4), /Invalid executable peak RSS/, String(invalid))
+    }
+  `
+  execFileSync(process.execPath, ['--input-type=module', '--eval', script], { encoding: 'utf8', timeout: 12_000 })
+})

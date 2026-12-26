@@ -19,6 +19,7 @@ from .estimator import _factorize, design, estimate, grouped_folds, logistic, to
 from .transfer import (
     ALIGNED,
     INVERTED,
+    ActionFeatures,
     Entities,
     _logistic_cuda,
     champion_class,
@@ -216,7 +217,12 @@ def hidden_champion_ll_arrays(patches, champions, action0, win, kits, embeddings
             if 0 <= iid < max_i:
                 i_tbl[pi, iid] = vec
     x = features(c_tbl[p_idx, champions], i_tbl[p_idx, action0])
-    cells = champions * (max_i + 1) + action0
+    # Number the cells by first appearance, as `hidden_champion_ll` does. It sums over them in
+    # that order.
+    _, first, inverse = np.unique(
+        champions * (max_i + 1) + action0, return_index=True, return_inverse=True
+    )
+    cells = np.argsort(np.argsort(first))[inverse]
     pred, base = np.empty((2, len(y)))
 
     def _fit_fold(f):
@@ -754,7 +760,7 @@ def transfer_gates_packed(
             mean = ctx.mean(axis=0)
             try:
                 full = fit_transfer(
-                    features(c, a, ctx - mean),
+                    ActionFeatures(c, a, ctx - mean),
                     y,
                     z0,
                     cells_code,
@@ -828,7 +834,7 @@ def transfer_gates_packed(
                 )
             try:
                 full = fit_transfer(
-                    features(c, a, ctx - mean),
+                    ActionFeatures(c, a, ctx - mean),
                     y,
                     z0,
                     cells_code,
@@ -927,7 +933,7 @@ def transfer_gates_packed(
             cells_perm = train_sub["champion"].astype(np.int64) * max(1, n_opt) + train_sub["action_idx"][perm].astype(np.int64)
             try:
                 fake = fit_transfer(
-                    features(c, a[perm], ctx - mean),
+                    ActionFeatures(c, a[perm], ctx - mean),
                     y,
                     z0,
                     cells_perm,
