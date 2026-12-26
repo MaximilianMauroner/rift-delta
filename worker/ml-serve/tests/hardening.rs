@@ -334,3 +334,46 @@ fn ready_succeeds_on_the_retained_root() {
         assert!(!body["catalogPatches"].as_array().unwrap().is_empty());
     });
 }
+
+#[test]
+#[cfg(unix)]
+fn startup_rejects_retargeting_while_verification_finishes() {
+    use rift_ml_serve::manifest;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let slot = "p2_rapm";
+    let link = root.path().join(slot);
+    let a = root.path().join("a");
+    let b = root.path().join("b");
+    for (path, score) in [(&a, 1), (&b, 2)] {
+        fs::create_dir(path).unwrap();
+        let data = serde_json::json!({"players": {"fixture": score}});
+        fs::write(path.join("model.json"), data.to_string()).unwrap();
+        fs::write(path.join("z.txt"), b"last").unwrap();
+        let receipt = manifest::compute(path, slot).unwrap();
+        fs::write(path.join("manifest.json"), receipt.to_string()).unwrap();
+    }
+    symlink(&a, &link).unwrap();
+    // Block the final digest read after the worker has already hashed model.json.
+    let pipe = a.join("z.txt");
+    fs::remove_file(&pipe).unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = empty_config(root.path());
+    let worker = std::thread::spawn(move || App::new(config));
+    let mut writer = fs::OpenOptions::new().write(true).open(pipe).unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(&b, &link).unwrap();
+    writer.write_all(b"last").unwrap();
+    drop(writer);
+    let app = worker.join().unwrap();
+    assert_eq!(app.health()["slots"][slot]["checkpoint"], false);
+    assert!(app.require_model(slot).is_err());
+}

@@ -232,13 +232,22 @@ def main():
         report["coach"].update(train(lake, ddragon, root, work))
     if args.colab_bundle:
         bundle(lake, root, args.colab_bundle, args.data_dir / "raw/ddragon")
-    if "coach" in report and (work / "oof_c2.parquet").exists():
+    if args.coach and (work / "oof_c2.parquet").exists():
         report["coach"]["oof"] = evaluate_oof(lake, work / "oof_c2.parquet")
-    report["sha256"] = {
+    hashes = {
         slot: verify_manifest(root / slot, slot)["sha256"]
         for slot in MODEL_SLOTS
         if (root / slot).exists()
     }
+    previous = report.get("sha256", {})
+    for family, prefix, refreshed in (("coach", "c", args.coach), ("pro", "p", args.pro)):
+        if refreshed or family not in report:
+            continue
+        recorded = {slot: value for slot, value in previous.items() if slot.startswith(prefix)}
+        current = {slot: value for slot, value in hashes.items() if slot.startswith(prefix)}
+        if not recorded or recorded != current:
+            del report[family]
+    report["sha256"] = hashes
     path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print(path.read_text())
 

@@ -204,6 +204,22 @@ class Http(unittest.TestCase):
         self.assertEqual(collector.retry_delay(503, None, 0), 1.5)
         self.assertEqual(collector.retry_delay(0, None, 10), 60.0)
         self.assertIsNone(collector.retry_delay(400, None, 0))
+        for absurd in ("inf", "nan", "-1"):
+            self.assertEqual(collector.retry_delay(429, absurd, 0), 2.0)
+        self.assertEqual(collector.retry_delay(429, "999999999", 0), collector.MAX_RETRY_AFTER_SEC + 0.25)
+
+    def test_restored_waits_are_finite_and_capped(self):
+        clock = FakeClock()
+        with patch("time.time", clock):
+            client = collector.RiotClient("k", scripted([])[0], clock, clock.sleep)
+            now, cap = clock(), collector.MAX_RETRY_AFTER_SEC
+            state = {"retryAfterByHost": {"null": None, "inf": float("inf"), "nan": float("nan"), "text": "soon",
+                                          "past": now - 1, "soon": now + 300, "far": now + 10 * cap, "huge": 10**400}}
+            client.restore_retry_after(state)
+        waits = {"soon": now + 300, "far": now + cap, "huge": now + cap}
+        self.assertEqual(client.blocked_until, waits)
+        self.assertEqual(state["retryAfterByHost"], waits)
+        self.assertIs(client.retry_after, state["retryAfterByHost"])
 
     def test_limiter_wait(self):
         limits = ((2, 1.0), (3, 10.0))
@@ -560,6 +576,115 @@ class FakeRiot:
 
 
 class CollectorFlow(unittest.TestCase):
+    def test_persistent_failures_yield_to_healthy_work(self):
+        for history in (False, True):
+            with self.subTest(history=history), tempfile.TemporaryDirectory() as tmp:
+                clock = FakeClock()
+                config = make_config(pathlib.Path(tmp), max_active_seeds=0, history_backfill_per_player=1)
+                archive = collector.Archive(config)
+                self.addCleanup(archive.store.close)
+                state = collector.new_state(config)
+                riot = FakeRiot({"NA1_0": 1000, "NA1_1": 1000, "NA1_2": 1000})
+                riot.snapshot_ms = 0
+                if history:
+                    state["historyBackfillPlayers"] = [dict(seed(str(i)), anchorMs=2000) for i in range(3)]
+                else:
+                    collector.merge_discoveries(list(riot.games), collector.attribution_for(seed("p"), Window(FORWARD, 0, HOUR)),
+                                                set(), state["pending"], "original")
+
+                def transport(url, headers):
+                    if history:
+                        return (200, {}, b"[]") if "/2/ids?" in url else (503, {}, b"")
+                    if url.endswith("/timeline") and "NA1_2" not in url:
+                        return 503, {}, b""
+                    return riot(url, headers)
+
+                client = collector.RiotClient("offline", transport, clock, clock.sleep, limits=((1000, 1.0),))
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                with patch("time.time", clock):
+                    for _ in range(3):
+                        try:
+                            run.step()
+                        except collector.RiotHTTPError as err:
+                            self.assertEqual(err.status, 503)
+                if history:
+                    self.assertIn("2", state.get("historyBackfilledPuuids", {}))
+                else:
+                    self.assertIn("NA1_2", run.known)
+
+    def test_retry_after_survives_restart_for_another_game_on_same_host(self):
+        clock = FakeClock()
+        with tempfile.TemporaryDirectory() as tmp, patch("time.time", clock):
+            config = make_config(pathlib.Path(tmp), max_active_seeds=0)
+            archive = collector.Archive(config)
+            state = collector.new_state(config)
+            ids = ["NA1_1", "NA1_2"]
+            collector.merge_discoveries(ids, collector.attribution_for(seed("p"), Window(FORWARD, 0, HOUR)),
+                                        set(), state["pending"], "original")
+            transport, _ = scripted([(429, {"retry-after": "300"}, {})] * collector.MAX_RETRIES)
+            client = collector.RiotClient("k", transport, clock, clock.sleep)
+            run = collector.Collector(config, client, archive, state, random.Random(0))
+            with self.assertRaises(collector.RiotHTTPError):
+                run.step()
+            deadline = clock() + 300.25
+            run.save(force=True)
+            archive.store.close()
+            clock.sleep(61)
+            archive = collector.Archive(config)
+            self.addCleanup(archive.store.close)
+            attempts = []
+
+            def success(url, headers):
+                attempts.append(clock())
+                return 404, {}, b""
+
+            fresh = collector.RiotClient("k", success, clock, clock.sleep)
+            resumed = collector.Collector(config, fresh, archive, archive.store.read(), random.Random(0))
+            other = next(i for i, item in enumerate(resumed.state["pending"]) if item["matchId"] == ids[1])
+            resumed.fetch_pending(other)
+            self.assertEqual(attempts, [deadline])
+
+    def test_transient_failure_survives_restart(self):
+        for history in (False, True):
+            with self.subTest(history=history), tempfile.TemporaryDirectory() as tmp:
+                config = make_config(pathlib.Path(tmp), retro_per_seed=0,
+                                     history_backfill_per_player=5,
+                                     history_backfill_players_per_match=int(history))
+                riot = FakeRiot({"NA1_1": HOUR, "NA1_2": -HOUR})
+                client = collector.RiotClient("offline", riot, sleep=lambda _: None, limits=((1000, 1.0),))
+                archive = collector.Archive(config)
+                run = collector.Collector(config, client, archive, collector.new_state(config), random.Random(0))
+                run.enroll()
+                config = run.config = collector.dataclasses.replace(config, max_active_seeds=0)
+                run.check_seed(0)
+                if history:
+                    run.fetch_pending(0)
+
+                def outage(url, headers):
+                    if url.endswith("/timeline") or "/ids?" in url:
+                        return 503, {}, b""
+                    return riot(url, headers)
+
+                with patch.object(client, "transport", outage), self.assertRaises(collector.RiotHTTPError):
+                    run.step()
+                run.save(force=True)
+                archive.store.close()
+                archive = collector.Archive(config)
+                self.addCleanup(archive.store.close)
+                state = archive.store.read()
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                self.assertFalse(state.get("historyBackfilledPuuids"))
+                self.assertFalse(run.step())
+                with patch("time.time", return_value=time.time() + 3600):
+                    self.assertTrue(run.step())
+                    if history:
+                        self.assertTrue(state["historyBackfilledPuuids"])
+                        self.assertTrue(run.step())
+                    self.assertFalse(run.step())
+                rows = [json.loads(line)["matchId"] for p in archive.samples.glob("*.jsonl")
+                        for line in p.read_text().splitlines() if json.loads(line)["kind"] == "archive"]
+                self.assertCountEqual(rows, ["NA1_1", "NA1_2"] if history else ["NA1_1"])
+
     def test_startup_replaces_the_old_snapshot_soon_after_boot(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"COLLECT_OUT_ROOT": tmp}):
             config = collector.load_config(collector.parse_args(["--platform", "NA1"]))
@@ -632,6 +757,52 @@ class CollectorFlow(unittest.TestCase):
                 collector.write_snapshot(path, {**state, "invalid": object()})
             self.assertEqual(path.read_text(), expected)
 
+
+    def test_default_archive_recovers_original_sample_once(self):
+        for stop in ("rename", "seen", "partial", "sample"):
+            with self.subTest(stop=stop), tempfile.TemporaryDirectory() as tmp:
+                config = make_config(pathlib.Path(tmp), max_active_seeds=0)
+                riot = FakeRiot({"NA1_1": HOUR})
+                riot.snapshot_ms = 0
+                state = collector.new_state(config)
+                archive = collector.Archive(config)
+                client = collector.RiotClient("offline", riot)
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                for i in (1, 2):
+                    attribution = collector.attribution_for(seed(str(i)), Window(FORWARD, i, 2 * HOUR))
+                    collector.merge_discoveries(["NA1_1"], attribution, set(), state["pending"], "original")
+                original = state["pending"][0]["attributions"]
+                append = archive.append_sample
+
+                def interrupt(sample):
+                    if stop == "sample":
+                        append(sample)
+                    if stop == "partial":
+                        archive.sample_path(sample).write_bytes(collector.refresh.sample_line(sample)[:30])
+                    raise OSError("interrupted")
+
+                def rename(mid, data, offload):
+                    collector.atomic_write_bytes(archive.matches / f"{mid}.json.gz", data)
+                    raise OSError("interrupted")
+
+                fault = (patch.object(archive, "write_match", rename) if stop == "rename"
+                         else patch.object(archive, "append_sample", interrupt))
+                with fault, self.assertRaisesRegex(OSError, "interrupted"):
+                    run.fetch_pending(0)
+                for _ in range(2):
+                    run.save(force=True)
+                    archive.store.close()
+                    archive = collector.Archive(config)
+                    run = collector.Collector(config, client, archive, archive.store.read(), random.Random(0))
+                    while run.step():
+                        pass
+                self.addCleanup(archive.store.close)
+                rows = [json.loads(line) for p in archive.samples.glob("*.jsonl") for line in p.read_text().splitlines()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["alsoDiscoveredBy"], original[1:])
+                self.assertEqual({k: rows[0][k] for k in original[0]}, original[0])
+                self.assertEqual(archive.seen_path.read_text().splitlines(), ["NA1_1"])
+                self.assertEqual(len(riot.calls), 2)
 
     def test_seed_snapshot_precedes_forward_matches_and_samples_are_labelled(self):
         games = {"NA1_before": -2 * HOUR, "NA1_after": 2_000}
@@ -748,6 +919,58 @@ class CollectorFlow(unittest.TestCase):
                 clock.return_value = 1000.0 + 601
                 run.enroll()
                 self.assertIn("/masterleagues/", ladders[2])
+
+    def test_limit_applies_to_timeline_retry_and_reconnect(self):
+        for mode in ("timeline", "retry", "reconnect"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                config = make_config(pathlib.Path(tmp), max_requests=1)
+                riot = FakeRiot({"NA1_1": HOUR})
+                riot.snapshot_ms = 0
+                state = collector.new_state(config)
+                collector.merge_discoveries(["NA1_1"], collector.attribution_for(seed("p"), Window(FORWARD, 0, 2 * HOUR)),
+                                            set(), state["pending"], "original")
+                client = collector.RiotClient("offline", riot, sleep=lambda _: None, limits=((1000, 1.0),))
+                if mode == "retry":
+                    client.transport = lambda *_: (503, {}, b"")
+                if mode == "reconnect":
+                    client.transport = collector.PooledTransport()
+                archive = collector.Archive(config)
+                self.addCleanup(archive.store.close)
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                with patch("collector.http.client.HTTPSConnection") as constructor:
+                    constructor.return_value.request.side_effect = OSError("disconnected")
+                    run.run()
+                    if mode == "reconnect":
+                        self.assertEqual(constructor.return_value.request.call_count, 1)
+                self.assertEqual(run.requests_total(), 1)
+                self.assertEqual(state["pending"][0]["matchId"], "NA1_1")
+
+    def test_inflight_lobby_request_reserves_last_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp), max_requests=1, lobby_ranks=True)
+            archive = collector.Archive(config)
+            self.addCleanup(archive.store.close)
+            client = collector.RiotClient("offline", FakeRiot({}))
+            run = collector.Collector(config, client, archive, collector.new_state(config), random.Random(0))
+            with patch.object(run.lobby, "start_worker"):
+                run.start_lobby_ranks("offline")
+            entered, release = collector.threading.Event(), collector.threading.Event()
+
+            def lookup(*args):
+                entered.set()
+                release.wait(5)
+                return 200, {}, b"[]"
+
+            run.rank_client.transport = lookup
+            worker = collector.threading.Thread(target=run.rank_client.get, args=("https://fixture/lookup",))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertFalse(run.budget_left())
+                self.assertEqual(run.requests_total(), 1)
+            finally:
+                release.set()
+                worker.join()
 
     def test_history_backfill_fetches_prior_matches_without_recursing_or_leaking_future(self):
         # Forward match at +2h; prior match at -3h; future match at +5h (must be excluded by backfill window).

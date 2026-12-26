@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { validatePublicTournamentMovementShard } from '../src/browser/rankings/published/resolver.ts'
 import { createMatchHistoryArtifacts, createPlayerDirectory, createRegionHistory, createStaticRankingData, createStaticRankingSummaryData, createTeamHistory, createTeamHistoryArtifacts, createTournamentMovementArtifacts, snapshotKey, teamStandingKey } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import { emptyRatingUpdateLedger } from '../src/domains/rankings/internal/replay/ratingCalculations.ts'
 import { PUBLIC_ARTIFACT_SCHEMA_VERSION, compactStanding } from '../src/domains/rankings/internal/published/schema.ts'
@@ -2745,3 +2746,38 @@ function sourcedRosterFixture(
     })),
   }
 }
+
+test('P1 tournament files agree with their index and rank teams at each cutoff', () => {
+  const pro = {
+    modelVersion: 'p1-state-space-v1' as const, modelConfigHash: 'p1-fixture',
+    throughMs: 0, asOfMs: 0, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]] as [number, number][],
+    teams: Object.fromEntries(['Gen.G', 'T1'].map(team => [team, {
+      predictiveRating: 1700, predictiveUncertainty: 50, league: 'LCK', rawLogit: 0, leagueVariance: 0,
+    }])),
+    history: {
+      'Gen.G': { '2026-01-10': 1540, '2026-07-01': 1460, '2026-07-10': 1700 },
+      T1: { '2026-01-10': 1460, '2026-07-01': 1540, '2026-07-10': 1700 },
+    },
+  }
+  const input = {
+    matches: [
+      checkpointMatch('baseline', '2026-01-10', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'T1'),
+      checkpointMatch('event', '2026-07-01', 'MSI 2026', 'MSI', 'Gen.G', 'T1', 'Gen.G'),
+    ],
+    generatedAt: '2026-07-11T00:00:00Z', teams, rosters: {}, pro,
+  }
+  const { index, shards } = createTournamentMovementArtifacts(createStaticRankingData(input))
+  const shard = shards['msi:2026']
+  validatePublicTournamentMovementShard(index.tournaments[0], shard, index)
+  assert.equal(shard.artifactMeta.modelVersion, pro.modelVersion)
+  assert.equal(shard.artifactMeta.modelConfigHash, pro.modelConfigHash)
+  const gen = shard.teams.find(row => row.team === 'Gen.G')!
+  assert.deepEqual([gen.startRating, gen.endRating, gen.ratingDelta], [1930, 1670, -260])
+  assert.deepEqual([gen.startRank, gen.endRank, gen.rankMovement], [1, 2, -1])
+  assert.equal(gen.points.find(point => point[3]?.result)?.[1], 1670)
+  const partial = { ...pro, history: { ...pro.history, T1: { '2026-07-10': 1700 } } }
+  const missing = createStaticRankingData({ ...input, pro: partial })
+  assert.ok(!missing.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'T1'))
+  const undated = createStaticRankingData({ ...input, pro: { ...pro, history: undefined } })
+  assert.deepEqual(undated.tournamentMovements, {})
+})
