@@ -260,10 +260,12 @@ function meanAndVariance(mass: ArrayLike<number>): [number, number] {
  */
 export function fitSpreadPopulation(
   observations: readonly SpreadMoments[],
-  options: { needPosteriors?: boolean } = {},
+  options: { needPosteriors?: boolean; scalarReference?: boolean } = {},
 ): { posteriors: SpreadPosterior[]; typical: number; typical95: [number, number] } {
   const needPosteriors = options.needPosteriors ?? true
   const count = observations.length
+  // The scalar tail also serves as the reference implementation in exact parity tests.
+  const grouped = options.scalarReference ? 0 : count - count % 4
   const likelihood = new Float64Array(count * GRID_SIZE)
   const lStart = new Int32Array(count)
   const lEnd = new Int32Array(count)
@@ -292,7 +294,40 @@ export function fitSpreadPopulation(
     const pEnd = PRIOR_END[h]!
     const mOff = h * count
     let lw = 0
-    for (let i = 0; i < count; i++) {
+    let i = 0
+    for (; i < grouped; i += 4) {
+      // Share prior loads over the union of four supports. Outside each
+      // champion's support the likelihood is exactly zero. Keep sum order.
+      const start = Math.max(pStart, Math.min(lStart[i]!, lStart[i + 1]!, lStart[i + 2]!, lStart[i + 3]!))
+      const end = Math.min(pEnd, Math.max(lEnd[i]!, lEnd[i + 1]!, lEnd[i + 2]!, lEnd[i + 3]!))
+      const off = i * GRID_SIZE
+      let a = 0
+      let b = 0
+      let c = 0
+      let d = 0
+      for (let j = start; j < end; j++) {
+        const prior = PRIOR_MASS[pOff + j]!
+        a += prior * likelihood[off + j]!
+        b += prior * likelihood[off + GRID_SIZE + j]!
+        c += prior * likelihood[off + 2 * GRID_SIZE + j]!
+        d += prior * likelihood[off + 3 * GRID_SIZE + j]!
+      }
+      a = a > 1e-300 ? a : 1e-300
+      b = b > 1e-300 ? b : 1e-300
+      c = c > 1e-300 ? c : 1e-300
+      d = d > 1e-300 ? d : 1e-300
+      if (marginal) {
+        marginal[mOff + i] = a
+        marginal[mOff + i + 1] = b
+        marginal[mOff + i + 2] = c
+        marginal[mOff + i + 3] = d
+      }
+      lw += Math.log(a)
+      lw += Math.log(b)
+      lw += Math.log(c)
+      lw += Math.log(d)
+    }
+    for (; i < count; i++) {
       const lOff = i * GRID_SIZE
       const jStart = pStart > lStart[i]! ? pStart : lStart[i]!
       const jEnd = pEnd < lEnd[i]! ? pEnd : lEnd[i]!
@@ -342,8 +377,9 @@ export function fitSpreadPopulation(
         const h = kept[k]!
         const factor = weight[h]! / marginal![h * count + i]!
         const pOff = h * GRID_SIZE
-        const jEnd = PRIOR_END[h]!
-        for (let j = PRIOR_START[h]!; j < jEnd; j++) mass[j]! += factor * PRIOR_MASS[pOff + j]! * likelihood[lOff + j]!
+        const jStart = options.scalarReference ? PRIOR_START[h]! : Math.max(PRIOR_START[h]!, lStart[i]!)
+        const jEnd = options.scalarReference ? PRIOR_END[h]! : Math.min(PRIOR_END[h]!, lEnd[i]!)
+        for (let j = jStart; j < jEnd; j++) mass[j]! += factor * PRIOR_MASS[pOff + j]! * likelihood[lOff + j]!
       }
       let sum = 0
       for (let j = 0; j < GRID_SIZE; j++) sum += mass[j]!
