@@ -32,18 +32,20 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     const summary = page.locator('summary').filter({ hasText: 'Full pick ranking' })
     await summary.click()
     const table = page.locator('table.draft-ranking')
-    const best = await table.locator('tbody th').first().innerText()
+    // Without its icon a champion shows two letters above the name.
+    const first = async () => (await table.locator('tbody th').first().innerText()).split('\n').at(-1)!.trim()
+    const best = await first()
     const height = (await table.boundingBox())!.height
 
     let finish = () => {}
     hold = new Promise(resolve => { finish = resolve })
     await page.getByRole('button', { name: /^Blue ban 1/ }).click()
-    await page.getByRole('dialog').getByRole('button', { name: new RegExp('^' + best) }).click()
+    await page.getByRole('dialog').getByRole('button', { name: new RegExp(best) }).click()
     const updating = page.getByRole('status').filter({ hasText: 'Updating…' })
     await updating.waitFor()
     assert.equal(await updating.evaluate(node => node.closest('[aria-busy="true"]')), null, 'the message is outside the part marked busy, so it is announced')
     // The old table keeps its place, but can be neither read nor used as current advice.
-    assert.equal(await table.locator('tbody th').first().innerText(), best)
+    assert.equal(await first(), best)
     assert.equal((await table.boundingBox())!.height, height, `the page does not jump at ${width}px`)
     assert.ok(await table.evaluate(node => !!node.closest('[inert]') && !!node.closest('[aria-busy="true"]')), `the old ranking is out of use at ${width}px`)
     assert.match(await summary.innerText(), /Updating…/)
@@ -57,7 +59,7 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     finish()
     hold = undefined
     await page.waitForFunction(() => !document.querySelector('table.draft-ranking')?.closest('[inert]'))
-    assert.notEqual(await table.locator('tbody th').first().innerText(), best, 'the banned champion leaves the ranking')
+    assert.notEqual(await first(), best, 'the banned champion leaves the ranking')
     assert.equal(await updating.count(), 0)
     assert.doesNotMatch(await summary.innerText(), /Updating…/)
     await page.close()

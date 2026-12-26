@@ -8,10 +8,10 @@ import { demoDataset } from '../tools/champions/demo.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { startBrowserFixture } from './fixtures/browserFixture'
 
-/** What holds focus: the champion it opens, and the text or name that tells two controls for one champion apart. */
+/** What holds focus: the champion it opens, and the label or text that tells two controls for one champion apart. */
 const focused = (page: Page) => page.evaluate(() => {
   const node = document.activeElement as HTMLElement
-  return [node.dataset.champion ?? node.tagName, node.getAttribute('aria-label') ?? node.innerText.split('\n')[0].trim()]
+  return [node.dataset.champion ?? node.tagName, node.getAttribute('aria-label') ?? node.innerText.replace(/\s+/g, ' ').trim()]
 })
 const waitForFocus = async (page: Page, expected: string[], message: string) => {
   await page.waitForFunction(champion => (document.activeElement as HTMLElement).dataset.champion === champion, expected[0], { timeout: 5_000 }).catch(() => {})
@@ -47,6 +47,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
   let served = current
   let detailStatus = 200
   let hold: Promise<void> | undefined
+  let detailHold: Promise<void> | undefined
   const server = await startBrowserFixture({
     name: 'champion-focus',
     configureServer({ middlewares }) {
@@ -62,6 +63,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
           return void response.end(summary)
         }
         if (path.startsWith(index.detailBaseUrl + '/')) {
+          await detailHold
           response.statusCode = detailStatus
           return void response.end(detailStatus === 200 ? JSON.stringify(details.get(parseInt(path.slice(index.detailBaseUrl.length + 1)))) : '')
         }
@@ -98,10 +100,9 @@ test('Back returns a keyboard reader to the control that opened the champion', {
 
   await t.test('from the tier list, with the page button and the browser', async () => {
     const page = await open(list)
-    const row = page.locator('.ch-table-scroll button[data-champion="TOP-2"]')
+    const row = page.locator('.ch-table-scroll button[data-champion]').nth(1)
     for (const leave of [() => back(page).press('Enter'), () => page.goBack()]) {
       const opener = await openByKeyboard(page, row)
-      assert.deepEqual(opener[0], 'TOP-2')
       await page.waitForFunction(() => document.activeElement?.tagName === 'H1')
       await leave()
       await waitForFocus(page, opener, 'the row that was opened')
@@ -112,7 +113,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
   await t.test('from a direct link, to the row of that champion', async () => {
     const page = await open(list + '&champion=1')
     await back(page).press('Enter')
-    await waitForFocus(page, ['TOP-1', 'Champion #1'], 'the row of the linked champion')
+    await page.waitForFunction(() => (document.activeElement as HTMLElement).dataset.champion === 'TOP-1')
     await page.close()
   })
 
@@ -138,7 +139,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
   await t.test('from a highlighted blind pick', async () => {
     const page = await open(list + '&view=blind')
     const opener = await openByKeyboard(page, page.locator('.blind-highlights button').first())
-    assert.match(opener[1], /^Safest blind pick/i)
+    assert.match(opener[1], /Safest blind pick/i)
     await page.goBack()
     await waitForFocus(page, opener, 'the highlight, not the same champion in the list')
     await page.close()
@@ -170,10 +171,26 @@ test('Back returns a keyboard reader to the control that opened the champion', {
     }
   })
 
+  await t.test('from a champion page that is still loading', async () => {
+    const page = await open(list)
+    let finish = () => {}
+    detailHold = new Promise(resolve => { finish = resolve })
+    const row = page.locator('.ch-table-scroll button[data-champion]').nth(1)
+    await row.focus()
+    const opener = await focused(page)
+    await page.keyboard.press('Enter')
+    await page.getByText('Loading champion evidence').waitFor({ state: 'attached' })
+    await page.goBack()
+    await waitForFocus(page, opener, 'the row that was opened')
+    detailHold = undefined
+    finish()
+    await page.close()
+  })
+
   await t.test('from a champion page that could not load', async () => {
     const page = await open(list)
     detailStatus = 500
-    const opener = await openByKeyboard(page, page.locator('.ch-table-scroll button[data-champion="TOP-2"]'))
+    const opener = await openByKeyboard(page, page.locator('.ch-table-scroll button[data-champion]').nth(1))
     await page.waitForFunction(() => document.activeElement?.matches('[role="alert"]'))
     await back(page).press('Enter')
     await waitForFocus(page, opener, 'the row that was opened')

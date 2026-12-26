@@ -3,8 +3,11 @@ import type { ChampionsRouteState } from '../../browser/champions/navigation'
 
 export const championFocusKey = (role: string, championId: number) => `${role}-${championId}`
 
-/** What the reader last opened. `nth` tells the control apart when several on one page open the same champion. */
-export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { nth?: number }
+/**
+ * What the reader last opened. `nth` tells the control apart when several on one page open the same champion.
+ * `loading` is set until the champion's page has arrived and taken focus.
+ */
+export type FocusedState = Pick<ChampionsRouteState, 'role' | 'championId'> & { nth?: number; loading?: boolean }
 
 const championControls = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-champion="${key}"]`)]
 
@@ -28,7 +31,10 @@ export function useChampionFocus(
 ) {
   useEffect(() => {
     const from = previous.current
-    if (!ready || from.championId === championId) return
+    if (from.championId === championId && !from.loading) return
+    // Noted before the page arrives, so going back early still finds the way.
+    if (championId !== null) previous.current = { role, championId, nth: from.nth, loading: true }
+    if (!ready) return
     let stopWaiting: (() => void) | undefined
 
     /** Returns false while the list that should hold the control is still loading. */
