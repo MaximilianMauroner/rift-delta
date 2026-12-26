@@ -18,6 +18,10 @@ export function Facts({ facts, baseline }: { facts: PlayerReport['facts']; basel
         <small>Weakest lane into</small>
         <span className="sc-fig sc-fig-text">{hardest.against}</span>
         <small className="sc-dim">{signed(hardest.lead)} over {gameCount(hardest.laneGames)}{easiest ? ` · best into ${easiest.against}, ${signed(easiest.lead)}` : ''}</small>
+      </div> : easiest ? <div className="sc-cell">
+        <small>Best lane into</small>
+        <span className="sc-fig sc-fig-text">{easiest.against}</span>
+        <small className="sc-dim">{signed(easiest.lead)} over {gameCount(easiest.laneGames)}</small>
       </div> : null}
     </div>
   </Panel>

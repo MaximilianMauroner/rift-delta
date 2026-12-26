@@ -1,24 +1,26 @@
 import { useEffect, useState } from 'react'
 import { coachClient, ReviewNotFound, type CoachResult } from '../../domains/coach/client'
+import { plainError } from '../../shared/errors'
 
 export const client = coachClient(fetch)
 
-export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) => Promise<CoachResult<T>>) {
-  const [response, setResponse] = useState<{ query: Q, result?: CoachResult<T>, error?: string, missingAt?: string }>()
+/** While a new query loads, the last answer stays with `stale` set, so the page keeps its height and the reader's place. */
+export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) => Promise<CoachResult<T>>, owner?: string) {
+  const [response, setResponse] = useState<{ query: Q, owner?: string, result?: CoachResult<T>, error?: string, missingAt?: string }>()
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
     void load(query, signal).then(result => {
-      if (!signal.aborted) setResponse({ query, result })
+      if (!signal.aborted) setResponse({ query, owner, result })
     }).catch(error => {
       if (!signal.aborted) setResponse({
         query,
-        error: error instanceof Error ? error.message : 'Coach unavailable.',
+        error: error instanceof Error ? plainError(error.message) : 'Coach unavailable.',
         missingAt: error instanceof ReviewNotFound ? error.reviewGeneration : undefined,
       })
     })
     return () => controller.abort()
-  }, [load, query])
+  }, [load, owner, query])
   const generation = response?.query === query ? response?.result?.reviewGeneration ?? response?.missingAt : undefined
   useEffect(() => {
     if (!generation || typeof document === 'undefined') return
@@ -34,7 +36,7 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
           // Keep the last live answer through transient failures or another
           // switch. Never replace a live review with an offline preview.
           if (result.source === 'Live model' && result.reviewGeneration && result.reviewGeneration !== current) {
-            setResponse({ query, result })
+            setResponse({ query, owner, result })
             return
           }
         }
@@ -67,9 +69,15 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
       document.removeEventListener('visibilitychange', visibilityChanged)
       stop()
     }
-  }, [generation, load, query])
-  return response?.query === query ? response : undefined
+  }, [generation, load, owner, query])
+  if (response?.query === query) return { ...response, stale: false }
+  return response?.result && response.owner === owner ? { ...response, stale: true } : undefined
 }
 
 export const percent = (value: number) => +(value * 100).toFixed(1) + '%'
-export const signed = (value: number) => (value > 0 ? '+' : '') + +value.toFixed(1)
+/** A share above zero that rounds to nothing reads "<0.1%", not zero. */
+export const share = (value: number) => value > 0 && value < .001 ? '<0.1%' : percent(value)
+export function signed(value: number) {
+  const rounded = +value.toFixed(1)
+  return (rounded > 0 ? '+' : rounded < 0 ? '−' : '') + Math.abs(rounded)
+}

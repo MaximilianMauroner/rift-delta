@@ -99,8 +99,13 @@ test('a matchup needs five games with lane data before it is named', () => {
   const five = lane('Bane', 5)
   assert.deepEqual(five.facts.hardest, { against: 'Bane', games: 6, laneGames: 5, lead: -700 })
   const only = focal(focalSeason(options => options.against === 'Foe' ? options : { ...options, noLane: true }))
-  assert.equal(only.facts.hardest?.against, 'Foe')
+  assert.equal(only.facts.hardest, null, 'a single matchup is not the weakest of anything')
   assert.equal(only.facts.easiest, null)
+  // Four lost lanes that are too few to name pull the average below both named matchups.
+  let kept = 0
+  const high = focal(focalSeason(options => options.against !== 'Bane' ? options : { ...options, lead: -5000, noLane: ++kept > 4 }))
+  assert.equal(high.facts.hardest, null, 'a lane better than the average is not weak')
+  assert.equal(high.facts.easiest?.against, 'Boon')
 })
 
 test('games in one series keep play order from the game number, or from the input when there is none', () => {

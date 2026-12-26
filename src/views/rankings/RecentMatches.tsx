@@ -6,10 +6,13 @@ import { LoadingState } from '../../components/ui/loading'
 import { Pager } from '../../components/ui/pager'
 import { eventTierConfig } from '../../domains/rankings/policy'
 import type { EventTier, PublicRecentMatch, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
-import { formatDate, formatNumber, formatRating, formatRatio } from '../../shared/display'
+import { formatDate, formatEventName, formatNumber, formatRating, formatRatio, formatRecord } from '../../shared/display'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { cn } from '../../shared/utils'
+import { eventTierText } from './eventTierText'
 import { formatEventWeight, formatRankValue, formatRatingMovement, isEventTier, movementTone, teamRankFor, teamScoreFor } from './boardFormat'
 import { UPSET_CHANCE } from './upset'
+import { seriesFormat } from '../matches/seriesOutcome'
 
 const RECENT_MATCH_PAGE_SIZE = 10
 /** Smaller gaps between matches are mostly rounding of the published ratings. */
@@ -78,7 +81,7 @@ export function RecentMatches({
   const pageStart = (currentPage - 1) * RECENT_MATCH_PAGE_SIZE
   const recentMatches = orderedMatches.slice(pageStart, pageStart + RECENT_MATCH_PAGE_SIZE)
   const pageEnd = totalMatches === 0 ? 0 : pageStart + recentMatches.length
-  const resultSummary = `${formatNumber(totalMatches === 0 ? 0 : pageStart + 1)}-${formatNumber(pageEnd)} of ${formatNumber(totalMatches)}`
+  const resultSummary = `${formatNumber(totalMatches === 0 ? 0 : pageStart + 1)}–${formatNumber(pageEnd)} of ${formatNumber(totalMatches)}`
   const sinceNewest = currentPage === 1 && !historyPending && typeof currentRating === 'number' && Number.isFinite(currentRating) && newestMatch && Number.isFinite(newestMatch.rating)
     ? currentRating - newestMatch.rating
     : undefined
@@ -90,13 +93,13 @@ export function RecentMatches({
 
   return (
     <section className="mt-4 overflow-hidden rounded-lg border border-line bg-surface" aria-label="Recent form matches">
-      <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
+      <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>
         <span>Power after · change</span>
       </div>
       {showSinceNewest ? (
-        <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-sm:grid-cols-[26px_minmax(0,1fr)_auto]">
+        <div className="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-sm:grid-cols-[1.625rem_minmax(0,1fr)_auto]">
           <span aria-hidden="true" />
           <span className="min-w-0 text-xs text-muted">
             <b className="font-semibold text-text">Since last match</b> · {formatDate(newestMatch.date)} to now
@@ -115,17 +118,17 @@ export function RecentMatches({
             const tierChip = matchTierChip(match, eventWeights)
             return (
               <div
-                className={cn('grid min-h-16 grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3 border-t border-dotted border-line px-4 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
+                className={cn('grid min-h-16 grid-cols-[2.75rem_minmax(0,1fr)_auto] items-start gap-3 border-t border-dotted border-line px-4 py-3 first:border-t-0 max-sm:grid-cols-[1.625rem_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
                 key={`${match.date}-${match.event}-${match.opponent}-${index}`}
               >
-                <span className={cn('grid size-[22px] place-items-center rounded-full text-xs font-bold', match.result === 'W' ? 'bg-[var(--up-wash)] text-up' : match.result === 'L' ? 'bg-[var(--down-wash)] text-down' : 'bg-line text-muted')}>{match.result}</span>
+                <span className={cn('grid size-[1.375rem] place-items-center rounded-full text-xs font-bold', match.result === 'W' ? 'bg-[var(--up-wash)] text-up' : match.result === 'L' ? 'bg-[var(--down-wash)] text-down' : 'bg-line text-muted')}>{match.result}</span>
                 <div className="min-w-0">
                   <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <b className="min-w-0 break-words text-sm font-bold text-text">vs {match.opponent}</b>
-                    {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
+                    {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title={typeof opponent.rank === 'number' ? 'Current opponent rank and power score in this scope' : 'Current opponent power score in this scope. The opponent is not ranked.'}>{formatOpponentContext(opponent)}</span> : null}
                   </span>
                   <small className="mt-0.5 block break-words text-xs text-muted">{formatTeamMatchMeta(match)}</small>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[18px] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-raised/72 [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[var(--down-edge)] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[1.125rem] [&>span]:max-w-full [&>span]:items-center [&>span]:rounded-[0.5625rem] [&>span]:border [&>span]:border-line [&>span]:bg-raised/72 [&>span]:px-1.5 [&>span]:py-px [&>span]:text-xs [&>span]:font-bold [&>span]:leading-[1.2] [&>span]:text-muted [&>span.miss]:border-[var(--down-edge)] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
                     {tierChip ? <span title={tierChip.title}>{tierChip.label}</span> : null}
                     {typeof match.expectedWinProbability === 'number' ? (
                       <span title="Pregame expected series win probability for this team">
@@ -160,14 +163,12 @@ export function RecentMatches({
       {historyPending ? (
         <MatchHistorySkeleton rowCount={Math.max(0, RECENT_MATCH_PAGE_SIZE - recentMatches.length)} compact={recentMatches.length > 0} />
       ) : recentMatches.length === 0 ? (
-        <p className="px-4 py-4 text-xs text-muted">
-          {historyState.status === 'missing' || historyState.status === 'error'
-            ? historyState.message
-            : 'No matches in this scope.'}
-        </p>
+        historyState.status === 'missing' || historyState.status === 'error'
+          ? <LoadFailure className="px-4 py-4" failure={historyState} />
+          : <p className="px-4 py-4 text-xs text-muted">No matches in this scope.</p>
       ) : null}
       {(historyState.status === 'missing' || historyState.status === 'error') && recentMatches.length > 0 ? (
-        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{historyState.message}</p>
+        <LoadFailure className="border-t border-line px-4 py-3" failure={historyState} />
       ) : null}
       {totalMatches > RECENT_MATCH_PAGE_SIZE ? (
         <Pager
@@ -256,9 +257,10 @@ function recentMatchesFromHistorySeries(series?: TeamHistorySeries): RecentMatch
 
 /** Series score first, so the sign of the match impact can be checked against the result. */
 function formatTeamMatchMeta(match: RecentMatchSource) {
-  const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? `${match.wins}-${match.losses}` : undefined
-  const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 ? `Bo${match.bestOf}` : undefined
-  return [score, bestOf, formatDate(match.date), match.event].filter(Boolean).join(' · ')
+  const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? formatRecord(match.wins, match.losses) : undefined
+  const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 && typeof match.wins === 'number' && typeof match.losses === 'number'
+    ? seriesFormat(match.bestOf, match.wins, match.losses) : undefined
+  return [score, bestOf, formatDate(match.date), formatEventName(match.event)].filter(Boolean).join(' · ')
 }
 
 function opponentContextLookup(standings: readonly RankingSummaryStanding[]) {
@@ -290,9 +292,9 @@ function formatOpponentContext(opponent: OpponentContext) {
 
 function matchTierChip(match: RecentMatchSource, eventWeights: boolean) {
   if (!match.tier) return undefined
-  const config = eventTierConfig[match.tier]
+  const config = eventTierText(match.tier)
   if (!eventWeights) return { label: config.label, title: config.description }
-  const weight = typeof match.eventWeight === 'number' ? match.eventWeight : config.weight
+  const weight = typeof match.eventWeight === 'number' ? match.eventWeight : eventTierConfig[match.tier].weight
   return {
     label: `${config.label} ${formatEventWeight(weight)}`,
     title: `${config.description} Applied event weight ${formatEventWeight(weight)}.`,

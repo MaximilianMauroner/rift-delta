@@ -1,11 +1,11 @@
+import type { ArtifactFailure } from '../../browser/rankings/usePublicArtifacts'
 import type { DataSourceInfo, PublicRollingWindow } from '../../domains/rankings/types'
 
 export type PlayerLoadState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready' }
-  | { status: 'missing'; message: string }
-  | { status: 'error'; message: string }
+  | ArtifactFailure
 
 export type TrajectoryMetric = 'rating' | 'rank'
 

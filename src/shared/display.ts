@@ -1,5 +1,5 @@
 export function formatEventName(event: string) {
-  return event.replace(/\bdcup\b/gi, 'Demacia Cup')
+  return event.replace(/\bdcup\b/gi, 'Demacia Cup').replace(/\bwlds\b/gi, 'Worlds').replace(/\bfst\b/gi, 'First Stand')
 }
 
 const numberFormatter = new Intl.NumberFormat('en')
@@ -29,8 +29,8 @@ export function formatRating(value?: number) {
 }
 
 export function formatSigned(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '0'
-  return value > 0 ? `+${Math.round(value)}` : `${Math.round(value)}`
+  const rounded = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
+  return rounded > 0 ? `+${rounded}` : rounded < 0 ? `−${-rounded}` : '0'
 }
 
 export function formatDecimal(value?: number) {
