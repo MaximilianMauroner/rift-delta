@@ -535,9 +535,10 @@ export async function loadLadderPopulation(options: {
     if ((APEX_TIERS as readonly string[]).includes(s)) {
       players = apexCounts[s as (typeof APEX_TIERS)[number]]!.count
     } else {
-      const lo = typeof info?.pageBound?.lo === 'number' ? info.pageBound.lo : 0
+      const lo = Number.isInteger(info?.pageBound?.lo) ? info!.pageBound!.lo as number : 0
       const hi = info?.pageBound?.hi
-      if (!(lo > 0) || hi === null || hi === undefined) {
+      // The last page is known only once the page right after it was seen empty.
+      if (!(lo > 0) || hi !== lo + 1) {
         return {
           population: null,
           reason: `Division ${s} on ${platform} has an unconverged pageBound (lo=${String(lo)}, hi=${String(hi)}).`,

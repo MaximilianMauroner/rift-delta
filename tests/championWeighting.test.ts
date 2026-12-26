@@ -19,6 +19,7 @@ import {
   computePeriodWeights,
   freezeLadderPopulation,
   latestLadderPopulation,
+  loadLadderPopulation,
   loadMatchRankSources,
   toPoststratStratum,
   type LadderPopulation,
@@ -809,6 +810,37 @@ test('a repeated rank lookup does not stand in for a sixth ranked player', async
   const { lobbyStratum } = await loadMatchRankSources(work)
   assert.equal(lobbyStratum.has('FIVE'), false)
   assert.equal(lobbyStratum.get('SIX'), 'SILVER_I')
+})
+
+test('an unfinished search for the last ladder page keeps the previous estimate', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-page-search-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'rank-polls'), { recursive: true })
+  for (const tier of APEX_TIERS) {
+    const entries = Array.from({ length: 300 }, (_, i) => ({ puuid: `${tier}-${i}`.padEnd(60, 'x'), leaguePoints: i }))
+    await writeFile(join(work, 'rank-polls', `${tier}.json`), JSON.stringify({ pages: [{ tier, receivedAt: '2026-12-20T00:00:00Z', response: { entries } }] }))
+  }
+  const rankSources: MatchRankSources = {
+    sampleStratum: new Map(), lobbyStratum: new Map(), excludedActiveSeedAppearances: 0,
+    forwardAppearances: new Map(STRATA.map(s => [s, 100])), transitionCounts: new Map(), transitionRowTotals: new Map(),
+  }
+  const estimate = async (pageBound: { lo: unknown; hi: unknown }) => {
+    const strata = Object.fromEntries(STRATA.map(s => [s, { seedsPolled: 100, pageBound: s === 'GOLD_IV' ? pageBound : { lo: 50, hi: 51 } }]))
+    await writeFile(join(work, 'state.json'), JSON.stringify({ schemaVersion: 'riot-stratified-collector-v1', updatedAt: '2026-12-20T00:00:00Z', strata }))
+    const { population, reason } = await loadLadderPopulation({ archive: { dir: work }, platform: 'EUW1', rankSources })
+    return { reason, saved: await latestLadderPopulation(work, 'EUW1', population) }
+  }
+
+  const good = await estimate({ lo: 100, hi: 101 })
+  assert.equal(good.saved?.strata.GOLD_IV?.pageLo, 100)
+  // Pages double until one is empty, so everything between 64 and 128 is still unknown.
+  const searching = await estimate({ lo: 64, hi: 128 })
+  assert.match(searching.reason ?? '', /GOLD_IV on EUW1 has an unconverged pageBound \(lo=64, hi=128\)/)
+  assert.equal(searching.saved?.strata.GOLD_IV?.pageLo, 100)
+  for (const bound of [{ lo: 0, hi: 1 }, { lo: 64, hi: null }, { lo: 64.5, hi: 65.5 }, { lo: 64, hi: '65' }, { lo: 65, hi: 65 }]) {
+    assert.equal((await estimate(bound)).saved?.strata.GOLD_IV?.pageLo, 100, JSON.stringify(bound))
+  }
+  assert.equal((await estimate({ lo: 101, hi: 102 })).saved?.strata.GOLD_IV?.pageLo, 101)
 })
 
 test('windows reuse cache skips unchanged periods and rejects tampered or partial cache entries', async () => {
