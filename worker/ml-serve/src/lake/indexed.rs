@@ -24,11 +24,15 @@ use serde_json::{Value, json};
 
 use super::{MatchIndex, Source, Table, Timeline, column, read_probabilities};
 use crate::app::Config;
-use crate::generation::{FileProof, OOF_FILE, Pinned, TABLE_FILES, is_digest, sha256_hex};
+use crate::generation::{
+    FileProof, OOF_FILE, Pinned, TABLE_FILES, Unproven, is_digest, sha256_hex,
+};
 use crate::manifest::MODEL_SLOTS;
 
 const DATA: &str = "locations.parquet";
-const VERSION: u32 = 1;
+// 2: tables are identified by their block digests alone, without a second,
+// whole-file digest that nothing compared.
+const VERSION: u32 = 2;
 const GROUP: usize = 256;
 const RECEIPT_LIMIT: u64 = 64 << 20;
 type Spans = Vec<(usize, usize, usize)>;
@@ -435,55 +439,49 @@ pub(crate) fn prepare(
     fs::create_dir(root).context("use a new directory for the fixed review index")?;
     let lake = &config.lake;
     let oof = lake.parent().context("missing lake parent")?.join(OOF_FILE);
-    let (sources, digest, index, probs): (
-        [FileProof; 4],
-        Option<String>,
-        MatchIndex,
-        HashMap<String, f64>,
-    ) = std::thread::scope(|s| {
-        let table_handles: Vec<_> = TABLE_FILES
-            .into_iter()
-            .map(|name| {
-                let path = lake.join(name);
-                s.spawn(move || FileProof::capture(&path))
-            })
-            .collect();
-        let oof_handle = s.spawn(|| (!absent(&oof)).then(|| file_sha(&oof)).transpose());
-        let index_handle = s.spawn(|| MatchIndex::build(lake));
-        let probs_handle = s.spawn(|| {
-            if !absent(&oof) {
-                read_probabilities(&oof)
-            } else {
-                Ok(HashMap::new())
-            }
-        });
-        let mut proofs = Vec::with_capacity(4);
-        for h in table_handles {
-            proofs.push(
-                h.join()
-                    .map_err(|_| anyhow::anyhow!("hash thread panicked"))??,
-            );
-        }
-        let digest = oof_handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("oof hash thread panicked"))??;
-        let index = index_handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("index thread panicked"))??;
-        let probs = probs_handle
-            .join()
-            .map_err(|_| anyhow::anyhow!("oof read thread panicked"))??;
-        let arr: [FileProof; 4] = proofs
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("expected four tables"))?;
-        Ok::<_, anyhow::Error>((arr, digest, index, probs))
-    })?;
-    let hashed = begin.elapsed();
-    check_patches(index.patches())?;
-    let forms = index.compute_all_forms()?;
-    let scanned = begin.elapsed();
     let path = root.join(DATA);
-    encode(&path, &index, &probs, &forms)?;
+    // Open every table before the scan reads any of them. The stamps taken here must
+    // still hold when `restore` pins the files, so both passes saw the same content.
+    let mut files = Vec::with_capacity(TABLE_FILES.len());
+    for name in TABLE_FILES {
+        files.push(Unproven::open(&lake.join(name))?);
+    }
+    let files: [Unproven; 4] = files
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("expected four tables"))?;
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // Hashing needs nothing from the index, so the index is built and written beside it.
+    let (sources, hashed, digest, index, probs, forms, scanned, encoded) =
+        std::thread::scope(|s| {
+            let table_handle =
+                s.spawn(move || FileProof::capture(files, workers).map(|p| (p, begin.elapsed())));
+            let oof_handle = s.spawn(|| (!absent(&oof)).then(|| file_sha(&oof)).transpose());
+            let probs_handle = s.spawn(|| {
+                if !absent(&oof) {
+                    read_probabilities(&oof)
+                } else {
+                    Ok(HashMap::new())
+                }
+            });
+            let index = MatchIndex::build(lake)?;
+            check_patches(index.patches())?;
+            let forms = index.compute_all_forms()?;
+            let probs = probs_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("oof read thread panicked"))??;
+            let scanned = begin.elapsed();
+            encode(&path, &index, &probs, &forms)?;
+            let encoded = begin.elapsed();
+            let digest = oof_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("oof hash thread panicked"))??;
+            let (sources, hashed) = table_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("hash thread panicked"))??;
+            Ok::<_, anyhow::Error>((
+                sources, hashed, digest, index, probs, forms, scanned, encoded,
+            ))
+        })?;
     let receipt = Receipt {
         version: VERSION,
         release: binding.clone(),
@@ -516,8 +514,9 @@ pub(crate) fn prepare(
     Ok(json!({
         "version": VERSION, "receipt": sha, "matches": forms.len(), "players": forms.len() * 10,
         "oof": probs.len(), "bytes": fs::metadata(path)?.len() + bytes.len() as u64,
-        "hashSec": hashed.as_secs_f64(), "scanSec": (scanned - hashed).as_secs_f64(),
-        "writeSec": (written - scanned).as_secs_f64(), "verifySec": (begin.elapsed() - written).as_secs_f64(),
+        // Hashing overlaps the scan and the write, so these do not add up to the total.
+        "hashSec": hashed.as_secs_f64(), "scanSec": scanned.as_secs_f64(),
+        "writeSec": (encoded - scanned).as_secs_f64(), "verifySec": (begin.elapsed() - written).as_secs_f64(),
         "totalSec": begin.elapsed().as_secs_f64()
     }))
 }

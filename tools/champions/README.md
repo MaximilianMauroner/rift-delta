@@ -23,7 +23,7 @@ For an explicit local private player review, map authorized source accounts to o
 
 ## Publish the web aggregate
 
-`pnpm champions:build` converts a local DPS archive and writes the static files that the `/champions` page reads. Run it from the repository root:
+`pnpm champions:build` converts a local DPS archive and writes the static files that the `/coach/champions` page reads. Run it from the repository root:
 
 ```sh
 pnpm champions:build --archive /path/to/archive --platform EUW1 --patch 16.23 --output public/data/champions

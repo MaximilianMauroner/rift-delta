@@ -81,6 +81,10 @@ test('SoloQ data needs a session, and other published data stays public', async 
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(await response.json()).toEqual({ error: 'Prototype authentication required.' })
   }
+  for (const path of ['/data/%63hampions/index.json', '/data/%2563hampions/index.json', '/data/game%2Dstate/x.json', '/data/champions%2Findex.json']) {
+    expect((await fetch(`${base}${path}`)).status).toBe(401)
+  }
+  expect((await fetch(`${base}/%63oach/champions`, { redirect: 'manual' })).status).toBe(302)
   const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
   expect((await fetch(`${base}/data/champions/index.json`, { headers: { cookie } })).status).toBe(404)
   for (const path of ['/data/scopes/index.json', '/data/championship/x.json', '/', '/rankings']) {

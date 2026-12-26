@@ -8,4 +8,4 @@ rift-delta combines the LoL Esports Power Index and former dps.lol project, both
 - [CommunityDragon 16.18 Yunara data](https://raw.communitydragon.org/16.18/game/data/characters/yunara/yunara.bin.json)
 - [League Wiki Yunara page](https://wiki.leagueoflegends.com/en-us/Yunara)
 
-Riot Games owns the game assets and trademarks and does not endorse this project. The Inter font is distributed under the [SIL Open Font License](../public/licenses/inter-OFL.txt).
+Riot Games owns the game assets and trademarks and does not endorse this project. The Archivo font is distributed under the [SIL Open Font License](../public/licenses/archivo-OFL.txt).

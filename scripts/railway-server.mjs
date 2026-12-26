@@ -35,7 +35,7 @@ import {
 import { collectLeaguepediaTournamentFeed, createTournamentFeedService } from './leaguepedia-tournament-feed.ts'
 import { proxyNativeData } from './native-data-proxy.mjs'
 import { classifyInferenceRoute, createModelInferenceSupervisor } from './model-inference-supervisor.mjs'
-import { requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from './railway-request-guards.mjs'
+import { requestClientIp, requiresSession, reuseResult, sessionTokenFromCookie, trustedProxyHops } from './railway-request-guards.mjs'
 
 const port = Number(process.env.PORT ?? 4173)
 const host = process.env.HOST ?? '0.0.0.0'
@@ -93,6 +93,7 @@ let sitemapCache
 const appShellCache = new Map()
 const BUCKET_READINESS_CACHE_TTL_MS = 5_000
 let bucketReadinessCache
+const schedulerStatus = reuseResult(15_000, () => readSchedulerStatus())
 
 const server = createServer(async (request, response) => {
   try {
@@ -331,7 +332,7 @@ async function readinessStatus() {
   }
 }
 
-async function schedulerStatus() {
+async function readSchedulerStatus() {
   const remote = await readBucketJson(process.env.RANKING_TRIGGER_STATE_KEY ?? 'raw/refresh-trigger-state.json', bucketStorage)
   let state = remote.found ? remote.value : null
   if (!state) {

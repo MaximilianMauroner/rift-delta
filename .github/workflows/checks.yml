@@ -142,7 +142,7 @@ jobs:
         env:
           RANKING_NATIVE_HTTP_BINARY: ${{ github.workspace }}/worker/target/debug/platform-api
           RANKING_NATIVE_SERVER_TESTS: 'true'
-        run: pnpm exec tsx --tsconfig tsconfig.app.json --test --test-concurrency=1 tests/railwayServer.test.ts tests/nativeServingLifecycle.integration.ts
+        run: pnpm exec tsx --tsconfig tsconfig.app.json --test --test-concurrency=1 tests/railwayServer.test.ts tests/nativeServingLifecycle.integration.ts tests/privateDataPath.integration.ts
       - name: Live model config parity
         run: pnpm exec tsx --tsconfig tsconfig.app.json tools/audit/check-rust-parity.ts
       - name: Native series-pass replay parity and CLI boundaries

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -175,7 +176,6 @@ pub struct Pinned {
     file: File,
     len: u64,
     stamp: Stamp,
-    sha256: String,
     blocks: Option<CheckedBlocks>,
 }
 
@@ -183,12 +183,34 @@ pub struct Pinned {
 // The trusted receipt covers every block digest. The local stamp is only an
 // early change detector, never the source of the expected content.
 const BLOCK: usize = 256 << 10;
+/// Blocks one worker claims at a time. Claims go out in file order, so a cold
+/// file is still read almost sequentially.
+const CLAIM: u64 = 16;
 
+/// The length and every block's digest, in order, identify the whole content.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct FileProof {
     stamp: Stamp,
-    sha256: String,
     blocks: Vec<String>,
+}
+
+/// A file opened for hashing. Its stamp predates every later read of the path,
+/// so the final stamp check covers those reads too.
+pub(crate) struct Unproven {
+    path: PathBuf,
+    file: File,
+    stamp: Stamp,
+}
+
+impl Unproven {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let (file, stamp) = open_regular(path)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            file,
+            stamp,
+        })
+    }
 }
 
 struct CheckedBlocks {
@@ -197,28 +219,78 @@ struct CheckedBlocks {
 }
 
 impl FileProof {
-    pub(crate) fn capture(path: &Path) -> Result<Self> {
-        let (mut file, stamp) = open_regular(path)?;
-        let mut blocks = Vec::new();
-        let mut hasher = Sha256::default();
-        let mut buf = vec![0; BLOCK];
-        let mut remaining = stamp.len;
-        while remaining != 0 {
-            let n = remaining.min(BLOCK as u64) as usize;
-            file.read_exact(&mut buf[..n])?;
-            blocks.push(sha256_hex(&buf[..n]));
-            hasher.update(&buf[..n]);
-            remaining -= n as u64;
+    /// Hash the blocks of all `files` on up to `workers` threads. The files share one
+    /// queue, so a single large file does not end up on a single thread.
+    pub(crate) fn capture<const N: usize>(
+        files: [Unproven; N],
+        workers: usize,
+    ) -> Result<[Self; N]> {
+        let claims: Vec<(usize, u64)> = files
+            .iter()
+            .enumerate()
+            .flat_map(|(i, f)| {
+                (0..f.stamp.len.div_ceil(BLOCK as u64))
+                    .step_by(CLAIM as usize)
+                    .map(move |first| (i, first))
+            })
+            .collect();
+        let next = AtomicUsize::new(0);
+        let work = || -> Result<Vec<(usize, Vec<String>)>> {
+            let mut done = Vec::new();
+            let mut buf = vec![0; BLOCK];
+            loop {
+                let claim = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(i, first)) = claims.get(claim) else {
+                    return Ok(done);
+                };
+                let Unproven { path, file, stamp } = &files[i];
+                let end = ((first + CLAIM) * BLOCK as u64).min(stamp.len);
+                let mut hashes = Vec::with_capacity(CLAIM as usize);
+                let mut at = first * BLOCK as u64;
+                while at < end {
+                    let n = (end - at).min(BLOCK as u64) as usize;
+                    if let Err(e) = read_exact_at(file, &mut buf[..n], at) {
+                        // Leave nothing for the other workers.
+                        next.store(claims.len(), Ordering::Relaxed);
+                        return Err(e).with_context(|| format!("read {}", path.display()));
+                    }
+                    hashes.push(sha256_hex(&buf[..n]));
+                    at += n as u64;
+                }
+                done.push((claim, hashes));
+            }
+        };
+        let mut parts = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..workers.clamp(1, claims.len().max(1)))
+                .map(|_| s.spawn(work))
+                .collect();
+            let mut parts = Vec::with_capacity(claims.len());
+            for handle in handles {
+                parts.extend(
+                    handle
+                        .join()
+                        .map_err(|_| anyhow!("hash thread panicked"))??,
+                );
+            }
+            Ok::<_, anyhow::Error>(parts)
+        })?;
+        parts.sort_unstable_by_key(|(claim, _)| *claim);
+        let mut blocks = [const { Vec::new() }; N];
+        for (claim, hashes) in parts {
+            blocks[claims[claim].0].extend(hashes);
         }
-        ensure!(
-            Stamp::of(&file.metadata()?) == stamp && Stamp::of(&lstat_file(path)?) == stamp,
-            "review source changed during hashing"
-        );
-        Ok(Self {
-            stamp,
-            sha256: hasher.finish_hex(),
-            blocks,
-        })
+        for f in &files {
+            ensure!(
+                Stamp::of(&f.file.metadata()?) == f.stamp
+                    && Stamp::of(&lstat_file(&f.path)?) == f.stamp,
+                "review source changed during hashing"
+            );
+        }
+        let mut blocks = blocks.into_iter();
+        Ok(files.map(|f| Self {
+            stamp: f.stamp,
+            blocks: blocks.next().expect("one block list per file"),
+        }))
     }
 
     pub(crate) fn pin(self, path: &Path) -> Result<Arc<Pinned>> {
@@ -230,8 +302,7 @@ impl FileProof {
         );
         ensure!(
             self.blocks.len() as u64 == stamp.len.div_ceil(BLOCK as u64)
-                && self.blocks.iter().all(|s| is_digest(s))
-                && is_digest(&self.sha256),
+                && self.blocks.iter().all(|s| is_digest(s)),
             "incomplete review block table"
         );
         Ok(Arc::new(Pinned {
@@ -239,7 +310,6 @@ impl FileProof {
             file,
             len: stamp.len,
             stamp,
-            sha256: self.sha256,
             blocks: Some(CheckedBlocks {
                 hashes: self.blocks,
                 cache: Mutex::new(crate::lru::Lru::new(16)),
@@ -253,7 +323,6 @@ impl std::fmt::Debug for Pinned {
         f.debug_struct("Pinned")
             .field("path", &self.path)
             .field("len", &self.len)
-            .field("sha256", &self.sha256)
             .finish()
     }
 }
@@ -298,7 +367,6 @@ impl Pinned {
             file,
             len: stamp.len,
             stamp,
-            sha256: digest,
             blocks: None,
         }))
     }
@@ -313,10 +381,6 @@ impl Pinned {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
-    }
-
-    pub fn sha256(&self) -> &str {
-        &self.sha256
     }
 
     /// Fail closed when the pinned inode was written, truncated or touched since verification.
@@ -907,20 +971,74 @@ mod tests {
         let path = dir.path().join("source");
         let bytes = (0..BLOCK + 7).map(|i| (i % 251) as u8).collect::<Vec<_>>();
         std::fs::write(&path, &bytes).unwrap();
-        let file = FileProof::capture(&path).unwrap().pin(&path).unwrap();
+        let capture = || {
+            let [proof] = FileProof::capture([Unproven::open(&path).unwrap()], 2).unwrap();
+            proof
+        };
+        let file = capture().pin(&path).unwrap();
         let mut buf = [0; 9];
         file.read_exact_at(&mut buf, (BLOCK - 2) as u64).unwrap();
         assert_eq!(&buf, &bytes[BLOCK - 2..]);
         assert!(file.read_exact_at(&mut buf, (BLOCK - 1) as u64).is_err());
-        let mut invalid = FileProof::capture(&path).unwrap();
+        let mut invalid = capture();
         invalid.blocks[1] = "0".repeat(64);
         let bad = invalid.pin(&path).unwrap();
         bad.read_exact_at(&mut buf, 0).unwrap();
         assert!(bad.read_exact_at(&mut buf, (BLOCK - 2) as u64).is_err());
-        let prior = FileProof::capture(&path).unwrap();
+        let prior = capture();
         std::fs::write(&path, b"changed").unwrap();
         assert!(prior.pin(&path).is_err());
         assert!(!file.still_linked());
+    }
+
+    #[test]
+    fn shared_hash_queue_matches_a_serial_pass_for_any_size_and_worker_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let claim = CLAIM as usize * BLOCK;
+        let sizes = [2 * claim + BLOCK + 3, 0, claim, 5];
+        let paths = [0, 1, 2, 3].map(|i| dir.path().join(format!("table{i}")));
+        let contents = [0, 1, 2, 3].map(|i| {
+            (0..sizes[i])
+                .map(|b| ((b / BLOCK * 7 + b + i) % 251) as u8)
+                .collect::<Vec<_>>()
+        });
+        for (path, bytes) in paths.iter().zip(&contents) {
+            std::fs::write(path, bytes).unwrap();
+        }
+        for workers in [0, 1, 3, 64] {
+            let files = paths.each_ref().map(|p| Unproven::open(p).unwrap());
+            let proofs = FileProof::capture(files, workers).unwrap();
+            for ((proof, path), bytes) in proofs.into_iter().zip(&paths).zip(&contents) {
+                let serial: Vec<_> = bytes.chunks(BLOCK).map(sha256_hex).collect();
+                assert_eq!(proof.blocks, serial);
+                let pinned = proof.pin(path).unwrap();
+                let mut read = vec![0; bytes.len()];
+                pinned.read_exact_at(&mut read, 0).unwrap();
+                assert_eq!(&read, bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn capture_rejects_files_changed_after_they_were_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("table");
+        let open = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            Unproven::open(&path).unwrap()
+        };
+        let old = vec![1; BLOCK + 1];
+        let truncated = open(&old);
+        std::fs::write(&path, b"short").unwrap();
+        assert!(FileProof::capture([truncated], 2).is_err());
+        let grown = open(&old);
+        std::fs::write(&path, vec![1; BLOCK + 2]).unwrap();
+        assert!(FileProof::capture([grown], 2).is_err());
+        let replaced = open(&old);
+        let other = dir.path().join("other");
+        std::fs::write(&other, &old).unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        assert!(FileProof::capture([replaced], 2).is_err());
     }
 
     #[test]
