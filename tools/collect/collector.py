@@ -84,6 +84,13 @@ class RiotHTTPError(Exception):
         self.status = status
 
 
+class RetryExhausted(RiotHTTPError):
+    """Retryable resource failure after the immediate attempts ran out."""
+
+    def defer(self, item: dict[str, Any]) -> None:
+        item["retryAtMs"] = int(time.time() * 1000) + 60_000
+
+
 def redact_url(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     return f"{parsed.netloc}{parsed.path}"
@@ -519,7 +526,7 @@ class RiotClient:
             else:
                 with refresh.timed(self.metrics, "requests.backoff"):
                     self.sleep(delay)
-        raise RiotHTTPError(status, url)
+        raise RetryExhausted(status, url)
 
 
 # ---------------------------------------------------------------- archive storage
@@ -929,9 +936,12 @@ def scan_pending(
         sampling.HISTORY_BACKFILL: 0,
         sampling.RETROSPECTIVE: 0,
     }
+    now_ms = int(time.time() * 1000)
     for index, item in enumerate(pending):
         regime = item_regime(item)
         counts[regime] += 1
+        if item.get("retryAtMs", 0) > now_ms:
+            continue
         stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
         key = (int(strata[stratum]["archived"].get(regime, 0)), index)
         cur = best[regime]
@@ -1359,16 +1369,22 @@ class Collector:
         queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
         if not queue:
             return False
-        entry = queue[0]
         started = int(time.time() * 1000)
+        index = next((i for i, player in enumerate(queue) if player.get("retryAtMs", 0) <= started), None)
+        if index is None:
+            return False
+        entry = queue[index]
         window = sampling.history_backfill_window(int(entry["anchorMs"]), self.config.history_backfill_window_ms)
 
         def finish() -> None:
-            queue.pop(0)
+            queue.pop(index)
             self.state.setdefault("historyBackfilledPuuids", {})[entry["puuid"]] = started
 
         try:
             self.poll_seed(entry, window, self.config.history_backfill_per_player)
+        except RetryExhausted as err:
+            err.defer(entry)
+            raise
         except RiotHTTPError:
             # Drop a terminal resource error. A stop or expired key instead
             # leaves the player at the front for the next run.
@@ -1432,8 +1448,11 @@ class Collector:
         try:
             match = self.client.get(base)
             timeline = self.client.get(f"{base}/timeline") if match is not None else None
+        except RetryExhausted as err:
+            err.defer(item)
+            raise
         except RiotHTTPError:
-            # The client has exhausted its retries or rejected this resource.
+            # The client rejected this resource.
             # The outer loop records the error and moves to the next game.
             # Stops and key expiry keep the item in place for a later run.
             pending.pop(index)
