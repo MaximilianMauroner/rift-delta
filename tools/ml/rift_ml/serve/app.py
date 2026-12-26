@@ -210,13 +210,21 @@ def create_app(root=None, lake=None, ddragon=None):
                     p["championId"] for p in body[team] if p.get("championId") and p is not locked
                 ]
 
+            enemy = "red" if side == "blue" else "blue"
+            opponents = [
+                p["championId"] for p in body[enemy]
+                if p.get("championId") and not p.get("hover")
+                and p.get("roleOverride") == body["userRole"]
+            ]
             request = dict(
                 patch=body["patch"],
                 role=body["userRole"],
                 champion=champion,
                 allyTeam=picks(side),
-                enemyTeam=picks("red" if side == "blue" else "blue"),
+                enemyTeam=picks(enemy),
             )
+            if len(opponents) == 1:
+                request["laneOpponent"] = opponents[0]
             try:
                 result["postLock"] = setup(builds(request), champion)
             except (KeyError, ValueError, IndexError) as exc:
