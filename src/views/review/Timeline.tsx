@@ -112,7 +112,8 @@ export function Moments({ review }: { review: MatchReviewResponse }) {
             <span>#{i + 1} · {clock(moment.second)}</span><strong className="text-base text-text">Blue ΔV {signed(moment.deltaPp)} pp</strong>
           </div>
           <h3 className="subsection-title my-1">{eventWords(moment.title)}</h3>
-          <p>Death cost · {+moment.deathCostPp.toFixed(1)} pp</p>
+          {/* 0 means no champion died. */}
+          {moment.deathCostPp > 0 && <p>Death cost · {+moment.deathCostPp.toFixed(1)} pp</p>}
           <p className="text-muted">{eventWords(moment.crossMap)}</p>
         </Panel>
       </li>)}

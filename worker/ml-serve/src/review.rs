@@ -319,6 +319,23 @@ fn recorded_item(second: i64, id: Option<i64>, name: String) -> Map<String, Valu
     item
 }
 
+/// The pregame prediction to show and the one to score against. Training scores against the full
+/// prediction, which can know ranks without earlier games.
+fn pregame_inputs(replay: &Replay, any_history: bool) -> ApiResult<(Value, f64)> {
+    let full = &replay.with_history;
+    let scoring = if full.is_null() {
+        &replay.champion_only
+    } else {
+        full
+    };
+    let shown = if any_history {
+        full.clone()
+    } else {
+        Value::Null
+    };
+    Ok((shown, py::num(scoring)?))
+}
+
 /// `ratings.review.review(model, lake, mid, replay, catalog, duo, rows)`.
 pub fn review(
     model: &Ratings,
@@ -352,16 +369,7 @@ pub fn review(
         &model.impact_grid,
     )?;
     let any_history = rows.history.iter().any(|h| h.games != 0);
-    let pregame = if any_history {
-        replay.with_history.clone()
-    } else {
-        Value::Null
-    };
-    let prior = if pregame.is_null() {
-        py::num(&replay.champion_only)?
-    } else {
-        py::num(&pregame)?
-    };
+    let (pregame, prior) = pregame_inputs(replay, any_history)?;
     let observations = observations(rows, prior)?;
     let mut players = Vec::new();
     for (i, row) in observations.iter().enumerate() {
@@ -829,5 +837,28 @@ fn recorded_starters_keep_their_ids() {
             Value::Object(recorded_item(60, Some(id), name.into())),
             purchase
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scores_use_the_full_prediction_even_without_earlier_games() {
+        let replay = |with_history: Value| Replay {
+            patch: Value::Null,
+            curve: vec![],
+            boundaries: HashMap::new(),
+            economy: vec![],
+            champion_only: json!(0.5),
+            with_history,
+            duo: None,
+        };
+        let full = replay(json!(0.75));
+        assert_eq!(pregame_inputs(&full, true).unwrap(), (json!(0.75), 0.75));
+        assert_eq!(pregame_inputs(&full, false).unwrap(), (Value::Null, 0.75));
+        let none = replay(Value::Null);
+        assert_eq!(pregame_inputs(&none, true).unwrap(), (Value::Null, 0.5));
     }
 }

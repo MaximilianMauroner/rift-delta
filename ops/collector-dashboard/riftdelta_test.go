@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,43 @@ func TestIndexIsIncremental(t *testing.T) {
 	index, err = BuildIndex(root, cache, out)
 	if err != nil || len(index.BackfillOnly) != 0 || index.UniqueGames != 5 {
 		t.Fatal(index, err)
+	}
+}
+
+func TestIndexRecountsWhenACacheFileIsMissing(t *testing.T) {
+	appended := map[string][2]string{
+		"matches":  {"seen_matches.txt", "EUW1_4\n"},
+		"accounts": {"lobby-ranks/lobby-ranks-EUW1-1.jsonl", `{"puuid":"p4"}` + "\n"},
+	}
+	for kind, row := range appended {
+		t.Run(kind, func(t *testing.T) {
+			root := writeFixture(t, time.Now().UTC())
+			cache, out := t.TempDir(), filepath.Join(t.TempDir(), "index.json")
+			if _, err := BuildIndex(root, cache, out); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(setPath(cache, "riot-archive-euw1", kind)); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.OpenFile(filepath.Join(root, "data/raw/riot-archive-euw1", row[0]), os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = file.WriteString(row[1])
+			file.Close()
+			got, err := BuildIndex(root, cache, out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := BuildIndex(root, t.TempDir(), out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.GeneratedAt = want.GeneratedAt
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("got %+v\nwant %+v", got, want)
+			}
+		})
 	}
 }
 
