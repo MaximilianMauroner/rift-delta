@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import pairwise
+import math
 import os
 
 import numpy as np
@@ -22,15 +23,23 @@ def _logistic_cuda(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True):
         return _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, need_hessian=need_hessian)
 
 
-def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True):
+def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True, z=None):
+    """`z` is the same design already on the device as float32; `z_np` may then be a function
+    that builds the float64 matrix, called only if the native-precision solver is needed."""
     import torch
 
     dev = torch.device("cuda")
-    z = torch.as_tensor(np.ascontiguousarray(z_np, dtype=np.float32), device=dev)
+    if z is None:
+        z = torch.as_tensor(np.ascontiguousarray(z_np, dtype=np.float32), device=dev)
+
+    def fallback():
+        dense = z_np() if callable(z_np) else z_np
+        return logistic(dense, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+
     y = torch.as_tensor(np.asarray(y_np, dtype=np.float32), device=dev)
     offset = torch.as_tensor(np.broadcast_to(z0_np, y_np.shape).copy(), dtype=torch.float32, device=dev)
     w = torch.as_tensor(np.asarray(w_np, dtype=np.float32), device=dev)
-    reg_np = np.broadcast_to(penalty_np, z_np.shape[1]).astype(np.float64).copy()
+    reg_np = np.broadcast_to(penalty_np, z.shape[1]).astype(np.float64).copy()
     reg_np[0] = 0.0
     reg = torch.as_tensor(reg_np, dtype=torch.float64, device=dev)
     q = z.shape[1]
@@ -55,11 +64,11 @@ def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=T
         grad = (z.T @ (w * (y - p))).double() - reg * beta
         chol, info = torch.linalg.cholesky_ex(h)
         if int(info.item()) != 0:
-            return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+            return fallback()
         step = torch.cholesky_solve(grad.unsqueeze(1), chol).squeeze(1)
         step_size = float(step.abs().max().item())
         if not np.isfinite(step_size):
-            return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+            return fallback()
         if step_size < 1e-6:
             res = (y - p).double().cpu().numpy()
             return beta.cpu().numpy(), (h.cpu().numpy() if need_hessian else None), res
@@ -81,8 +90,55 @@ def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=T
                 if decrement <= 1e-6 * max(1.0, abs(initial)):
                     res = (y - p).double().cpu().numpy()
                     return beta.cpu().numpy(), (h.cpu().numpy() if need_hessian else None), res
-                return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
-    return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+                return fallback()
+    return fallback()
+
+
+def _x_on_device(x, dev):
+    """Float32 `features()` matrix. Forming the products in float64 on the device and rounding
+    once gives the same bits as building them in NumPy, without the wide host copy."""
+    import torch
+
+    if not isinstance(x, ActionFeatures):
+        return torch.as_tensor(np.ascontiguousarray(x, dtype=np.float32), device=dev)
+    n, k = len(x), x.actions.shape[1]
+    actions = torch.as_tensor(np.ascontiguousarray(x.actions, dtype=np.float64), device=dev)
+    out = torch.empty(x.shape, dtype=torch.float32, device=dev)
+    out[:, :k] = actions
+    at = k
+    for left in (x.champions, x.context):
+        if left is None or not left.shape[1]:
+            continue
+        side = torch.as_tensor(np.ascontiguousarray(left, dtype=np.float64), device=dev)
+        for column in range(side.shape[1]):
+            out[:, at : at + k] = side[:, column : column + 1] * actions
+            at += k
+    assert at == x.shape[1] and out.shape[0] == n
+    return out
+
+
+def _cell_sums(x, weight, ids, n_cells, block=32):
+    """Weighted column sums by cell, with the same bits on every run.
+
+    CUDA adds floats in `index_add_` in no fixed order, which moved the variance components
+    enough to flip gates that sit on their tolerance. Whole numbers add up the same in any
+    order, so each block of columns is summed in fixed point that cannot overflow int64.
+    """
+    import torch
+
+    out = torch.empty((n_cells, x.shape[1]), dtype=torch.float64, device=x.device)
+    scale_w = weight.double().unsqueeze(1)
+    for lo in range(0, x.shape[1], block):
+        rows = x[:, lo : lo + block].double() * scale_w
+        top = float(rows.abs().amax()) if rows.numel() else 0.0
+        if not math.isfinite(top):
+            out[:, lo : lo + block] = math.nan
+            continue
+        scale = 2.0 ** min(1000, 62 - math.frexp(top)[1] - len(x).bit_length())
+        total = torch.zeros((n_cells, rows.shape[1]), dtype=torch.int64, device=x.device)
+        total.index_add_(0, ids, rows.mul_(scale).round_().long())
+        out[:, lo : lo + block] = total.double() / scale
+    return out
 
 
 def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
@@ -126,7 +182,7 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
     rhs = np.empty(n_blocks)
     if n_dense:
         with _GPU_LOCK:
-            x_t = torch.as_tensor(np.ascontiguousarray(x, dtype=np.float32), device=dev)
+            x_t = _x_on_device(x, dev)
             slope_t = torch.as_tensor(slope.astype(np.float32), device=dev)
             w_t = torch.as_tensor(w.astype(np.float32), device=dev)
             slope2_t = slope_t * slope_t
@@ -144,10 +200,8 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
             full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
             del sx_t
 
-            cell_x_t = torch.zeros((n_cells, x.shape[1]), dtype=torch.float32, device=dev)
-            cell_x_t.index_add_(0, ids_t, x_t * w_slope2_t.unsqueeze(1))
-            cell_x = cell_x_t.double().cpu().numpy()
-            del cell_x_t, x_t, slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
+            cell_x = _cell_sums(x_t, w_slope2_t, ids_t, n_cells).cpu().numpy()
+            del slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
 
         for i, (a_i, b_i) in enumerate(slices):
             rhs[i] = float(np.sum(x_swr[a_i:b_i] ** 2) - diagonal[i] @ w2_res2)
@@ -175,10 +229,29 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
     )
     variances = np.repeat(tau[:-1], [b - a for a, b in slices])
     selected = variances > 0
-    z = np.column_stack((np.ones(len(x)), x[:, selected], nuisance))
     penalty = np.r_[0.0, 1 / variances[selected], np.ones(nuisance.shape[1])]
+
+    def dense_z():
+        dense = x.dense() if isinstance(x, ActionFeatures) else x
+        return np.column_stack((np.ones(len(x)), dense[:, selected], nuisance))
+
     with _GPU_LOCK:
-        beta, hessian, errors = _logistic_cuda_locked(z, win, z0, penalty, w, need_hessian=need_hessian)
+        z_t = torch.empty((len(x), len(penalty)), dtype=torch.float32, device=dev)
+        k = int(selected.sum())
+        z_t[:, 0] = 1.0
+        if k:
+            z_t[:, 1 : 1 + k] = x_t[:, torch.from_numpy(np.flatnonzero(selected)).to(dev)]
+            del x_t
+        if nuisance.shape[1]:
+            z_t[:, 1 + k :] = torch.as_tensor(
+                np.ascontiguousarray(nuisance, dtype=np.float32), device=dev
+            )
+        beta, hessian, errors = _logistic_cuda_locked(
+            dense_z, win, z0, penalty, w, need_hessian=need_hessian, z=z_t
+        )
+        del z_t
+    # Only the clustered covariance of a serving fit reads the design again.
+    z = dense_z() if need_hessian else None
     weights = np.zeros(x.shape[1])
     k = selected.sum()
     weights[selected] = beta[1 : 1 + k]
@@ -408,6 +481,26 @@ def features(champions, actions, context=None):
     return np.column_stack(blocks)
 
 
+@dataclass(frozen=True)
+class ActionFeatures:
+    """`features(champions, actions, context)` kept as its factors until a solver needs it."""
+
+    champions: np.ndarray
+    actions: np.ndarray
+    context: np.ndarray | None = None
+
+    def __len__(self):
+        return len(self.actions)
+
+    @property
+    def shape(self):
+        width = 1 + self.champions.shape[1] + (0 if self.context is None else self.context.shape[1])
+        return len(self.actions), width * self.actions.shape[1]
+
+    def dense(self):
+        return features(self.champions, self.actions, self.context)
+
+
 def decision_controls(rows):
     """Nuisance main effects cancel when contrasting actions at the same opportunity."""
     return np.array(
@@ -501,6 +594,8 @@ def fit_transfer(
             except (ValueError, np.linalg.LinAlgError):
                 pass
 
+    if isinstance(x, ActionFeatures):
+        x = x.dense()
     win = np.asarray(win, float)
     w = np.ones(len(x)) if weight is None else np.asarray(weight, float)
     baseline = z0
@@ -609,6 +704,15 @@ def nuisance_design(rows, champions, context, controls=True):
     blocks = [decision_controls(rows)] if controls else []
     blocks += [np.asarray(champions, float), np.asarray(context, float)]
     return np.column_stack(blocks)
+
+
+def grouped_rows(rows, index, groups):
+    """Sum matrix rows by group. `bincount` adds each column in row order, so the result has
+    the same bits as `np.add.at` on zeros at a fraction of its time."""
+    out = np.empty((groups, rows.shape[1]))
+    for column in range(rows.shape[1]):
+        out[:, column] = np.bincount(index, weights=rows[:, column], minlength=groups)
+    return out
 
 
 def empirical_fit(x, win, z0, cells, controls=None, weight=None, splits=(6, 42)):

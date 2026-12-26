@@ -16,3 +16,4 @@ serde_json.workspace = true
 arrow.workspace = true
 parquet.workspace = true
 rayon.workspace = true
+zstd.workspace = true
