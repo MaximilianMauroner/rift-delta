@@ -1,4 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
+import { sheetIsOpen } from '../../browser/openSheet'
 import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
@@ -161,7 +162,7 @@ export function RankingRoute() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
