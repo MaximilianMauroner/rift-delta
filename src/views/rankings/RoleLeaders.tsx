@@ -17,6 +17,9 @@ export function RoleIcon({ role }: { role: Role }) {
   return <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={icons[role]} /></svg>
 }
 
+/** Lets the narrow column heads break the one long word at a syllable. */
+const hyphenated = (label: string) => label.replace('participation', 'partici\u00ADpation')
+
 export function RoleLeaders({ groups, active, onChange, onSelect }: {
   groups: ReturnType<typeof roleGroups>
   active: string
@@ -38,7 +41,8 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
             <span>{labels[stat]}</span>
             <b><TeamMark team={player.team} code={player.teamCode} className="size-6 border-0 bg-ground" imageClassName="p-0.5" />{player.name}{ties > 0 && ' +' + ties}</b>
             <strong>{formatMetric(stat, value)}</strong>
-            <small>{player.teamCode ?? player.team} · {games} games</small>
+            {/* The metric counts every team this season, and the list below only the current one. */}
+            <small>{player.teamCode ?? player.team} · {games} games{(player.teamGames ?? player.games) < player.games ? ', all teams' : ''}</small>
             <span className="leader-field">
               <PeerDensity positions={field.map(row => x(row.value))} center={x(median)} subject={x(value)} />
               <small>Median {formatMetric(stat, median)}</small>
@@ -46,21 +50,22 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
           </button>
         })}</div>
         {current && <div className="leader-ranking">
-          <div className="leader-columns">
+          {/* Each row names its own values for screen readers, so the headings are for the eye. */}
+          <div className="leader-columns" aria-hidden="true">
             <span>#</span><span>Player</span>
-            <span>{labels[current.stat]}</span>
-            {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{labels[key]}</span>)}
+            <span>{hyphenated(labels[current.stat])}</span>
+            {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{hyphenated(labels[key])}</span>)}
           </div>
           <ol aria-label={role + ' ' + labels[current.stat]}>
             {current.field.map(({ player, games, value }, _, rows) =>
               <li key={player.id}><button type="button" onClick={event => onSelect(player.id, event.currentTarget)}>
                 <span>#{rows.findIndex(row => row.value === value) + 1}</span>
                 <b>{player.name}</b>
-                <span><strong>{formatMetric(current.stat, value)}</strong><small>{games} games</small></span>
+                <span><span className="sr-only">, {labels[current.stat]} </span><strong>{formatMetric(current.stat, value)}</strong> <small>{games} games</small></span>
                 {priorities[role].filter(key => key !== current.stat).map(key => {
                   const metric = player.diagnostics?.performance?.metrics[key]
-                  return <span key={key}>{metric?.value != null ? formatMetric(key, metric.value) : '—'}
-                    <small>{metric?.games ?? 0} games</small>
+                  return <span key={key}><span className="sr-only">, {labels[key]} </span>{metric?.value != null ? formatMetric(key, metric.value) : '—'}{' '}
+                    <small>{metric?.games ?? 0} {metric?.games === 1 ? 'game' : 'games'}</small>
                   </span>
                 })}
               </button></li>)}

@@ -5,7 +5,7 @@ import { memo, useId, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
 import { championIconUrl, championInitials } from '../../browser/branding/championIcons'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScalingEntry as Entry } from '../../domains/game-state/artifacts'
-import { count, percent, points } from './format'
+import { counted, percent, points } from './format'
 
 type Sample = Pick<Entry['curve'][number], 'minute' | 'p' | 'low' | 'high'>
 
@@ -27,11 +27,12 @@ const ChampionOptions = memo(function ChampionOptions({ entries }: { entries: En
   ))
 })
 
-export function MiniCurve({ entry, first }: { entry: Entry; first: number }) {
-  const coords = entry.curve.filter(p => p.minute <= 35).map(p => `${(p.minute - first) * 100 / (35 - first)},${50 - (p.p - .5) * 400}`)
+export function MiniCurve({ entry, first, scale: [low, high] }: { entry: Entry; first: number; scale: [number, number] }) {
+  const y = (p: number) => 100 * (high - p) / (high - low)
+  const coords = entry.curve.filter(p => p.minute <= 35).map(p => `${(p.minute - first) * 100 / (35 - first)},${y(p.p)}`)
   return (
     <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+      <path d={`M0 ${y(.5)}H100`} stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
       <polyline points={coords.join(' ')} stroke="currentColor" fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   )
@@ -104,7 +105,7 @@ export function ScalingComparison({ band, first, pair, entries, patch, reference
                 <strong>{reading(value)}</strong>
                 <small>{!sample ? entry.fewPlayers ? 'Few players' : 'No estimate'
                   : showRange ? `${percent(sample.low)}–${percent(sample.high)}`
-                    : relative && base !== undefined ? `${percent(base)} at ${reference}′` : `${count(sample.running)} games`}</small>
+                    : relative && base !== undefined ? `${percent(base)} at ${reference}′` : counted(sample.running, 'game')}</small>
               </div>
             </div>
           ))}

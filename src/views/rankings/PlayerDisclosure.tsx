@@ -1,9 +1,10 @@
+import { LoadFailure } from '../../components/ui/load-failure'
 import { CountBadge } from '../../components/ui/badge'
 import { Badge } from '../../components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicCurrentLineup, RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatNumber, formatRating } from '../../shared/display'
+import { formatDate, formatEventName, formatNumber, formatRating } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { clampNumber, formatRatingMovement, formatUncertaintyBand, movementTone } from './boardFormat'
 import { componentLedgerRowClassName, detailCardClassName, emptyPlayerRankCardClassName, playerRankCardHeadClassName } from './detailStyles'
@@ -62,7 +63,7 @@ export function PlayerRankingCard({
                 Player stats
                 <CountBadge>Unavailable</CountBadge>
               </h3>
-              <p>{loadState.message}</p>
+              <LoadFailure failure={loadState} />
             </div>
           </div>
         </aside>
@@ -92,12 +93,12 @@ export function PlayerRankingCard({
           <p>Recorded appearances in {playerScopeLabel}.</p>
           {currentLineup ? (
             <small>
-              Roster evidence from {formatDate(currentLineup.observedAt)}{currentLineup.observedEvent ? ` at ${currentLineup.observedEvent}` : ''}.
+              Roster evidence from {formatDate(currentLineup.observedAt)}{currentLineup.observedEvent ? ` at ${formatEventName(currentLineup.observedEvent)}` : ''}.
             </small>
           ) : null}
           {currentLineup?.missingRoles.length ? <small>Missing roles: {currentLineup.missingRoles.join(', ')}</small> : null}
         </div>
-        <CountBadge>{players.length} players</CountBadge>
+        <CountBadge>{players.length} {players.length === 1 ? 'player' : 'players'}</CountBadge>
       </div>
 
         <Table containerClassName="player-rank-table mt-4 max-h-[360px] overflow-auto rounded-md border border-line max-sm:max-h-none max-sm:overflow-visible [&_.right]:text-right [&_.ent_b]:block [&_.ent_b]:overflow-hidden [&_.ent_b]:text-ellipsis [&_.ent_b]:whitespace-nowrap [&_.ent_small]:block [&_.ent_small]:overflow-hidden [&_.ent_small]:text-ellipsis [&_.ent_small]:whitespace-nowrap [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:max-sm:block [&_tbody]:max-sm:block [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-3 [&_td]:text-left [&_td]:align-middle [&_td]:text-sm [&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:border-b [&_th]:border-line [&_th]:bg-line [&_th]:py-3 [&_tr:last-child_td]:border-b-0">

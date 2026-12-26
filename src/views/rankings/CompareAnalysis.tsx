@@ -1,8 +1,9 @@
 import { useMemo, type CSSProperties } from 'react'
-import type { PublicRegionHistoryPoint, PublicRegionHistoryScope, PublicTeamHistoryDirectory as TeamHistoryDirectory, PublicTeamHistoryPoint, PublicTeamHistoryShard, PublicTeamStanding as RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatModelVersion, formatRating, teamKey } from '../../shared/display'
+import type { PublicRegionHistoryPoint, PublicRegionHistoryScope, PublicTeamHistoryDirectory as TeamHistoryDirectory, PublicTeamHistoryPoint, PublicTeamHistoryShard, PublicTeamStanding as RankingSummaryStanding, PublicTournamentMovementShard } from '../../domains/rankings/types'
+import { formatDate, formatEventName, formatModelVersion, formatRating, formatRecord, teamKey } from '../../shared/display'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
-import type { CompareColumn } from './CompareDrawer'
+import type { CompareColumn } from './CompareTable'
 import {
   REGION_PROFILE_METRICS,
   type CompareProfileMetric,
@@ -11,9 +12,12 @@ import {
 } from './compareAnalysisData'
 import { LineChart, type ChartSeries } from '../../components/LineChart'
 import { TeamHistoryLineChart } from './TeamHistoryLineChart'
-import { dailyChartPointsFromHistory } from './teamHistoryChart'
+import { dailyChartPointsFromHistory, tournamentChartPoints } from './teamHistoryChart'
 import type { RegionHistoryScopeState, TeamHistoryArtifactState } from '../../browser/rankings/usePublicArtifacts'
 import { cn } from '../../shared/utils'
+import { isEventTier } from './boardFormat'
+import { eventTierText } from './eventTierText'
+import { seriesFormat } from '../matches/seriesOutcome'
 import { LoadingState } from '../../components/ui/loading'
 
 const REGION_TREND_TEAM_LIMIT = 5
@@ -29,7 +33,8 @@ type RegionTrendEvent = {
   region: string
   regionColor: string
   date: string
-  team: string
+  /** Absent for a region checkpoint that names no team. */
+  team?: string
   opponent?: string
   event?: string
   tier?: string
@@ -90,18 +95,18 @@ export function CompareProfileChart<E>({
       <div className={compareChartHeadClassName}>
         <h3>{title}</h3>
       </div>
-      <p className="px-4 pt-3 text-xs text-muted">Bars span the selected range. Longer is better.</p>
+      <p className="px-4 pt-3 text-xs text-muted">Bars span the selected range. Longer is better, except for context rows.</p>
       <div className="grid min-w-0 gap-4 px-4 pt-4 pb-4 max-sm:px-4 max-sm:py-3">
         {metrics.map((metric) => {
           const values = entities.map(metric.value)
           const best = bestProfileIds(values, columns, metric.better)
           const finiteValues = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
-          const range = finiteValues.length ? `${metric.format(Math.min(...finiteValues))} – ${metric.format(Math.max(...finiteValues))}` : 'Unavailable'
+          const range = finiteValues.length === 1 ? metric.format(finiteValues[0]) : finiteValues.length ? `${metric.format(Math.min(...finiteValues))} – ${metric.format(Math.max(...finiteValues))}` : 'Unavailable'
           return (
             <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1 max-lg:gap-2" key={metric.key}>
               <div className="min-w-0 pt-1">
                 <span className="block text-xs font-semibold text-muted">{metric.label}</span>
-                <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : ''}</span>
+                <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : metric.better === null ? ' · context' : ''}</span>
               </div>
               <div className="grid min-w-0 gap-2">
                 {entities.map((entity, index) => {
@@ -116,9 +121,9 @@ export function CompareProfileChart<E>({
                         {columns[index].name}
                       </span>
                       <span className="h-2 overflow-hidden rounded-full bg-line shadow-[inset_0_0_0_1px_var(--line)] max-sm:col-span-full max-sm:col-start-1 max-sm:row-start-2" aria-hidden="true">
-                        <span className="block h-full min-w-[3px] rounded-full" style={{ width: `${percent}%`, background: color } as CSSProperties} />
+                        {value === undefined ? null : <span className="block h-full min-w-[3px] rounded-full" style={{ width: `${percent}%`, background: color } as CSSProperties} />}
                       </span>
-                      <strong className="justify-self-end text-sm font-semibold tabular-nums max-sm:col-start-2 max-sm:row-start-1">{metric.format(value)}</strong>
+                      <strong className="justify-self-end text-right text-sm font-semibold tabular-nums max-sm:col-start-2 max-sm:row-start-1">{metric.format(value)}{metric.sample?.(entity) ? <small className="block text-xs font-normal text-muted">{metric.sample(entity)}</small> : null}</strong>
                     </div>
                   )
                 })}
@@ -131,12 +136,12 @@ export function CompareProfileChart<E>({
   )
 }
 
-function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[], better: 'high' | 'low' = 'high') {
+function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[], better: 'high' | 'low' | null = 'high') {
   const valid = values
     .map((value, index) => ({ id: columns[index].id, value }))
     .filter((entry): entry is { id: string; value: number } => typeof entry.value === 'number' && Number.isFinite(entry.value))
   const ids = new Set<string>()
-  if (valid.length < 2) return ids
+  if (valid.length < 2 || better === null) return ids
   const target = better === 'low' ? Math.min(...valid.map((entry) => entry.value)) : Math.max(...valid.map((entry) => entry.value))
   for (const entry of valid) {
     if (entry.value === target) ids.add(entry.id)
@@ -144,7 +149,7 @@ function bestProfileIds(values: (number | undefined)[], columns: CompareColumn[]
   return ids
 }
 
-function profilePercent(value: number | undefined, values: (number | undefined)[], better: 'high' | 'low' = 'high') {
+function profilePercent(value: number | undefined, values: (number | undefined)[], better: 'high' | 'low' | null = 'high') {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0
   const valid = values.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry))
   if (valid.length < 2) return 100
@@ -192,7 +197,6 @@ function RegionTrendChart({
       .filter((entry): entry is { series: ChartSeries; events: RegionTrendEvent[] } => entry !== null)
   }, [history, regionHistory, regions, standings])
   const series = useMemo(() => trend.map((entry) => entry.series), [trend])
-  const fallbackNote = !regionHistory && history ? regionHistoryFallbackNote(regionHistoryState) : undefined
   const events = useMemo(
     () =>
       trend
@@ -211,7 +215,7 @@ function RegionTrendChart({
         <h3>Region power trend</h3>
         {regionHistory ? (
           <span className={compareChartMetaClassName}>
-            {regionHistory.regionCount} regions
+            {series.length} of {regionHistory.regionCount} regions
           </span>
         ) : history ? (
           <span className={compareChartMetaClassName}>
@@ -219,7 +223,9 @@ function RegionTrendChart({
           </span>
         ) : null}
       </div>
-      {fallbackNote ? <p className="px-4 pt-3 text-xs text-muted">{fallbackNote}</p> : null}
+      {regionHistory ? null : regionHistoryState.status === 'missing' || regionHistoryState.status === 'error'
+        ? <LoadFailure className="px-4 pt-3" failure={regionHistoryState} note={history && 'Showing the derived top-team average.'} />
+        : history ? <p className="px-4 pt-3 text-xs text-muted">Showing the derived top-team average.</p> : null}
       {!regionHistory && regionHistoryState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading region history" />
       ) : !regionHistory && historyState.status === 'idle' ? (
@@ -227,7 +233,7 @@ function RegionTrendChart({
       ) : !regionHistory && historyState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading team history" />
       ) : !regionHistory && (historyState.status === 'missing' || historyState.status === 'error') ? (
-        <p className={compareChartEmptyClassName}>{historyState.message}</p>
+        <LoadFailure className={compareChartEmptyClassName} failure={historyState} />
       ) : series.length > 0 ? (
         <>
           <LineChart series={series} height={300} yLabel={regionHistory ? 'Region power score' : 'Avg team power score'} yFormat={formatRating} />
@@ -238,12 +244,6 @@ function RegionTrendChart({
       )}
     </section>
   )
-}
-
-function regionHistoryFallbackNote(state: RegionHistoryScopeState) {
-  if (state.status === 'idle' || state.status === 'loading') return 'Showing the derived top-team average.'
-  if (state.status === 'missing' || state.status === 'error') return `${state.message} Showing the derived top-team average.`
-  return undefined
 }
 
 function regionHistoryTrend(regions: RegionStrength[], history: PublicRegionHistoryScope) {
@@ -288,14 +288,14 @@ function RegionTrendEvents({ events }: { events: RegionTrendEvent[] }) {
               <strong className={`ml-auto text-sm tabular-nums ${deltaClass(event.delta)}`}>{formatSignedRating(event.delta)}</strong>
             </div>
             <div className="flex min-w-0 items-center gap-2 text-text [&_b]:overflow-hidden [&_b]:text-ellipsis [&_b]:whitespace-nowrap [&_span]:overflow-hidden [&_span]:text-ellipsis [&_span]:whitespace-nowrap">
-              <b className="text-sm font-semibold text-text">{event.team}</b>
+              {event.team ? <b className="text-sm font-semibold text-text">{event.team}</b> : null}
               {event.opponent ? <span className="text-sm text-muted">vs {event.opponent}</span> : null}
-              {formatRegionTrendMatchScore(event) ? <em className="inline-grid size-[19px] shrink-0 place-items-center rounded-md bg-line text-xs font-bold text-muted not-italic">{formatRegionTrendMatchScore(event)}</em> : null}
+              {formatRegionTrendMatchScore(event) ? <em className="inline-grid h-[1.1875rem] min-w-[1.1875rem] shrink-0 place-items-center rounded-md bg-line px-1 text-xs whitespace-nowrap font-bold text-muted not-italic">{formatRegionTrendMatchScore(event)}</em> : null}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1 [&>span]:max-w-full [&>span]:overflow-hidden [&>span]:text-ellipsis [&>span]:whitespace-nowrap [&>span]:rounded-md [&>span]:border [&>span]:border-line [&>span]:bg-surface [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:text-muted">
-              <span>{event.event ?? 'Unknown event'}</span>
-              {event.tier ? <span>{formatTierLabel(event.tier)}</span> : null}
-              <span>{formatRating(event.rating)}</span>
+              {event.event ? <span>{formatEventName(event.event)}</span> : null}
+              {event.tier ? <span>{isEventTier(event.tier) ? eventTierText(event.tier).label : formatTierLabel(event.tier)}</span> : null}
+              <span>{formatRating(event.rating)} Power</span>
               {event.source ? <span>{event.source}</span> : null}
             </div>
           </article>
@@ -314,6 +314,8 @@ function collectRegionHistoryEvents(
   let previous: PublicRegionHistoryPoint | undefined
   for (const point of points) {
     const context = point[3]
+    // A Power checkpoint is not an event: its name and source are the pipeline's own words.
+    const checkpoint = context?.source === 'region-power-history'
     const delta = previous ? Number((point[1] - previous[1]).toFixed(1)) : undefined
     previous = point
     if (typeof delta !== 'number' || !Number.isFinite(delta) || Math.abs(delta) < 0.5) continue
@@ -322,15 +324,14 @@ function collectRegionHistoryEvents(
       region: region.region,
       regionColor,
       date: point[0],
-      team: context?.leagues?.join(', ') ?? region.region,
+      team: (context?.contributingTeams?.length ? `Top ${context.contributingTeams.length === 1 ? 'team' : 'teams'}: ${context.contributingTeams.join(', ')}` : undefined) ?? context?.leagues?.filter((league) => league !== region.region).join(', '),
       opponent: context?.opponentRegions?.join(', '),
-      event: context?.event,
+      event: checkpoint ? undefined : context?.event,
       tier: context?.tier,
       wins: context?.wins,
       losses: context?.losses,
       delta,
       rating: point[1],
-      source: context?.source,
     })
   }
   return events
@@ -426,22 +427,26 @@ function collectRegionTrendEvents(
   return events
 }
 
+/** With `tournament` the teams carry an event's ratings, so the trend covers the event and ends on its last day. */
 export function TeamCompareAnalysis({
   teams,
   historyState,
+  tournament,
 }: {
   teams: RankingSummaryStanding[]
   historyState: TeamHistoryArtifactState
+  tournament?: PublicTournamentMovementShard
 }) {
   const history = historyState.status === 'ready' ? historyState.data : undefined
   const series = useMemo<ChartSeries[]>(() => {
-    if (!history) return []
+    if (!history && !tournament) return []
     const colors = compareSeriesColors(teams.map((team) => team.league))
     return teams
       .map((team, index): ChartSeries | null => {
-        const teamSeries = history.series[teamKey(team)]
-        if (!teamSeries || teamSeries.points.length < 2) return null
-        const points = dailyChartPointsFromHistory(teamSeries)
+        const teamSeries = history?.series[teamKey(team)]
+        const eventPoints = tournament?.teams.find((entry) => entry.teamId === team.teamId)?.points
+        const points = tournament ? tournamentChartPoints(eventPoints ?? [], 'rating')
+          : teamSeries ? dailyChartPointsFromHistory(teamSeries) : []
         if (points.length < 2) return null
         return {
           id: teamKey(team),
@@ -451,24 +456,30 @@ export function TeamCompareAnalysis({
         }
       })
       .filter((entry): entry is ChartSeries => entry !== null)
-  }, [history, teams])
+  }, [history, teams, tournament])
 
   return (
     <section className={compareChartClassName} aria-label="Compared team power score trend">
       <div className={compareChartHeadClassName}>
-        <h3>Power score trend</h3>
-        {history ? (
+        <h3>{tournament ? `${tournament.label} movement` : 'Power score trend'}</h3>
+        {tournament ? (
+          <span className={compareChartMetaClassName}>{formatDate(tournament.startDate)} – {formatDate(tournament.boundaryDate)}</span>
+        ) : history ? (
           <span className={compareChartMetaClassName}>
             Model {formatModelVersion(history.modelVersion)} · {formatDate(history.generatedAt)}
           </span>
         ) : null}
       </div>
-      {historyState.status === 'idle' ? (
+      {tournament && series.length > 0 ? (
+        <TeamHistoryLineChart series={series} height={300} yLabel="Power score" yFormat={formatRating} />
+      ) : tournament ? (
+        <p className={compareChartEmptyClassName}>Not enough history yet.</p>
+      ) : historyState.status === 'idle' ? (
         <p className={compareChartEmptyClassName}>History loads when comparison opens.</p>
       ) : historyState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading team history" />
       ) : historyState.status === 'missing' || historyState.status === 'error' ? (
-        <p className={compareChartEmptyClassName}>{historyState.message}</p>
+        <LoadFailure className={compareChartEmptyClassName} failure={historyState} />
       ) : series.length > 0 ? (
         <TeamHistoryLineChart series={series} height={300} yLabel="Power score" yFormat={formatRating} />
       ) : (
@@ -481,7 +492,7 @@ export function TeamCompareAnalysis({
 function formatSignedRating(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   const formatted = formatRating(Math.abs(value))
-  return value > 0 ? `+${formatted}` : value < 0 ? `-${formatted}` : '0'
+  return value > 0 ? `+${formatted}` : value < 0 ? `−${formatted}` : '0'
 }
 
 function deltaClass(value?: number) {
@@ -507,7 +518,7 @@ function formatSource(context?: PublicTeamHistoryPoint[3]) {
 
 function formatRegionTrendMatchScore(event: RegionTrendEvent) {
   if (typeof event.wins !== 'number' || typeof event.losses !== 'number') return event.result
-  const score = `${event.wins}-${event.losses}`
-  const bestOf = typeof event.bestOf === 'number' && event.bestOf > 1 ? `Bo${event.bestOf}` : undefined
+  const score = formatRecord(event.wins, event.losses)
+  const bestOf = typeof event.bestOf === 'number' && event.bestOf > 1 ? seriesFormat(event.bestOf, event.wins, event.losses) : undefined
   return [event.result, score, bestOf].filter(Boolean).join(' · ')
 }

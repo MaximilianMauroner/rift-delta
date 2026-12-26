@@ -100,6 +100,10 @@ export function scoutingReport(player: ScoutingPlayer, shard: ScoutingShard, thr
     if (!worst || gold <= lead(worst)!) worst = row
   }
   const against = matchups(rows)
+  // A matchup is the weakest or best lane only against another one, and only on its side of the player's own average.
+  const leads = rows.flatMap(row => lead(row) ?? [])
+  const average = against.length > 1 ? mean(leads) : null
+  const [hardest, easiest] = [against[0], against.at(-1)]
   const facts = emptyBaseline()
   addLaneFacts(facts, rows)
   return {
@@ -113,7 +117,8 @@ export function scoutingReport(player: ScoutingPlayer, shard: ScoutingShard, thr
     facts: {
       behind: facts.behind, ahead: facts.ahead, deathless: facts.deathless,
       best: best ? played(best) : null, worst: worst ? played(worst) : null,
-      hardest: against[0] ?? null, easiest: against.length > 1 ? against.at(-1)! : null,
+      hardest: average !== null && hardest!.lead < average ? hardest! : null,
+      easiest: average !== null && easiest!.lead > average ? easiest! : null,
     },
   }
 }

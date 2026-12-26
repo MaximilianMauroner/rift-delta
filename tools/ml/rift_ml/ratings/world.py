@@ -117,7 +117,10 @@ def simulation(runtime, game, data, change, pid, rows, catalog):
         start = purchase["frame_idx"] + 1
         item_slot = frames[start - 1]["items"][slot].index(old)
         detail.update(
-            kind="item", item=catalog.items[old].name, replacement=catalog.items[new].name
+            kind="item",
+            item=catalog.items[old].name,
+            itemId=old,
+            replacement=catalog.items[new].name,
         )
     else:
         new = change["championId"]

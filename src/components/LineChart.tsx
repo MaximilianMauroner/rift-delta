@@ -41,6 +41,8 @@ export type ChartEvent = {
 export type ChartActiveRow = {
   t: number
   points: { series: ChartSeries; point: ChartPoint }[]
+  /** Set when the row holds each line's last point and those fall on different days. */
+  mixedDays?: boolean
 }
 
 type ChartDatum = { t: number } & Record<string, unknown>
@@ -79,6 +81,9 @@ const DIRECT_LABEL_MIN_GAP_PX = 24
 const CHART_VERTICAL_CHROME_PX = 92
 /** Lines take their colours from the series, and the tooltip takes names from its payload. */
 const CHART_CONFIG: ChartConfig = {}
+/** The sizes above are for 16px text. Recharts takes px, so they grow with the reader's font size here. */
+const textScale = () => typeof window === 'undefined' ? 1 : (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16
+const dayOf = (t: number) => Math.floor(t / 86_400_000)
 const AXIS_TICK_STYLE = { fill: 'var(--muted)', fontSize: '0.75rem' }
 
 export function LineChart({
@@ -96,6 +101,7 @@ export function LineChart({
   events = [],
 }: LineChartProps) {
   const [focusedSeriesId, setFocusedSeriesId] = useState<string>()
+  const scale = textScale()
   const focusedId = interactiveLegend && series.some((entry) => entry.id === focusedSeriesId) ? focusedSeriesId : undefined
   const chartId = useId().replace(/:/g, '')
   const summaryId = `${chartId}-summary`
@@ -107,9 +113,10 @@ export function LineChart({
       minY: domain.minY,
       maxY: domain.maxY,
       plotHeight: height - CHART_VERTICAL_CHROME_PX,
+      minGap: Math.max(DIRECT_LABEL_MIN_GAP_PX, 15 * scale),
       reversed: yReverse,
     })
-  }, [series, data, domain, height, yReverse])
+  }, [series, data, domain, height, yReverse, scale])
   const lastSegmentKey = useMemo(() => new Map(meta.map(({ key, series: entry }) => [entry.id, key])), [meta])
   const yTicks = useMemo(
     () => providedYTicks ?? (domain ? niceTicks(domain.minY, domain.maxY, 4) : []),
@@ -164,11 +171,11 @@ export function LineChart({
         id={chartId}
         config={CHART_CONFIG}
         className="chart relative min-h-[220px] w-full min-w-0 aspect-auto overflow-hidden px-4 pt-4 pb-3 [&_svg]:block [&_svg]:size-full [&_svg]:touch-pan-y [&_svg]:overflow-hidden"
-        style={{ height }}
+        style={{ height: height + CHART_VERTICAL_CHROME_PX * (scale - 1) }}
       >
         <RechartsLineChart
           data={data}
-          margin={{ top: shownEvents.length ? 40 : 18, right: directLabels ? DIRECT_LABEL_WIDTH : 20, bottom: 16, left: 4 }}
+          margin={{ top: (shownEvents.length ? 40 : 18) * scale, right: (directLabels ? DIRECT_LABEL_WIDTH : 20) * scale, bottom: 16, left: 4 }}
           aria-label={`${yLabel} over time for ${series.map((entry) => entry.label).join(', ')}`}
           aria-describedby={summaryId}
         >
@@ -181,15 +188,16 @@ export function LineChart({
             tickLine={false}
             axisLine={false}
             tick={{ style: AXIS_TICK_STYLE }}
-            minTickGap={28}
+            minTickGap={28 * scale}
+            height={30 * scale}
             tickFormatter={(value: number, index: number) => !xMonthTicks
               ? formatChartTimestamp(value, 'month-day')
               : formatChartTimestamp(value, index === 0 || new Date(value).getUTCMonth() === 0 ? 'month-year' : 'month')}
           />
           <YAxis
             type="number"
-            width={52}
-            label={{ value: yLabel, position: 'top', offset: 6, style: AXIS_TICK_STYLE, textAnchor: 'start' }}
+            width={52 * scale}
+            label={{ value: yLabel, position: 'top', offset: 6 * scale, style: AXIS_TICK_STYLE, textAnchor: 'start' }}
             domain={[minY, maxY]}
             ticks={yTicks}
             reversed={yReverse}
@@ -267,8 +275,8 @@ function ChartFrame({ children, series, data, activeRows, details, yFormat, inte
     onFocusSeries: (id?: string) => void
   }) {
   const [hoveredT, setHoveredT] = useState<number>()
-  const t = hoveredT !== undefined && activeRows.has(hoveredT) ? hoveredT : data[data.length - 1].t
-  const selected = activeRows.get(t) ?? { t, points: [] }
+  const selected = (hoveredT === undefined ? undefined : activeRows.get(hoveredT)) ?? latestRow(series, data[data.length - 1].t)
+  const { t } = selected
   return (
     <div className="chart-shell">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3" role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
@@ -286,7 +294,7 @@ function ChartFrame({ children, series, data, activeRows, details, yFormat, inte
             </Button>
           ) : <span className="inline-flex items-center gap-2 text-sm text-muted" key={entry.id}>{label}</span>
         })}
-        {details && <time className="ml-auto w-28 text-right text-sm text-muted tabular-nums" dateTime={new Date(t).toISOString()}>{formatChartTimestamp(t)}</time>}
+        {details && <time className="ml-auto w-28 text-right text-sm text-muted tabular-nums" dateTime={new Date(t).toISOString()}>{selected.mixedDays ? 'Latest' : formatChartTimestamp(t)}</time>}
       </div>
       <OnActiveRow.Provider value={setHoveredT}>{children}</OnActiveRow.Provider>
       {details && (
@@ -308,25 +316,26 @@ const EVENT_LABEL_GAP_PX = 6
  */
 function EventLabels({ events }: { events: ChartEvent[] }) {
   const scale = useXAxisScale()
+  const text = textScale()
   const plot = usePlotArea()
   if (!scale || !plot) return null
   return (
     <g aria-hidden="true">
-      {placeEventLabels(events, scale, plot).map(({ key, x, label }) => (
-        <text key={key} x={x} y={plot.y - 20} textAnchor="middle" fill="var(--muted)" fontSize="0.75rem" fontWeight={600}>{label}</text>
+      {placeEventLabels(events, scale, plot, text).map(({ key, x, label }) => (
+        <text key={key} x={x} y={plot.y - 20 * text} textAnchor="middle" fill="var(--muted)" fontSize="0.75rem" fontWeight={600}>{label}</text>
       ))}
     </g>
   )
 }
 
-function placeEventLabels(events: ChartEvent[], scale: (value: number) => number | undefined, plot: { x: number; width: number }) {
+function placeEventLabels(events: ChartEvent[], scale: (value: number) => number | undefined, plot: { x: number; width: number }, text: number) {
   const placed: { key: string; x: number; label: string }[] = []
   let previousRight = -Infinity
   for (const event of [...events].sort((a, b) => a.start - b.start)) {
     const start = scale(event.start)
     const end = scale(event.end)
     if (start === undefined || end === undefined) continue
-    const half = (event.label.length * EVENT_LABEL_CHAR_PX) / 2
+    const half = (event.label.length * EVENT_LABEL_CHAR_PX * text) / 2
     const x = Math.min(Math.max((start + end) / 2, plot.x + half), plot.x + plot.width - half)
     if (x - half < previousRight + EVENT_LABEL_GAP_PX) continue
     previousRight = x + half
@@ -359,6 +368,15 @@ function summarizeSeries(series: ChartSeries) {
     max,
     count: points.length,
   }
+}
+
+/** Each line's last point, for the readout before anything is hovered. */
+function latestRow(series: ChartSeries[], t: number): ChartActiveRow {
+  const points = series.flatMap((entry) => {
+    const point = entry.points.findLast(isValidChartPoint)
+    return point ? [{ series: entry, point }] : []
+  })
+  return { t, points, mixedDays: points.some(({ point }) => dayOf(point.t) !== dayOf(t)) }
 }
 
 /** A gap longer than SEGMENT_GAP_MS starts a new segment, and a dashed connector spans it. */
@@ -402,6 +420,24 @@ function buildChartData(series: ChartSeries[]) {
     }
   })
 
+  // Points of one day can sit minutes apart so that each shows. A row is named
+  // by its day, so it also lists the lines whose point that day is at another minute.
+  const byDay = new Map<number, ChartActiveRow[]>()
+  for (const row of [...activeRows.values()].sort((left, right) => left.t - right.t)) {
+    byDay.set(dayOf(row.t), [...(byDay.get(dayOf(row.t)) ?? []), row])
+  }
+  for (const rows of byDay.values()) {
+    if (rows.length < 2) continue
+    const recorded = rows.map((row) => ({ t: row.t, points: row.points }))
+    for (const row of rows) {
+      row.points = series.flatMap((entry) => {
+        const days = recorded.flatMap(({ t, points }) => points.filter((item) => item.series === entry).map((item) => ({ t, item })))
+        const shown = days.findLast(({ t }) => t <= row.t) ?? days[0]
+        return shown ? [shown.item] : []
+      })
+    }
+  }
+
   return {
     data: [...dataByTime.values()].sort((left, right) => left.t - right.t),
     meta,
@@ -419,7 +455,7 @@ function buildChartData(series: ChartSeries[]) {
 function directLabelPositions(
   series: ChartSeries[],
   times: number[],
-  { minY, maxY, plotHeight, reversed }: { minY: number; maxY: number; plotHeight: number; reversed: boolean },
+  { minY, maxY, plotHeight, minGap, reversed }: { minY: number; maxY: number; plotHeight: number; minGap: number; reversed: boolean },
 ) {
   const pxPerUnit = plotHeight / Math.max(1, maxY - minY)
   const ends = series.flatMap((entry) => {
@@ -431,7 +467,7 @@ function directLabelPositions(
 
   ends.forEach((end, position) => {
     const previous = ends[position - 1]
-    if (previous && end.labelPx - previous.labelPx < DIRECT_LABEL_MIN_GAP_PX) end.labelPx = previous.labelPx + DIRECT_LABEL_MIN_GAP_PX
+    if (previous && end.labelPx - previous.labelPx < minGap) end.labelPx = previous.labelPx + minGap
   })
 
   return new Map(ends.map((end) => [end.id, {

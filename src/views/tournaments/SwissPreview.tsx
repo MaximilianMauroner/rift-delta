@@ -601,7 +601,7 @@ function StandingsPanel({ scenarios, slot, team }: { scenarios: Record<Slot, Res
                   <th scope="row" className="p-2 text-left align-middle text-sm font-semibold text-text">
                     {/* The name wraps, and the slot wraps under it, so the table fits a phone-width panel. */}
                     <span className="flex min-w-0 items-center gap-2">
-                      {info.mark ? <TeamMark team={info.mark} className="size-5 border-0 bg-transparent" imageClassName="p-0" /> : null}
+                      {info.mark ? <TeamMark team={info.mark} className="size-5 border-0 bg-transparent" imageClassName="p-0" /> : <span aria-hidden="true" className="size-5 shrink-0" />}
                       <span className="min-w-0">
                         {info.name}
                         {info.slot ? <> <span className="text-xs font-normal whitespace-nowrap text-muted">{info.slot}</span></> : null}

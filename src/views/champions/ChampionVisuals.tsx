@@ -1,6 +1,6 @@
 import type { PublishedRoleSummary, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
-import { RATE_AXIS, formatInterval, formatPct, formatPp, formatPpRange } from './format'
+import { RATE_AXIS, formatCount, formatInterval, formatPct, formatShare, formatPp, formatPpRange } from './format'
 import type { ChampionTier } from './ranking'
 
 export function TierMark({ tier }: { tier: ChampionTier | undefined }) {
@@ -95,7 +95,7 @@ export function DamageSplitBar({
   const phys = Math.max(0, physicalShare * 100)
   const magic = Math.max(0, magicShare * 100)
   const truePct = Math.max(0, trueShare * 100)
-  const label = `Physical ${formatPct(physicalShare, 0)}, Magic ${formatPct(magicShare, 0)}, True ${formatPct(trueShare, 0)}`
+  const label = `Physical ${formatShare(physicalShare, 0)}, Magic ${formatShare(magicShare, 0)}, True ${formatShare(trueShare, 0)}`
 
   return (
     <div className="grid gap-1.5">
@@ -111,9 +111,9 @@ export function DamageSplitBar({
       </div>
       {showLegend ? (
         <div className="ch-dmg-legend ch-num">
-          <span><i className="ch-dmg-phys" />Physical {formatPct(physicalShare)}</span>
-          <span><i className="ch-dmg-magic" />Magic {formatPct(magicShare)}</span>
-          <span><i className="ch-dmg-true" />True {formatPct(trueShare)}</span>
+          <span><i className="ch-dmg-phys" />Physical {formatShare(physicalShare)}</span>
+          <span><i className="ch-dmg-magic" />Magic {formatShare(magicShare)}</span>
+          <span><i className="ch-dmg-true" />True {formatShare(trueShare)}</span>
         </div>
       ) : null}
     </div>
@@ -126,12 +126,12 @@ export function BlindPickCell({ row, laneSpread }: { row: PublishedTierRow; lane
     return (
       <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
         Unresolved
-        <span className="ch-subline">{bp.opponents} lane opp., {formatPct(bp.coverage, 0)} cov</span>
+        <span className="ch-subline">{bp.opponents} lane opp., {formatShare(bp.coverage, 0)} cov</span>
       </span>
     )
   }
   const separable = laneSpread?.separatesChampions ?? false
-  const detail = `${bp.opponents} opponents · ${formatPct(bp.coverage, 0)} coverage`
+  const detail = `${formatCount(bp.opponents, 'opponent')} · ${formatShare(bp.coverage, 0)} coverage`
   return (
     <div className="ch-bp" data-separable={separable} title={detail}>
       <span className="ch-bp-value">{formatPp(bp.spread, 2)}</span>

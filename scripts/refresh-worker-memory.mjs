@@ -4,6 +4,14 @@ export const REFRESH_WORKER_MAX_OLD_SPACE_MB = 2048
 export const RAW_SOURCE_WORKER_MAX_OLD_SPACE_MB = 2048
 export const REFRESH_WORKER_MAX_SEMI_SPACE_MB = 4
 
+/**
+ * How far VmHWM may read below the current RSS. Newer kernels sum VmHWM exactly, but the RSS that Node reads
+ * from /proc/self/stat still leaves out small counts held per CPU, so the peak can appear slightly too low.
+ */
+const PEAK_RSS_TOLERANCE_BYTES = 16 * 1024 * 1024
+
+const isByteCount = (value) => Number.isSafeInteger(value) && value > 0
+
 /** Linux VmHWM resets on exec; resourceUsage().maxRSS can include the setup parent's peak. */
 export function readProcessPeakRssBytes() {
   const rssBytes = process.memoryUsage().rss
@@ -15,10 +23,10 @@ export function readProcessPeakRssBytes() {
   } else {
     peakRssBytes = Math.max(rssBytes, process.resourceUsage().maxRSS * 1024)
   }
-  if (!Number.isSafeInteger(peakRssBytes) || peakRssBytes <= 0 || peakRssBytes < rssBytes) {
-    throw new Error('Invalid executable peak RSS measurement')
+  if (!isByteCount(peakRssBytes) || !isByteCount(rssBytes) || rssBytes - peakRssBytes > PEAK_RSS_TOLERANCE_BYTES) {
+    throw new Error(`Invalid executable peak RSS measurement (peak ${peakRssBytes}, current ${rssBytes} bytes)`)
   }
-  return peakRssBytes
+  return Math.max(peakRssBytes, rssBytes)
 }
 
 /** Full refreshes materialize ranking history; unchanged probes remain small despite this ceiling. */

@@ -9,7 +9,7 @@ import type { Band } from '../../browser/game-state/strata'
 import { championOrder, strengthStatus, winChange, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
 import { championsHref } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
-import { championLabel, count, percent, points } from './format'
+import { championLabel, counted, percent, points } from './format'
 import { Portrait, ScalingPlot } from './ScalingComparison'
 
 type Props = {
@@ -71,7 +71,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
   }
 
   return <>
-    <p className="scale-unit">{count(data.games)} games · pp = percentage points
+    <p className="scale-unit">{counted(data.games, 'game')} · pp = percentage points
       {!win && <span> · {validated ? 'Shape check only' : 'No repeatable shapes yet'}</span>}
     </p>
     <div className="scale-layout scale-discovery strength-layout">
@@ -105,7 +105,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
               <button className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
                 disabled={held === slot} onClick={() => choose(1 - held, entry)}>
                 <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
-                  <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small>
+                  <span><b>{entry.championName}</b><small>{counted(entry.matches, 'game')}</small>
                     {entry.status && <small className="strength-status">{entry.status}</small>}</span>
                 </span>
                 <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -141,7 +141,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
               <div className="scale-reading">
                 {entry.status && <small className="strength-status">{entry.status}</small>}
                 <strong>{sample ? format(sample.p) : '—'}</strong>
-                <small>{!sample ? 'No estimate' : relative ? percent(entry.win.find(point => point.minute === 15)!.p) + ' at 15′' : showRange ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
+                <small>{!sample ? 'No estimate' : relative ? percent(entry.win.find(point => point.minute === 15)!.p) + ' at 15′' : showRange ? format(sample.low) + ' to ' + format(sample.high) : counted(sample.running, 'game')}</small>
               </div>
             </div>)}
           </div>
@@ -153,7 +153,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
           </div>
           <ScalingPlot first={1} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
             limit={limit} lines={lines} reference={relative ? 15 : undefined} showRange={showRange}
-            axisLabel={v => relative ? points(v, 0).replace(' pp', '') : win ? percent(.5 + v, 0) : v.toFixed(2)}
+            axisLabel={v => relative ? points(v, 0).replace(' pp', '') : win ? percent(.5 + v, 0) : v.toFixed(2).replace('-', '−')}
             valueText={`${selected} minutes, ${lines.map(({ entry, sample }) => entry.championName + ' ' + (sample ? format(sample.p) : 'unavailable')).join(', ')}`} />
           <div className="scale-caption"><b>{win ? current + ' min' : current + ' → ' + (current + 1) + ' min'}</b>
             {win ? <span className="win-gap">

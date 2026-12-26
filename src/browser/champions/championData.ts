@@ -17,7 +17,7 @@ let previewIndex: { url: string; until: number; index: PublishedChampionsIndex }
 async function fetchJson(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal, headers: { accept: 'application/json' } })
   if (!response.ok) {
-    throw Object.assign(new Error(`Request for ${url} failed with HTTP ${response.status}`), { status: response.status })
+    throw Object.assign(new Error('The server could not send this data. Retry in a moment.'), { status: response.status })
   }
   return response.json() as Promise<unknown>
 }

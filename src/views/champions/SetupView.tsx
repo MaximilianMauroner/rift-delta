@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useResource } from '../../browser/useResource'
+import { LoadFailure } from '../../components/ui/load-failure'
 import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
@@ -6,16 +8,18 @@ import { SectionHead } from '../../components/matchday'
 import { SkillOrder } from './SkillOrder'
 import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { SortHeader, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
-import { formatInt, formatPct } from './format'
-import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
+import { formatCount, formatInt, formatPct, formatShare } from './format'
+import { adjustment, loadSetupFile, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { BuildPlanner } from './BuildPlanner'
+import { focusIfLost, headingIn } from './useChampionFocus'
 import './setup.css'
 
 type Option = { assets: Asset[]; row: Entry; item?: number }
-const shareText = (games: number, total: number) => games > 0 && games / total < .001 ? '<0.1%' : formatPct(games / total)
+const shareText = (games: number, total: number) => formatShare(games / total)
 const points = (v: number) => (v > 0 ? '+' : '') + v.toFixed(Math.abs(v) < .1 && v !== 0 ? 2 : 1).replace('-', '−')
-const interval = (range: [number, number]) => range.map(points).join(' to ') + ' pp'
+/** Breaks only before “to”, so a narrow column never leaves “pp” alone on a line. */
+const interval = (range: [number, number]) => `${points(range[0])} to\u00a0${points(range[1])}\u00a0pp`
 const name = (option: Option) => option.assets.map(a => a.name).join(' + ')
 
 function Icon({ asset, patch }: { asset: Asset; patch: string }) {
@@ -48,7 +52,7 @@ function Keystones({ options, data }: { options: Option[]; data: Setup }) {
     const status = row.confidence === 'unstable' ? 'Unstable' : tone === 'uncertain' ? 'Unclear' : 'Supported'
     return [{ tone, value, asset: assets[0], content: <li key={assets[0].name} data-tone={tone}>
       <Icon asset={assets[0]} patch={data.patch} />
-      <span>{assets[0].name}<small>{formatInt(row.games)} games · {shareText(row.games, data.eligibleGames)}</small></span>
+      <span>{assets[0].name}<small>{formatCount(row.games, 'game')} · {shareText(row.games, data.eligibleGames)}</small></span>
       <span>{status}</span>
       <span>{points(value)}<small>{interval(range)}</small></span>
     </li> }]
@@ -72,7 +76,7 @@ function Choice({ option, data, selected, inspect }: {
   const { row, assets } = option
   const share = row.games / data.eligibleGames
   const low = row.games < 20 || row.confidence === 'insufficient-games'
-  const text = name(option) + ' · ' + formatInt(row.games) + ' games · ' + shareText(row.games, data.eligibleGames) + (low ? ' · Low sample' : '')
+  const text = name(option) + ' · ' + formatCount(row.games, 'game') + ' · ' + shareText(row.games, data.eligibleGames) + (low ? ' · Low sample' : '')
   return <button type="button" className="setup-choice" data-chosen={selected} title={text}
     onMouseEnter={() => inspect(option, false)} onFocus={() => inspect(option, false)} onClick={() => inspect(option, true)}>
     <span className="sr-only">{name(option)}{selected ? ' · Selected' : ''}</span>
@@ -213,12 +217,12 @@ function SetupBoard({ data, catalog }: { data: Setup; catalog: Catalog }) {
   const item = detail?.item ? catalog.items[detail.item] : undefined
   const adjusted = detail && adjustment(detail.row)
   return <>
-    <SectionHead level={2} title="Most popular" note={`${ROLE_LABELS[data.role]} · Builds from ${formatInt(eligibleGames)} games`} />
+    <SectionHead level={2} title="Most popular" note={`${ROLE_LABELS[data.role]} · Builds from ${formatCount(eligibleGames, 'game')}`} />
     <p className="setup-context">
       A separate sample from the win rates above. A dash means no estimate, * means too few games.
       {!builds.length && ' Too few games for a full build.'}
       {data.publishedGames !== null && data.publishedGames > eligibleGames &&
-        <> {formatInt(data.publishedGames - eligibleGames)} of {formatInt(data.publishedGames)} games held out for testing.</>}
+        <> {formatInt(data.publishedGames - eligibleGames)} of {formatCount(data.publishedGames, 'game')} held out for testing.</>}
     </p>
     {eligibleGames < 20 && <p className="setup-context">Too few comparable games to distinguish these choices.</p>}
     {builds.length > 0 && <div className="setup-builds" data-expanded={expanded}>
@@ -226,7 +230,7 @@ function SetupBoard({ data, catalog }: { data: Setup; catalog: Catalog }) {
         onClick={() => { setBuildIndex(i); setHover(undefined); setPinned(undefined) }}>
         <span className="sr-only">{[b.ids[0], b.boots, b.ids[1]].map(id => catalog.items[id].name).join(', ')}</span>
         <span className="setup-icons">{[b.ids[0], b.boots, b.ids[1]].map((id, j) => <Icon asset={catalog.items[id]} patch={patch} key={j} />)}</span>
-        <span>{i === 0 ? 'Most played' : 'Build ' + (i + 1)}<small>{formatInt(b.games)} games · {formatPct(b.games / eligibleGames)}</small></span>
+        <span>{i === 0 ? 'Most played' : 'Build ' + (i + 1)}<small>{formatCount(b.games, 'game')} · {shareText(b.games, eligibleGames)}</small></span>
       </button>)}
     </div>}
     {builds.length > 2 && <TextToggle className="float-right ml-3" expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -254,11 +258,15 @@ function SetupBoard({ data, catalog }: { data: Setup; catalog: Catalog }) {
         </details>
         {detail && <section className="setup-inspect" aria-label="Option details">
           <h4>{name(detail)} {item && <small>{formatInt(item.gold)} gold</small>}
-            {pinned && <TextButton onClick={() => setPinned(undefined)}>Unpin</TextButton>}</h4>
+            {pinned && <TextButton onClick={event => {
+              const details = event.currentTarget.closest<HTMLElement>('.setup-inspect')
+              setPinned(undefined)
+              focusIfLost(() => headingIn(details))
+            }}>Unpin</TextButton>}</h4>
           {item && <div className="setup-recipe"><span>{item.stats}</span>
             {item.from.map((id, i) => <span key={i} title={catalog.items[id].name}><Icon asset={catalog.items[id]} patch={patch} />{formatInt(catalog.items[id].gold)}</span>)}
           </div>}
-          <small>{formatInt(detail.row.games)} games · {shareText(detail.row.games, eligibleGames)} picked</small>
+          <small>{formatCount(detail.row.games, 'game')} · {shareText(detail.row.games, eligibleGames)} picked</small>
           <p>Won {formatPct(detail.row.wins / detail.row.games)} of games{adjusted && detail.row.preBuyWinChance != null &&
             <> · Expected {formatPct(detail.row.preBuyWinChance)} {detail.row.reference === 'coach' ? 'before buying' : 'before the game'}</>}</p>
           {adjusted && <p data-tone={adjusted.tone}>Adjusted {points(adjusted.value)} pp · 95% {interval(adjusted.range)}
@@ -266,9 +274,9 @@ function SetupBoard({ data, catalog }: { data: Setup; catalog: Catalog }) {
         </section>}
       </div>
       <div id="runes">
-        <h3>Runes {data.runeGames < eligibleGames && <small>{formatInt(data.runeGames)} of {formatInt(eligibleGames)} games</small>}</h3>
+        <h3>Runes {data.runeGames < eligibleGames && <small>{formatInt(data.runeGames)} of {formatCount(eligibleGames, 'game')}</small>}</h3>
         {page && <div className="setup-page-summary">
-          Most played page · {formatInt(page.games)} games · {shareText(page.games, eligibleGames)} <Delta row={page} />
+          Most played page · {formatCount(page.games, 'game')} · {shareText(page.games, eligibleGames)} <Delta row={page} />
         </div>}
         <Keystones options={tables[0][1]} data={data} />
         <div className="setup-runes">
@@ -306,19 +314,15 @@ type SetupProps = Selection & {
 }
 type Scope = { platform: string; patch: string; members: string[] }
 
+const loadScopes = (signal: AbortSignal) => loadSetupFile<Scope[]>('regions.json', signal, rows => Array.isArray(rows) ? rows : undefined)
+
 /** Lays out the build and skill order beside `side`, then the full item and rune board. */
 export function SetupView({ index, side, ...props }: SetupProps) {
-  const [choices, setChoices] = useState<Scope[]>([])
   const [allRegions, setAllRegions] = useState(false)
   const [alternatives, setAlternatives] = useState(true)
   const [planned, setPlanned] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch('/api/champion-setup/regions.json', { signal: controller.signal })
-      .then(response => response.ok ? response.json() : [])
-      .then(rows => { if (Array.isArray(rows)) setChoices(rows) }).catch(() => {})
-    return () => controller.abort()
-  }, [])
+  const scopes = useResource(loadScopes, 'Setup regions unavailable')
+  const choices = scopes.state.status === 'ready' ? scopes.state.data : []
   const { patch, championId, role } = props
   const available = choices.filter(scope => scope.patch === patch &&
     (scope.platform === props.platform || scope.platform === 'ALL'))
@@ -328,18 +332,24 @@ export function SetupView({ index, side, ...props }: SetupProps) {
   const selection = { patch, championId, role, platform }
   const result = useSetup(selection)
   const key = [platform, patch, championId, role].join('/')
+  // Another region remounts the planner, and the region select with it.
+  function chooseRegions(all: boolean) {
+    setAllRegions(all)
+    focusIfLost(() => document.querySelector<HTMLElement>('select.setup-scope'))
+  }
   return <>
     <div className="ch-columns">
       <div className="ch-stack">
       <section className="ch-panel setup" id="build" aria-label="Champion setup">
         <BuildPlanner key={key} selection={selection} index={index} result={result} alternatives={alternatives} setAlternatives={setAlternatives} onAvailable={setPlanned} scope={pooled &&
-          <Select aria-label="Setup region" className="setup-scope" value={platform} onChange={event => setAllRegions(event.target.value === 'ALL')}>
+          <Select aria-label="Setup region" className="setup-scope" value={platform} onChange={event => chooseRegions(event.target.value === 'ALL')}>
             <option value={props.platform}>{regionName(props.platform)}</option>
             <option value="ALL">All regions</option>
           </Select>} />
+        {scopes.state.status === 'error' && <LoadFailure className="mt-3" failure={{ message: scopes.state.message, retry: scopes.retry }} note="Until then, builds cover one region only." />}
         {allRegions && pooled && <p className="setup-context">Builds from {pooled.members.map(regionName).join(' · ')}</p>}
         {unavailable && pooled && <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
-          <TextButton onClick={() => setAllRegions(true)}>View all regions for {patch}</TextButton>
+          <TextButton onClick={() => chooseRegions(true)}>View all regions for {patch}</TextButton>
         </p>}
       </section>
       <SkillOrder className="ch-panel" level={2} championId={championId} role={role} shared={{ shown: alternatives, set: planned ? undefined : setAlternatives }} />

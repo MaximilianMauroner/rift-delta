@@ -304,7 +304,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     // Escape also clears the trace from a team that keeps keyboard focus.
     await page.getByRole('button', { name: 'Refresh' }).click()
     await page.getByRole('button', { name: 'Epsilon' }).waitFor()
-    const dimmedCards = page.locator('[aria-label="Bracket, scrolls sideways"] article.opacity-40')
+    const dimmedCards = page.locator('[aria-label="Bracket, scrolls sideways"] article.opacity-70')
     await page.mouse.move(0, 0)
     await page.getByRole('link', { name: 'Bracket', exact: true }).focus()
     await gamma.focus()
