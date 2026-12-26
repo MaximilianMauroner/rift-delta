@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use arrow::array::{Array, BooleanArray, RecordBatch};
@@ -16,10 +17,11 @@ use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowPredicateFn, ArrowReaderMetadata, ParquetRecordBatchReaderBuilder, RowFilter,
 };
-use rayon::prelude::*;
+use parquet::data_type::ByteArray;
 use serde_json::Value;
 
 use crate::cols::{self, need, opt_i64};
+use crate::pages;
 
 pub struct MatchMeta {
     pub id: Arc<str>,
@@ -85,8 +87,6 @@ impl Kind {
         )
     }
 }
-
-/// `extract.NEEDED_EVENT_TYPES` (matched inline in `row_filter`).
 
 #[derive(Clone, Debug)]
 pub struct Event {
@@ -317,7 +317,7 @@ pub fn read_oof(path: &Path) -> Result<HashMap<Arc<str>, Vec<OofRow>>> {
     Ok(out)
 }
 
-pub const FRAME_COLUMNS: [&str; 9] = [
+const FRAME_COLUMNS: [&str; 9] = [
     "match_id",
     "frame_idx",
     "timestamp_ms",
@@ -328,7 +328,8 @@ pub const FRAME_COLUMNS: [&str; 9] = [
     "pos_y",
     "living",
 ];
-pub const EVENT_COLUMNS: [&str; 12] = [
+/// `raw_json` is read separately, for champion kills only.
+const EVENT_COLUMNS: [&str; 11] = [
     "match_id",
     "timestamp_ms",
     "event_idx",
@@ -340,7 +341,6 @@ pub const EVENT_COLUMNS: [&str; 12] = [
     "item_id",
     "before_id",
     "after_id",
-    "raw_json",
 ];
 
 pub type Groups<T> = Vec<(String, Vec<T>)>;
@@ -391,7 +391,32 @@ pub fn decode_frames(batch: &RecordBatch, out: &mut Groups<Frame>) -> Result<()>
     runs(&ids, rows, out)
 }
 
-pub fn decode_events(batch: &RecordBatch, out: &mut Groups<Event>) -> Result<()> {
+/// `extract.NEEDED_EVENT_TYPES`.
+fn needed(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ITEM_PURCHASED"
+            | "ITEM_SOLD"
+            | "ITEM_DESTROYED"
+            | "ITEM_UNDO"
+            | "CHAMPION_KILL"
+            | "ELITE_MONSTER_KILL"
+            | "TURRET_PLATE_DESTROYED"
+    )
+}
+
+/// Where a champion kill sits: row in the row group, then match group and event in it.
+type Kill = (usize, usize, usize);
+
+/// Append wanted events whose type is needed or whose gold delta is nonzero.
+/// `base` is the row group position of the batch's first row.
+fn decode_events(
+    batch: &RecordBatch,
+    wanted: Option<&HashSet<Arc<str>>>,
+    base: usize,
+    out: &mut Groups<Event>,
+    kills: &mut Vec<Kill>,
+) -> Result<()> {
     let ids = cols::strings(batch, "match_id")?;
     let ts = cols::ints(batch, "timestamp_ms")?;
     let idx = cols::ints(batch, "event_idx")?;
@@ -403,157 +428,207 @@ pub fn decode_events(batch: &RecordBatch, out: &mut Groups<Event>) -> Result<()>
     let item = cols::ints(batch, "item_id")?;
     let before = cols::ints(batch, "before_id")?;
     let after = cols::ints(batch, "after_id")?;
-    let raw = cols::binaries(batch, "raw_json")?;
-    let mut rows = Vec::with_capacity(batch.num_rows());
+    let mut prev: Option<(&str, bool)> = None;
     for r in 0..batch.num_rows() {
+        if ids.is_null(r) {
+            if wanted.is_some() {
+                continue;
+            }
+            bail!("null match_id");
+        }
+        let mid = ids.value(r);
+        let keep = match prev {
+            Some((p, keep)) if p == mid => keep,
+            _ => {
+                let keep = wanted.is_none_or(|w| w.contains(mid));
+                prev = Some((mid, keep));
+                keep
+            }
+        };
+        if !keep {
+            continue;
+        }
+        let gold = opt_i64(&gold, r);
+        if !(kind.is_valid(r) && needed(kind.value(r)) || gold.is_some_and(|g| g != 0)) {
+            continue;
+        }
         if kind.is_null(r) {
             bail!("null event_type");
         }
-        let k = Kind::parse(kind.value(r));
-        let bounty = if k == Kind::ChampionKill && raw.is_valid(r) && !raw.value(r).is_empty() {
-            Some(shutdown_bounty(raw.value(r))?)
-        } else {
-            None
-        };
-        rows.push(Event {
+        let event = Event {
             ts: need(opt_i64(&ts, r), "event timestamp_ms")?,
             idx: need(opt_i64(&idx, r), "event_idx")?,
-            kind: k,
+            kind: Kind::parse(kind.value(r)),
             pid: opt_i64(&pid, r),
             killer: opt_i64(&killer, r),
             team: opt_i64(&team, r),
-            gold: opt_i64(&gold, r),
+            gold,
             item: opt_i64(&item, r),
             before: opt_i64(&before, r),
             after: opt_i64(&after, r),
-            bounty,
-        });
+            bounty: None,
+        };
+        if out.last().is_none_or(|(last, _)| last != mid) {
+            out.push((mid.to_string(), Vec::new()));
+        }
+        let g = out.len() - 1;
+        if event.kind == Kind::ChampionKill {
+            kills.push((base + r, g, out[g].1.len()));
+        }
+        out[g].1.push(event);
     }
-    runs(&ids, rows, out)
+    Ok(())
 }
 
 fn arrow_err(e: anyhow::Error) -> ArrowError {
     ArrowError::ComputeError(format!("{e:#}"))
 }
 
-/// Keep rows whose match is wanted and, for events, whose type is needed or gold delta nonzero.
-fn row_filter(
+/// Keep rows whose match is wanted.
+fn match_filter(
     builder: &ParquetRecordBatchReaderBuilder<File>,
-    wanted: Option<Arc<HashSet<Arc<str>>>>,
-    events: bool,
-) -> Result<Option<RowFilter>> {
-    if wanted.is_none() && !events {
-        return Ok(None);
-    }
-    let mut names = vec!["match_id"];
-    if events {
-        names.extend(["event_type", "gold_delta"]);
-    }
-    let mask = ProjectionMask::roots(builder.parquet_schema(), roots(builder.schema(), &names)?);
+    wanted: Arc<HashSet<Arc<str>>>,
+) -> Result<RowFilter> {
+    let mask = ProjectionMask::roots(
+        builder.parquet_schema(),
+        roots(builder.schema(), &["match_id"])?,
+    );
     let predicate = ArrowPredicateFn::new(mask, move |batch: RecordBatch| {
-        let keep = (|| -> Result<BooleanArray> {
-            let n = batch.num_rows();
-            let ids = cols::strings(&batch, "match_id")?;
-            let mut keep: Vec<bool> = match &wanted {
-                Some(w) => {
-                    let mut out = Vec::with_capacity(n);
-                    let mut prev: Option<(&str, bool)> = None;
-                    for r in 0..n {
-                        if !ids.is_valid(r) {
-                            out.push(false);
-                            continue;
-                        }
-                        let s = ids.value(r);
-                        let ok = match prev {
-                            Some((p, v)) if p == s => v,
-                            _ => {
-                                let v = w.contains(s);
-                                prev = Some((s, v));
-                                v
-                            }
-                        };
-                        out.push(ok);
-                    }
-                    out
-                }
-                None => vec![true; n],
-            };
-            if events {
-                let kind = cols::strings(&batch, "event_type")?;
-                let gold = cols::ints(&batch, "gold_delta")?;
-                for (r, k) in keep.iter_mut().enumerate() {
-                    if !*k {
-                        continue;
-                    }
-                    let needed = (kind.is_valid(r)
-                        && matches!(
-                            kind.value(r),
-                            "ITEM_PURCHASED"
-                                | "ITEM_SOLD"
-                                | "ITEM_DESTROYED"
-                                | "ITEM_UNDO"
-                                | "CHAMPION_KILL"
-                                | "ELITE_MONSTER_KILL"
-                                | "TURRET_PLATE_DESTROYED"
-                        ))
-                        || (gold.is_valid(r) && gold.value(r) != 0);
-                    *k = needed;
-                }
+        let ids = cols::strings(&batch, "match_id").map_err(arrow_err)?;
+        let mut keep = Vec::with_capacity(ids.len());
+        let mut prev: Option<(&str, bool)> = None;
+        for r in 0..ids.len() {
+            if ids.is_null(r) {
+                keep.push(false);
+                continue;
             }
-            Ok(BooleanArray::from(keep))
-        })();
-        keep.map_err(arrow_err)
+            let s = ids.value(r);
+            let ok = match prev {
+                Some((p, v)) if p == s => v,
+                _ => {
+                    let v = wanted.contains(s);
+                    prev = Some((s, v));
+                    v
+                }
+            };
+            keep.push(ok);
+        }
+        Ok(BooleanArray::from(keep))
     });
-    Ok(Some(RowFilter::new(vec![Box::new(predicate)])))
+    Ok(RowFilter::new(vec![Box::new(predicate)]))
 }
 
-/// Nanoseconds: event parquet, frame parquet, event decode, frame decode, extract, write, arrow.
-pub static TIMING: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+/// Nanoseconds: event parquet, frame parquet, event decode, frame decode, extract, write,
+/// arrow, shard write.
+pub static TIMING: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 
 pub struct Source {
     pub path: PathBuf,
-    pub columns: Vec<&'static str>,
     pub wanted: Option<Arc<HashSet<Arc<str>>>>,
-    pub events: bool,
 }
 
-fn read_row_group<T>(
+fn group_reader(
     src: &Source,
     meta: &ArrowReaderMetadata,
     rg: usize,
-    decode: fn(&RecordBatch, &mut Groups<T>) -> Result<()>,
-) -> Result<Groups<T>> {
+    columns: &[&str],
+) -> Result<ParquetRecordBatchReaderBuilder<File>> {
     let file = File::open(&src.path)?;
     let builder = ParquetRecordBatchReaderBuilder::new_with_metadata(file, meta.clone());
-    let mask = ProjectionMask::roots(
-        builder.parquet_schema(),
-        roots(builder.schema(), &src.columns)?,
-    );
-    let filter = row_filter(&builder, src.wanted.clone(), src.events)?;
-    let mut builder = builder
+    let mask = ProjectionMask::roots(builder.parquet_schema(), roots(builder.schema(), columns)?);
+    Ok(builder
         .with_row_groups(vec![rg])
         .with_projection(mask)
-        .with_batch_size(65536);
-    if let Some(f) = filter {
-        builder = builder.with_row_filter(f);
-    }
-    let mut out = Groups::new();
-    let t0 = std::time::Instant::now();
-    let mut decode_ns = 0;
+        .with_batch_size(65536))
+}
+
+/// Run `decode` on every batch, adding read and decode time to `TIMING[slot]` and `[slot + 2]`.
+fn decode_group(
+    builder: ParquetRecordBatchReaderBuilder<File>,
+    slot: usize,
+    mut decode: impl FnMut(&RecordBatch) -> Result<()>,
+) -> Result<()> {
+    let start = Instant::now();
+    let mut decoding = Duration::ZERO;
     for batch in builder.build()? {
         let batch = batch?;
-        let t = std::time::Instant::now();
-        let mut part = Groups::new();
-        decode(&batch, &mut part)?;
-        merge(&mut out, part);
-        decode_ns += t.elapsed().as_nanos() as u64;
+        let t = Instant::now();
+        decode(&batch)?;
+        decoding += t.elapsed();
     }
-    let total = t0.elapsed().as_nanos() as u64;
-    let slot = if src.events { &TIMING[0] } else { &TIMING[1] };
-    slot.fetch_add(total - decode_ns, Relaxed);
-    let slot = if src.events { &TIMING[2] } else { &TIMING[3] };
-    slot.fetch_add(decode_ns, Relaxed);
+    TIMING[slot].fetch_add((start.elapsed() - decoding).as_nanos() as u64, Relaxed);
+    TIMING[slot + 2].fetch_add(decoding.as_nanos() as u64, Relaxed);
+    Ok(())
+}
+
+pub fn read_frames(src: &Source, meta: &ArrowReaderMetadata, rg: usize) -> Result<Groups<Frame>> {
+    let mut builder = group_reader(src, meta, rg, &FRAME_COLUMNS)?;
+    if let Some(wanted) = &src.wanted {
+        let filter = match_filter(&builder, wanted.clone())?;
+        builder = builder.with_row_filter(filter);
+    }
+    let mut out = Groups::new();
+    decode_group(builder, 1, |batch| {
+        let mut part = Groups::new();
+        decode_frames(batch, &mut part)?;
+        merge(&mut out, part);
+        Ok(())
+    })?;
     Ok(out)
+}
+
+pub fn read_events(src: &Source, meta: &ArrowReaderMetadata, rg: usize) -> Result<Groups<Event>> {
+    let builder = group_reader(src, meta, rg, &EVENT_COLUMNS)?;
+    let mut out = Groups::new();
+    let mut kills = Vec::new();
+    let mut base = 0;
+    decode_group(builder, 0, |batch| {
+        decode_events(batch, src.wanted.as_deref(), base, &mut out, &mut kills)?;
+        base += batch.num_rows();
+        Ok(())
+    })?;
+    let start = Instant::now();
+    read_bounties(src, meta, rg, &kills, &mut out)?;
+    TIMING[0].fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
+    Ok(out)
+}
+
+/// Set `bounty` on each kill from its `raw_json`.
+///
+/// Kills hold most of the column's bytes and sit in every page, so all pages are still
+/// decompressed. Other rows are stepped over and kill rows are parsed inside the page.
+fn read_bounties(
+    src: &Source,
+    meta: &ArrowReaderMetadata,
+    rg: usize,
+    kills: &[Kill],
+    out: &mut Groups<Event>,
+) -> Result<()> {
+    if kills.is_empty() {
+        return Ok(());
+    }
+    let mut column = pages::byte_column(File::open(&src.path)?, meta.metadata(), rg, "raw_json")?;
+    let mut at = 0;
+    let mut levels = Vec::new();
+    let mut values: Vec<ByteArray> = Vec::new();
+    for &(row, group, event) in kills {
+        let skip = row - at;
+        levels.clear();
+        values.clear();
+        if column.skip_records(skip)? != skip
+            || column
+                .read_records(1, Some(&mut levels), None, &mut values)?
+                .0
+                != 1
+        {
+            bail!("raw_json has fewer rows than event_type");
+        }
+        at = row + 1;
+        if let Some(raw) = values.first().filter(|v| !v.is_empty()) {
+            out[group].1[event].bounty = Some(shutdown_bounty(raw.data())?);
+        }
+    }
+    Ok(())
 }
 
 fn merge<T>(out: &mut Groups<T>, part: Groups<T>) {
@@ -565,65 +640,48 @@ fn merge<T>(out: &mut Groups<T>, part: Groups<T>) {
     }
 }
 
-/// Spawn a reader thread that sends complete match groups in file order.
+type Read<T> = fn(&Source, &ArrowReaderMetadata, usize) -> Result<Groups<T>>;
+
+/// Read row groups on the pool, at most `window` ahead, and yield match groups in file order.
 pub fn stream<T: Send + 'static>(
     src: Source,
     pool: Arc<rayon::ThreadPool>,
     window: usize,
-    decode: fn(&RecordBatch, &mut Groups<T>) -> Result<()>,
+    read: Read<T>,
 ) -> Result<GroupStream<T>> {
     let file = File::open(&src.path).with_context(|| format!("open {}", src.path.display()))?;
     let meta = ArrowReaderMetadata::load(&file, Default::default())?;
     let n = meta.metadata().num_row_groups();
-    let (tx, rx) = sync_channel::<Result<Groups<T>>>(2);
+    let src = Arc::new(src);
+    let (tx, rx) = sync_channel(window.max(1));
     std::thread::spawn(move || {
-        let mut pending: Option<(String, Vec<T>)> = None;
-        let mut start = 0;
-        while start < n {
-            let end = (start + window.max(1)).min(n);
-            let parts: Result<Vec<Groups<T>>> = pool.install(|| {
-                (start..end)
-                    .into_par_iter()
-                    .map(|rg| {
-                        read_row_group(&src, &meta, rg, decode)
-                            .with_context(|| format!("{} row group {rg}", src.path.display()))
-                    })
-                    .collect()
-            });
-            let parts = match parts {
-                Ok(p) => p,
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                    return;
-                }
-            };
-            let mut ready = Groups::new();
-            if let Some(p) = pending.take() {
-                ready.push(p);
-            }
-            for part in parts {
-                merge(&mut ready, part);
-            }
-            pending = ready.pop();
-            if !ready.is_empty() && tx.send(Ok(ready)).is_err() {
+        for rg in 0..n {
+            let (done, part) = sync_channel(1);
+            // Taking a place in line first is what bounds the read-ahead.
+            if tx.send(part).is_err() {
                 return;
             }
-            start = end;
-        }
-        if let Some(p) = pending {
-            let _ = tx.send(Ok(vec![p]));
+            let (src, meta) = (src.clone(), meta.clone());
+            pool.spawn(move || {
+                let groups = read(&src, &meta, rg)
+                    .with_context(|| format!("{} row group {rg}", src.path.display()));
+                let _ = done.send(groups);
+            });
         }
     });
     Ok(GroupStream {
         rx,
         buf: VecDeque::new(),
+        partial: None,
         done: false,
     })
 }
 
 pub struct GroupStream<T> {
-    rx: Receiver<Result<Groups<T>>>,
+    rx: Receiver<Receiver<Result<Groups<T>>>>,
     buf: VecDeque<(String, Vec<T>)>,
+    /// The latest match, which the next row group may continue.
+    partial: Option<(String, Vec<T>)>,
     done: bool,
 }
 
@@ -631,8 +689,17 @@ impl<T> GroupStream<T> {
     pub fn peek(&mut self) -> Result<Option<&str>> {
         while self.buf.is_empty() && !self.done {
             match self.rx.recv() {
-                Ok(groups) => self.buf.extend(groups?),
-                Err(_) => self.done = true,
+                Ok(part) => {
+                    let groups = part.recv().map_err(|_| anyhow!("reader stopped"))??;
+                    let mut ready: Groups<T> = self.partial.take().into_iter().collect();
+                    merge(&mut ready, groups);
+                    self.partial = ready.pop();
+                    self.buf.extend(ready);
+                }
+                Err(_) => {
+                    self.done = true;
+                    self.buf.extend(self.partial.take());
+                }
             }
         }
         Ok(self.buf.front().map(|(m, _)| m.as_str()))

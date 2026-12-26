@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use arrow::array::{
-    Array, ArrayRef, AsArray, BinaryArray, BooleanArray, Float64Array, Int64Array, ListArray,
-    RecordBatch, StringArray,
+    Array, ArrayRef, AsArray, BooleanArray, Float64Array, Int64Array, ListArray, RecordBatch,
+    StringArray,
 };
 use arrow::compute::cast;
 use arrow::datatypes::{DataType, Field};
@@ -24,7 +24,6 @@ fn canonical(dt: &DataType) -> DataType {
         DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View | DataType::Dictionary(_, _) => {
             DataType::Utf8
         }
-        DataType::Binary | DataType::LargeBinary | DataType::BinaryView => DataType::Binary,
         DataType::List(f)
         | DataType::LargeList(f)
         | DataType::FixedSizeList(f, _)
@@ -62,10 +61,6 @@ pub fn floats(batch: &RecordBatch, name: &str) -> Result<Float64Array> {
 
 pub fn strings(batch: &RecordBatch, name: &str) -> Result<StringArray> {
     Ok(column(batch, name)?.as_string::<i32>().clone())
-}
-
-pub fn binaries(batch: &RecordBatch, name: &str) -> Result<BinaryArray> {
-    Ok(column(batch, name)?.as_binary::<i32>().clone())
 }
 
 pub fn bools(batch: &RecordBatch, name: &str) -> Result<BooleanArray> {

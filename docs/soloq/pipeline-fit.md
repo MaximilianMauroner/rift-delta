@@ -522,7 +522,7 @@ done
 "$PY" -B "$BENCH/train_check.py" pipeline-placebo.json --compare-placebos "${reports[@]}"
 ```
 
-On the GPU runtime, use the saved full decision file with its actual held-out offsets. The following check compares the reconstructed summaries with all path cells in the original five-slot Coach model.
+On the GPU runtime, use the saved full decision file with its actual held-out offsets. A Coach fit now saves only the per-group files in `c3_decisions.parquet.shards`, so write the combined file first by calling `extract_native` with that run's tables and `oof_c2.parquet`, without `sharded`. The following check compares the reconstructed summaries with all path cells in the original five-slot Coach model.
 
 ```bash
 "$PY" -B -u "$BENCH/train_paths.py" --decisions coach-full1/c3_decisions.parquet \

@@ -1,42 +1,45 @@
 //! Streaming C3 decision extractor: a parity port of `rift_ml.choices.extract.extract`.
 //!
-//! `rift-ml-choices --lake DIR --catalog DIR --out FILE [--oof FILE] [--threads N] [--chunk N]`
+//! `rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]`
 //!
 //! `--catalog` is a `rift_ml.lake.catalog_export` directory. Frames and events are
-//! streamed as contiguous match groups; chunks of matches are extracted in parallel
-//! and written in `matches.parquet` order.
+//! streamed as contiguous match groups. Reading, extraction and shard encoding overlap
+//! on one pool, and rows are written in `matches.parquet` order. `--out` writes one file
+//! with every decision and `--shards-dir` one file per (role, kind, slot).
 
 mod c3_fit;
 mod catalog;
 mod cols;
 mod lake;
 mod output;
+mod pages;
 mod partition;
 mod paths;
 mod pcg;
 mod ratings;
 mod replay;
+mod shards;
 mod solve;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
 use arrow::array::RecordBatch;
-use rayon::prelude::*;
 
 use crate::catalog::Kit;
-use crate::lake::{EVENT_COLUMNS, FRAME_COLUMNS, Source};
+use crate::lake::Source;
 use crate::replay::{Decision, MatchInput};
+use crate::shards::{Key, ShardSet};
 
 struct Args {
     lake: PathBuf,
     catalog: PathBuf,
-    out: PathBuf,
+    out: Option<PathBuf>,
     shards_dir: Option<PathBuf>,
     oof: Option<PathBuf>,
     threads: usize,
@@ -44,7 +47,7 @@ struct Args {
 }
 
 fn usage() -> String {
-    "usage: rift-ml-choices --lake DIR --catalog DIR --out FILE [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]".to_string()
+    "usage: rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]".to_string()
 }
 
 fn parse_args() -> Result<Args> {
@@ -77,10 +80,13 @@ fn parse_args() -> Result<Args> {
             _ => bail!("unknown flag {flag}\n{}", usage()),
         }
     }
+    if out.is_none() && shards_dir.is_none() {
+        bail!("--out or --shards-dir is required\n{}", usage());
+    }
     Ok(Args {
         lake: lake.ok_or_else(|| anyhow!("--lake is required\n{}", usage()))?,
         catalog: catalog.ok_or_else(|| anyhow!("--catalog is required\n{}", usage()))?,
-        out: out.ok_or_else(|| anyhow!("--out is required\n{}", usage()))?,
+        out,
         shards_dir,
         oof,
         threads: threads.max(1),
@@ -337,133 +343,88 @@ fn main() -> Result<()> {
     );
 
     let frames_filter = args.oof.is_some().then(|| wanted.clone());
-    let window = args.threads;
+    let window = 2 * args.threads;
     let mut frames = lake::stream(
         Source {
             path: args.lake.join("frames.parquet"),
-            columns: FRAME_COLUMNS.to_vec(),
             wanted: frames_filter,
-            events: false,
         },
         pool.clone(),
         window,
-        lake::decode_frames,
+        lake::read_frames,
     )?;
     let mut events = lake::stream(
         Source {
             path: args.lake.join("events.parquet"),
-            columns: EVENT_COLUMNS.to_vec(),
             wanted: Some(wanted.clone()),
-            events: true,
         },
         pool.clone(),
         window,
-        lake::decode_events,
+        lake::read_events,
     )?;
 
-    let (tx, rx) = sync_channel::<Vec<RecordBatch>>(2);
-    let out_path = args.out.clone();
-    let writer = std::thread::spawn(move || -> Result<usize> {
-        let mut w = output::Writer::create(&out_path)?;
-        for batches in rx {
-            let t = Instant::now();
-            for b in &batches {
-                w.write(b)?;
-            }
-            lake::TIMING[5].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
-        }
-        let n = w.rows;
-        w.close()?;
-        Ok(n)
-    });
-
-    struct DirectShard {
-        file_name: String,
-        writer: output::Writer,
-        buf: Vec<Decision>,
-    }
-    let shards_dir = args.shards_dir.clone();
-    if let Some(ref sd) = shards_dir {
-        if sd.exists() {
-            std::fs::remove_dir_all(sd)?;
-        }
-        std::fs::create_dir_all(sd)?;
-    }
-    let mut direct_shards: HashMap<(Arc<str>, &'static str, i64), DirectShard> = HashMap::new();
-    let mut next_shard_id = 0usize;
-
-    let mut chunk: Vec<MatchInput> = Vec::with_capacity(args.chunk);
-    let mut done = 0usize;
-    let mut process = |chunk: Vec<MatchInput>| -> Result<()> {
-        let n = chunk.len();
-        let out: Vec<Vec<Decision>> = pool.install(|| {
-            chunk
-                .into_par_iter()
-                .map(|input| {
-                    let id = input.meta.id.clone();
-                    let kit = kits[&input.meta.patch].clone();
+    let (tx, writer) = match args.out.clone() {
+        Some(path) => {
+            let (tx, rx) = sync_channel::<Vec<RecordBatch>>(2);
+            let writer = std::thread::spawn(move || -> Result<usize> {
+                let mut w = output::Writer::create(&path)?;
+                for batches in rx {
                     let t = Instant::now();
-                    let out =
-                        replay::extract_match(input, &kit).with_context(|| format!("match {id}"));
-                    lake::TIMING[4].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
-                    out
-                })
-                .collect::<Result<_>>()
-        })?;
-        // Arrow conversion runs on the pool; the writer thread only encodes pages.
-        let pieces = split(out, args.threads);
-        let batches: Vec<RecordBatch> = pool.install(|| {
-            pieces
-                .par_iter()
-                .map(|rows| {
-                    let t = Instant::now();
-                    let b = output::batch(rows);
-                    lake::TIMING[6].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
-                    b
-                })
-                .collect::<Result<_>>()
-        })?;
-        tx.send(batches).map_err(|_| anyhow!("writer stopped"))?;
-        if let Some(ref sd) = shards_dir {
-            let mut any_full = false;
-            for rows in pieces {
-                for d in rows {
-                    let key = (Arc::clone(&d.role), d.kind, d.slot);
-                    let st = match direct_shards.entry(key) {
-                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                        std::collections::hash_map::Entry::Vacant(e) => {
-                            let fname = format!("part-{next_shard_id}.parquet");
-                            next_shard_id += 1;
-                            let w = output::Writer::create(&sd.join(&fname))?;
-                            e.insert(DirectShard {
-                                file_name: fname,
-                                writer: w,
-                                buf: Vec::with_capacity(16384),
-                            })
-                        }
-                    };
-                    st.buf.push(d);
-                    if st.buf.len() >= 16384 {
-                        any_full = true;
+                    for b in &batches {
+                        w.write(b)?;
                     }
+                    lake::TIMING[5].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
                 }
-            }
-            if any_full {
-                pool.install(|| -> Result<()> {
-                    direct_shards
-                        .par_iter_mut()
-                        .filter(|(_, st)| st.buf.len() >= 16384)
-                        .try_for_each(|(_, st)| -> Result<()> {
-                            let batch = output::batch(&st.buf)?;
-                            st.buf.clear();
-                            st.writer.write(&batch)?;
-                            Ok(())
-                        })
-                })?;
+                w.finish()
+            });
+            (Some(tx), Some(writer))
+        }
+        None => (None, None),
+    };
+    let mut shards = match &args.shards_dir {
+        Some(dir) => Some(ShardSet::create(dir, pool.clone())?),
+        None => None,
+    };
+
+    // The combined file's batches are cut from whole chunks. Shards allow smaller units.
+    let combined = tx.is_some();
+    let sharded = shards.is_some();
+    let unit_len = if combined {
+        args.chunk
+    } else {
+        args.chunk.div_ceil(8)
+    };
+    let kits = Arc::new(kits);
+    let threads = args.threads;
+    let spawn = |inputs: Vec<MatchInput>, ends_chunk: bool| -> Pending {
+        let matches = inputs.len();
+        let kits = kits.clone();
+        let (done, unit) = sync_channel(1);
+        pool.spawn(move || {
+            let _ = done.send(extract_unit(inputs, &kits, threads, combined, sharded));
+        });
+        Pending {
+            unit,
+            matches,
+            ends_chunk,
+        }
+    };
+    let mut done = 0usize;
+    let mut written = 0usize;
+    let mut settle = |matches: usize, ends_chunk: bool, unit: Unit| -> Result<()> {
+        written += unit.rows;
+        if let Some(tx) = &tx {
+            tx.send(unit.batches)
+                .map_err(|_| anyhow!("writer stopped"))?;
+        }
+        if let Some(shards) = &mut shards {
+            shards.push(unit.routed)?;
+            if ends_chunk {
+                shards.end_chunk()?;
             }
         }
-        done += n;
-        if done % (args.chunk * 40) < n {
+        done += matches;
+        if done % (args.chunk * 40) < matches {
             eprintln!(
                 "[c3] extracted {done} matches, {:.1}s",
                 started.elapsed().as_secs_f64()
@@ -472,10 +433,13 @@ fn main() -> Result<()> {
         Ok(())
     };
     let result = (|| -> Result<()> {
+        let last = wanted_matches.len();
+        let mut pending: VecDeque<Pending> = VecDeque::new();
+        let mut unit: Vec<MatchInput> = Vec::with_capacity(unit_len);
         for (k, m) in wanted_matches.iter().enumerate() {
             let f = frames.take(&m.id, k, &position)?;
             let e = events.take(&m.id, k, &position)?;
-            chunk.push(MatchInput {
+            unit.push(MatchInput {
                 meta: m.clone(),
                 frames: f,
                 events: e,
@@ -485,75 +449,107 @@ fn main() -> Result<()> {
                     .and_then(|o| o.remove(&*m.id))
                     .unwrap_or_default(),
             });
-            if chunk.len() >= args.chunk {
-                process(std::mem::take(&mut chunk))?;
+            let ends_chunk = (k + 1) % args.chunk == 0 || k + 1 == last;
+            if unit.len() < unit_len && !ends_chunk {
+                continue;
+            }
+            pending.push_back(spawn(std::mem::take(&mut unit), ends_chunk));
+            // Settle whatever is ready, and wait only when the window is full.
+            while let Some(p) = pending.front() {
+                let unit = if pending.len() >= window {
+                    p.unit.recv().map_err(|_| anyhow!("extraction stopped"))?
+                } else {
+                    match p.unit.try_recv() {
+                        Ok(unit) => unit,
+                        Err(_) => break,
+                    }
+                };
+                settle(p.matches, p.ends_chunk, unit?)?;
+                pending.pop_front();
             }
         }
-        if !chunk.is_empty() {
-            process(std::mem::take(&mut chunk))?;
+        for p in pending {
+            let unit = p.unit.recv().map_err(|_| anyhow!("extraction stopped"))?;
+            settle(p.matches, p.ends_chunk, unit?)?;
         }
-        let last = wanted_matches.len();
         frames.take("", last, &position)?;
         events.take("", last, &position)?;
         Ok(())
     })();
     drop(tx);
-    let written = writer.join().map_err(|_| anyhow!("writer panicked"))?;
-    let written = written?;
-    result?;
-    if let Some(ref sd) = shards_dir {
-        type ShardKey = (Arc<str>, &'static str, i64);
-        let all_shards: Vec<(ShardKey, DirectShard)> = direct_shards.into_iter().collect();
-        type ShardClosed = (ShardKey, String, usize);
-        let closed: Result<Vec<ShardClosed>> = pool.install(|| {
-            all_shards
-                .into_par_iter()
-                .map(|(k, mut st)| {
-                    if !st.buf.is_empty() {
-                        let batch = output::batch(&st.buf)?;
-                        st.buf.clear();
-                        st.writer.write(&batch)?;
-                    }
-                    let rows = st.writer.rows;
-                    st.writer.close()?;
-                    Ok((k, st.file_name, rows))
-                })
-                .collect()
-        });
-        let mut closed = closed?;
-        closed.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut manifest_entries = Vec::new();
-        for ((role, kind, slot), file_name, rows) in closed {
-            manifest_entries.push(serde_json::json!({
-                "role": role.as_ref(),
-                "kind": kind,
-                "slot": slot,
-                "file": file_name,
-                "rows": rows,
-            }));
+    if let Some(writer) = writer {
+        let rows = writer.join().map_err(|_| anyhow!("writer panicked"))??;
+        if result.is_ok() && rows != written {
+            bail!("combined file holds {rows} of {written} decisions");
         }
-        std::fs::write(
-            sd.join("manifest.json"),
-            serde_json::to_vec(&manifest_entries)?,
-        )?;
-        std::fs::write(
-            sd.join("meta.json"),
-            serde_json::to_vec(&serde_json::json!({"sourceRows": written}))?,
-        )?;
+    }
+    result?;
+    if let Some(shards) = shards {
+        shards.finish(written)?;
     }
     let secs: Vec<String> = lake::TIMING
         .iter()
         .map(|t| format!("{:.1}", t.load(Relaxed) as f64 / 1e9))
         .collect();
     eprintln!(
-        "[c3] cpu seconds: events parquet {}, frames parquet {}, event decode {}, frame decode {}, extract {}, write {}, arrow {}",
-        secs[0], secs[1], secs[2], secs[3], secs[4], secs[5], secs[6]
+        "[c3] cpu seconds: events parquet {}, frames parquet {}, event decode {}, frame decode {}, extract {}, write {}, arrow {}, shard write {}",
+        secs[0], secs[1], secs[2], secs[3], secs[4], secs[5], secs[6], secs[7]
     );
     eprintln!(
         "[c3] wrote {written} decisions from {} matches to {} in {:.1}s",
         wanted_matches.len(),
-        args.out.display(),
+        args.out.or(args.shards_dir).unwrap_or_default().display(),
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// Extracted decisions for consecutive matches, ready to write.
+struct Unit {
+    rows: usize,
+    batches: Vec<RecordBatch>,
+    routed: Vec<(Key, Vec<Decision>)>,
+}
+
+struct Pending {
+    unit: Receiver<Result<Unit>>,
+    matches: usize,
+    /// Shards may only be encoded at chunk ends, whatever the unit size.
+    ends_chunk: bool,
+}
+
+fn extract_unit(
+    inputs: Vec<MatchInput>,
+    kits: &HashMap<Arc<str>, Arc<Kit>>,
+    threads: usize,
+    combined: bool,
+    sharded: bool,
+) -> Result<Unit> {
+    let mut out = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let id = input.meta.id.clone();
+        let kit = &kits[&input.meta.patch];
+        let t = Instant::now();
+        out.push(replay::extract_match(input, kit).with_context(|| format!("match {id}"))?);
+        lake::TIMING[4].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+    }
+    let rows = out.iter().map(Vec::len).sum();
+    let mut batches = Vec::new();
+    if combined {
+        out = split(out, threads);
+        let t = Instant::now();
+        for piece in &out {
+            batches.push(output::batch(&piece.iter().collect::<Vec<_>>())?);
+        }
+        lake::TIMING[6].fetch_add(t.elapsed().as_nanos() as u64, Relaxed);
+    }
+    Ok(Unit {
+        rows,
+        batches,
+        routed: if sharded {
+            shards::route(out)
+        } else {
+            Vec::new()
+        },
+    })
 }
