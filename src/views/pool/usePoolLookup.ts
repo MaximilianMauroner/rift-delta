@@ -33,7 +33,6 @@ export function usePoolLookup() {
     controller.current = current
     setState({ status: 'running', progress: null })
     let loaded: PersonalHistory | undefined
-    let finished = false
     try {
       const response = await fetch(LOOKUP_URL, {
         method: 'POST',
@@ -54,17 +53,18 @@ export function usePoolLookup() {
       let buffer = ''
       for (;;) {
         const { value, done } = await reader.read()
-        if (done) break
-        buffer += value
+        if (current.signal.aborted) return undefined
+        buffer += value ?? ''
         const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
+        if (!done) buffer = lines.pop() ?? ''
         for (const line of lines) {
           if (!line.trim()) continue
           const event = JSON.parse(line) as PoolLookupEvent
-          if (current.signal.aborted) return undefined
-          finished ||= event.type !== 'progress'
-          if (event.type === 'progress') setState({ status: 'running', progress: event })
-          else if (event.type === 'result') {
+          if (event.type === 'progress') {
+            setState({ status: 'running', progress: event })
+            continue
+          }
+          if (event.type === 'result') {
             const { account } = event.history
             const draft = readDraft()
             remember('pool.draft', {
@@ -78,10 +78,12 @@ export function usePoolLookup() {
             setState({ status: 'ready', history: event.history, saved })
             onLoaded?.(event.history)
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
+          void reader.cancel().catch(() => {})
+          return loaded
         }
+        // A dropped connection can end the stream cleanly before its last line.
+        if (done) throw new Error('The lookup stopped before it finished. Try again.')
       }
-      // A dropped connection can end the stream cleanly before its last line.
-      if (!finished && !current.signal.aborted) throw new Error('The lookup stopped before it finished. Try again.')
     } catch (error) {
       if (current.signal.aborted) return undefined
       setState({ status: 'error', message: error instanceof Error ? error.message : 'Lookup failed.' })

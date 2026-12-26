@@ -24,7 +24,7 @@ import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
 import { counted } from '../pool/count'
-import { activeHistory, addChampion, carryFlexPool, GAME_COUNTS, readDraft, readHistory, remember, removeChampion, type PoolDraft } from '../pool/storage'
+import { activeHistory, addChampion, carryFlexPool, GAME_COUNTS, readDraft, readHistory, removeChampion, type PoolDraft } from '../pool/storage'
 import { usePoolEdits } from '../pool/usePoolEdits'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
@@ -208,7 +208,7 @@ function AccountBar({
 }) {
   const [editing, setEditing] = useState(false)
   const savedDraft = readDraft()
-  // A failed lookup unlinks the account but keeps its saved games, so Cancel can go back to them.
+  // Another account typed in My pool unlinks this one but keeps its saved games, so Cancel can go back to them.
   const saved = history ?? readHistory()
   const [riotId, setRiotId] = useState(() => (history ? formatRiotId(history.account) : savedDraft?.riotId ?? ''))
   const [platform, setPlatform] = useState<Platform | ''>(() => history?.account.platform ?? savedDraft?.platform ?? '')
@@ -228,7 +228,6 @@ function AccountBar({
   }, [showForm])
 
   async function runLookup(input: PoolDraft) {
-    remember('pool.draft', input)
     const loaded = await onLookup(input)
     if (loaded) {
       setRiotId(formatRiotId(loaded.account))
@@ -433,7 +432,7 @@ function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps &
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
-              {row === best && pool !== best && <Badge>Outside pool</Badge>}
+              {row === best && !board.pool.some(entry => entry.championId === row.championId) && <Badge>Outside pool</Badge>}
             </div>
           </> : <p className="text-muted">{best ? noPoolPick(board, linked) : 'No eligible pick remains.'}</p>}
         </section>)}

@@ -197,3 +197,23 @@ test('core pins take priority over model picks and exhausted slots stay empty', 
   assert.deepEqual(plan({ core1: 'Trinity Force', core2: 'Trinity Force' }), ['Trinity Force', undefined, 'Black Cleaver'])
   assert.deepEqual(plan({ core2: 'Black Cleaver' }, []), ['Trinity Force', 'Black Cleaver', undefined])
 })
+
+test('a rune page compared with its own other order makes no claim, not even about its shards', () => {
+  const evidence = { adjustedPp: 4, interval90Pp: [2, 6] }
+  const page = '8005 + 8009 + 9104 + 8014 + 8473 + 8451', reversed = '8005 + 8009 + 9104 + 8014 + 8451 + 8473'
+  for (const confidence of ['Strong', 'Toss-up']) {
+    const picks = readRecommendations({ recommendations: [
+      { slot: 'runes', option: page, mostPlayed: reversed, confidence, ...evidence },
+      { slot: 'shards', option: '5005 + 5008 + 5001', confidence, ...evidence },
+    ] })
+    const runes = planBuild({ remote: () => picks, fallback: [], threat: () => '', pins: {} }).find(row => row.slot === 'runes')?.pick
+    assert.ok(runes)
+    assert.equal(evidenceLabel(runes), 'Descriptive')
+    assert.equal(runes.reason, undefined)
+  }
+})
+
+test('a pin that another core slot already took is not returned as a pin', () => {
+  const rows = planBuild({ remote: () => [], fallback: [], threat: () => '', pins: { core1: 'Trinity Force', core2: 'Trinity Force' } })
+  assert.deepEqual(rows.filter(row => row.slot.startsWith('core')).map(row => row.pin), ['Trinity Force', undefined, undefined])
+})

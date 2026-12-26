@@ -309,6 +309,12 @@ test('primaryRoleOf and forRole isolate Solo games by role with recency stats', 
     assert.equal(pool.save([]), true)
     assert.deepEqual(profilePool(history).champions(), [])
     assert.deepEqual(profilePool(history).forRole('BOTTOM'), { pool: [], personalMatches: undefined })
+    // Champions not played in the role have no record there, before and after they are saved.
+    const chosen = [266, 202].map(championId => ({ championId, pinned: false }))
+    const unplayed = [266, 202].map(championId => ({ championId, games: 0, wins: 0 }))
+    assert.deepEqual(pool.forRole('MIDDLE', chosen).pool, unplayed)
+    assert.equal(pool.save(chosen), true)
+    assert.deepEqual(profilePool(history).forRole('MIDDLE').pool, unplayed)
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')
