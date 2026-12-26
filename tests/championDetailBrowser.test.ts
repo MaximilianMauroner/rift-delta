@@ -251,7 +251,16 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await saved.getByRole('listitem').count(), 0)
     assert.equal(lookups, 0)
 
-    // Allow just the explicit lookup. A reload must restore both the canonical
+    // A clean EOF after progress must allow a retry. The retry ends without a newline.
+    await page.route(lookupUrl, route => {
+      lookups++
+      return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'progress', stage: 'account' }) + '\n' })
+    }, { times: 1 })
+    await id.fill('player#euw')
+    await page.getByRole('button', { name: 'Load games', exact: true }).click()
+    await page.locator('.pool-callout[role="alert"]').waitFor()
+
+    // Allow just the explicit retry. A reload must restore both the canonical
     // account and its actual results while the endpoint is blocked.
     const now = new Date().toISOString()
     const history = {
@@ -262,7 +271,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     }
     await page.route(lookupUrl, route => {
       lookups++
-      return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', history }) + '\n' })
+      return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', history }) })
     }, { times: 1 })
     await id.fill('player#euw')
     await page.getByRole('button', { name: 'Load games', exact: true }).click()
@@ -310,7 +319,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     compared = false
     await page.goto(url)
     await order.getByText('No fair comparison between these orders yet, patches 16.22–16.23.').waitFor()
-    assert.equal(lookups, 1)
+    assert.equal(lookups, 2)
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

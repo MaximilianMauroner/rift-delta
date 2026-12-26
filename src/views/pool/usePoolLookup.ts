@@ -53,16 +53,18 @@ export function usePoolLookup() {
       let buffer = ''
       for (;;) {
         const { value, done } = await reader.read()
-        if (done) break
-        buffer += value
+        if (current.signal.aborted) return undefined
+        buffer += value ?? ''
         const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
+        if (!done) buffer = lines.pop() ?? ''
         for (const line of lines) {
           if (!line.trim()) continue
           const event = JSON.parse(line) as PoolLookupEvent
-          if (current.signal.aborted) return undefined
-          if (event.type === 'progress') setState({ status: 'running', progress: event })
-          else if (event.type === 'result') {
+          if (event.type === 'progress') {
+            setState({ status: 'running', progress: event })
+            continue
+          }
+          if (event.type === 'result') {
             const { account } = event.history
             const draft = readDraft()
             remember('pool.draft', {
@@ -75,7 +77,10 @@ export function usePoolLookup() {
             loaded = event.history
             setState({ status: 'ready', history: event.history, saved })
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
+          void reader.cancel().catch(() => {})
+          return loaded
         }
+        if (done) throw new Error('The lookup stopped before it finished. Try again.')
       }
     } catch (error) {
       if (current.signal.aborted) return undefined

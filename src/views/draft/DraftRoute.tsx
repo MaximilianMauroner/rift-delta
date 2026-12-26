@@ -23,7 +23,7 @@ import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
-import { activeHistory, readDraft, remember, type PoolDraft } from '../pool/storage'
+import { activeHistory, readDraft, type PoolDraft } from '../pool/storage'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
@@ -38,17 +38,17 @@ export function DraftRoute() {
   const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
   const [saved, setSaved] = useState(true)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  function freshBoard(pool: DraftBoardState['pool'], role = profile.primaryRole ?? 'MIDDLE') {
+  function freshBoard(pool: DraftBoardState['pool'], role: DraftBoardState['role'], personalMatches: DraftBoardState['personalMatches']) {
     return {
       ...emptyBoard(pool),
       role,
-      personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined,
+      personalMatches,
     }
   }
   const [board, setBoard] = useState<DraftBoardState>(() => {
     const initialRole = profile.primaryRole ?? 'MIDDLE'
     const initialPool = linkedHistory ? profile.rolePool(initialRole) : profile.pool
-    return freshBoard(initialPool, initialRole)
+    return freshBoard(initialPool, initialRole, profile.matchesForRole(initialRole, initialPool))
   })
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
@@ -67,7 +67,7 @@ export function DraftRoute() {
     setUndo(undefined)
     if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
       const rolePool = profile.rolePool(patch.role)
-      setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.personalMatches })
+      setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.matchesForRole(patch.role, rolePool) })
       return
     }
     setBoard({ ...board, ...patch })
@@ -77,7 +77,7 @@ export function DraftRoute() {
       ? board.pool.filter(p => p.championId !== championId)
       : [...board.pool, profile.roleEntry(board.role, championId)]
     setSaved(linkedHistory ? profile.saveForRole(board.role, pool) : profile.save(pool))
-    update({ pool, personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined })
+    update({ pool, personalMatches: pool.length ? profile.personalMatches : undefined })
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
@@ -95,7 +95,7 @@ export function DraftRoute() {
       ...current,
       ...chooseRole(current, current.side, current.pickSlot - 1, nextRole),
       pool: nextPool,
-      personalMatches: nextProfile.personalMatches,
+      personalMatches: nextProfile.matchesForRole(nextRole, nextPool),
     }))
     return loaded
   }
@@ -122,7 +122,7 @@ export function DraftRoute() {
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
           ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button size="sm" variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
+          : <Button size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role, board.personalMatches)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
@@ -194,7 +194,6 @@ function AccountBar({
   const showForm = !history || editing || state.status === 'error'
 
   async function runLookup(input: PoolDraft) {
-    remember('pool.draft', input)
     const loaded = await onLookup(input)
     if (loaded) {
       setRiotId(formatRiotId(loaded.account))
@@ -364,7 +363,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
-              {row === best && pool !== best && <Badge>Outside pool</Badge>}
+              {row === best && !board.pool.some(entry => entry.championId === row.championId) && <Badge>Outside pool</Badge>}
             </div>
           </> : <p className="text-muted">{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}
