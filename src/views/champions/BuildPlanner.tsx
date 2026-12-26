@@ -12,7 +12,7 @@ import { focusIfLost, headingIn } from './useChampionFocus'
 import type { Selection, useSetup } from './setup'
 import { resolveSetupAsset, type SetupAssetKind } from '../../browser/branding/coachIcons'
 import {
-  buildRequest, readRecommendations, emptyContext, evaluateBuilds, evidenceLabel, gameSlots, helpsAgainst, localThreat, planBuild, pregameOnly, pregameSlots, setupChoices, slotLabels, threats,
+  buildRequest, canPin, readRecommendations, emptyContext, evaluateBuilds, evidenceLabel, gameSlots, helpsAgainst, localThreat, planBuild, pregameOnly, pregameSlots, setupChoices, slotLabels, threats,
   type Context, type Recommendation, type Slot,
 } from './builds'
 
@@ -85,7 +85,7 @@ function Evidence({ pick }: { pick: Recommendation }) {
   return <>
     {confidence !== 'Descriptive' && <>
       <span className="build-confidence" data-level={confidence}>{confidence}</span>
-      <small>Adjusted ΔWR {formatSignedPp(pick.adjustedPp! / 100)} · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {formatSignedPpInterval(interval ? [interval[0] / 100, interval[1] / 100] : null)}</small>
+      {confidence !== 'Toss-up' && <small>Adjusted ΔWR {formatSignedPp(pick.adjustedPp! / 100)} · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {formatSignedPpInterval(interval ? [interval[0] / 100, interval[1] / 100] : null)}</small>}
       <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatCount(Math.round(pick.effectiveGames), 'effective game')}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
       {confidence === 'Toss-up' && <small>Popular options are statistically indistinguishable within 3 pp</small>}
@@ -210,7 +210,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
       })}
       <Select aria-label={'Pin ' + slotLabels[slot]} value={pinned ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
         <option value="">{pinned ? 'Back to auto' : 'All options'}</option>
-        {names.map(name => <option key={name}>{name}</option>)}
+        {names.map(name => <option key={name} disabled={!canPin(slot, name, pins)}>{name}</option>)}
       </Select>
     </div>
   }
@@ -257,7 +257,7 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
         {path && <div className="build-path" data-slot-kind="builds"><span className="build-step">{slotLabels.builds}</span>{choice(path)}{others(path)}</div>}
       </section>
       <p className="setup-context" role="status">{loading ? 'Checking for model estimates…' : estimated
-        ? 'Tagged picks show the adjusted difference from the most played choice. Other picks are the most played.'
+        ? 'Adjusted differences compare picks with the most played choice. Toss-ups have no clear winner.'
         : 'Picks are the most played, not proven best. A fed enemy brings in popular items that counter it.'} Percentages are shares of games.</p>
       {failure}
     </>}

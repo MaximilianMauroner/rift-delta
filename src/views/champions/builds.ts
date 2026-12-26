@@ -39,7 +39,7 @@ const recommendation = z.object({
   analogs: z.array(z.string()).optional(), reason: z.string().optional(),
   includesUnfinished: z.boolean().optional(), firstDifference: z.int().positive().optional(),
 })
-export type Recommendation = z.infer<typeof recommendation> & { interval95Pp?: [number, number] }
+export type Recommendation = z.infer<typeof recommendation> & { interval95Pp?: [number, number]; pageShards?: string }
 const responseSchema = z.object({ recommendations: z.array(recommendation) })
 
 export function evaluateBuilds(body: string, signal: AbortSignal) {
@@ -54,6 +54,7 @@ export function evaluateBuilds(body: string, signal: AbortSignal) {
 
 export function evidenceLabel(pick: Recommendation) {
   if (pick.slot === 'builds' && (!pick.includesUnfinished || !pick.firstDifference)) return 'Descriptive'
+  if (pick.confidence === 'Toss-up') return 'Toss-up'
   if (pick.adjustedPp == null || !(pick.interval90Pp || pick.interval95Pp)) return 'Descriptive'
   if (pick.confidence === 'Transferred' && !pick.analogs?.length) return 'Descriptive'
   return pick.confidence
@@ -130,6 +131,10 @@ export function localAlternative(slot: Slot, choices: string[], threat: string):
 }
 
 const CORE: readonly Slot[] = ['core1', 'core2', 'core3']
+export function canPin(slot: Slot, name: string, pins: Partial<Record<Slot, string>>) {
+  return !CORE.includes(slot) || !CORE.some(other => other !== slot && pins[other] === name)
+}
+
 type PlanInput = {
   published?: ReturnType<typeof setupChoices>
   /** Model picks for this game, by phase. */
@@ -153,12 +158,12 @@ export function planBuild({ published, remote, fallback, threat, pins }: PlanInp
       const key = runePageKey(name.split(' + '))
       return options.find(option => runePageKey(option.name.split(' + ')) === key)?.name ?? key
     }
-    const same = (row?: Recommendation) => {
+    const same = (row?: Recommendation): Recommendation | undefined => {
       if (!row) return
       const option = listed(row.option), mostPlayed = row.mostPlayed && listed(row.mostPlayed)
-      // Two orders of one page: the estimate would be a gain of the page over itself.
+      // Two orders of one page: any comparison would be of the page with itself.
       return row.option !== row.mostPlayed && option === mostPlayed
-        ? { ...row, option, mostPlayed, adjustedPp: undefined, interval90Pp: undefined, interval95Pp: undefined }
+        ? { ...row, option, mostPlayed, confidence: 'Descriptive', adjustedPp: undefined, interval90Pp: undefined, interval95Pp: undefined, pageShards: undefined, reason: row.pageShards ? undefined : row.reason }
         : { ...row, option, mostPlayed }
     }
     const model = same(remote(slot).find(row => row.slot === slot))
@@ -166,20 +171,31 @@ export function planBuild({ published, remote, fallback, threat, pins }: PlanInp
     const pin = pins[slot] && listed(pins[slot])
     return { slot, options, model, base, pin, popular: options[0]?.name ?? model?.mostPlayed ?? base?.mostPlayed }
   })
+  // Reserve pins first, then model and published choices, before filling gaps locally.
   const taken = new Map<Slot, string>()
-  for (const { slot, model, base, pin } of found) {
-    const fixed = pin ?? model?.option ?? base?.option
-    if (fixed && CORE.includes(slot)) taken.set(slot, fixed)
+  const reserve = (slot: Slot, name?: string) => {
+    if (CORE.includes(slot) && name && !taken.has(slot) && ![...taken.values()].includes(name)) taken.set(slot, name)
   }
-  return found.map(({ slot, options, model, base, pin, popular }) => {
+  for (const { slot, pin } of found) reserve(slot, pin)
+  for (const { slot, model } of found) reserve(slot, model?.option)
+  for (const { slot, base } of found) reserve(slot, base?.option)
+  const rows = found.map(({ slot, options, model, base, pin: asked, popular }) => {
     const elsewhere = [...taken].filter(([other]) => CORE.includes(slot) && other !== slot).map(([, name]) => name)
     const open = options.filter(option => !elsewhere.includes(option.name))
-    const pick = model ?? base ?? localAlternative(slot, open.map(option => option.name), threat(slot))
-    const auto = pick?.option ?? open[0]?.name ?? popular
+    const pick = [model, base].find(row => row && !elsewhere.includes(row.option))
+      ?? localAlternative(slot, open.map(option => option.name), threat(slot))
+    const auto = pick?.option ?? open[0]?.name ?? (popular && !elsewhere.includes(popular) ? popular : undefined)
+    const pin = CORE.includes(slot) && asked !== taken.get(slot) ? undefined : asked
     const chosen = pin ?? auto
-    if (chosen && CORE.includes(slot)) taken.set(slot, chosen)
+    reserve(slot, chosen)
     return { slot, options, open, popular, pick, auto, pin, chosen }
   })
+  const runes = rows.find(row => row.slot === 'runes')
+  const shards = rows.find(row => row.slot === 'shards')
+  if (runes?.pick?.pageShards && (runes.chosen !== runes.pick.option || shards?.chosen !== runes.pick.pageShards)) {
+    runes.pick = undefined
+  }
+  return rows
 }
 
 /** What a defensive or tank-killing item helps against, read from its own stats. */
@@ -257,7 +273,20 @@ function readable(slot: Slot, option?: string) {
 }
 
 export function readRecommendations(raw: unknown, catalog?: Catalog): Recommendation[] {
-  return readRecommendationRows(raw, catalog).map(pick => ({ ...pick, option: readable(pick.slot, pick.option) ?? pick.option, mostPlayed: readable(pick.slot, pick.mostPlayed) }))
+  const rows = readRecommendationRows(raw, catalog).map(pick => ({
+    ...pick, option: readable(pick.slot, pick.option) ?? pick.option, mostPlayed: readable(pick.slot, pick.mostPlayed),
+  }))
+  // The serving response splits a single nine-choice estimate across two rows.
+  const shards = rows.find(row => row.slot === 'shards')
+  return rows.map((pick): Recommendation => {
+    if (pick.slot === 'shards') return { ...pick, confidence: 'Descriptive', adjustedPp: undefined, interval90Pp: undefined }
+    if (pick.confidence === 'Toss-up') return { ...pick, adjustedPp: undefined, interval90Pp: undefined }
+    if (pick.slot === 'runes' && pick.adjustedPp != null) {
+      if (pick.option.split(' + ').length !== 6 || shards?.option.split(' + ').length !== 3) return { ...pick, adjustedPp: undefined, interval90Pp: undefined }
+      return { ...pick, pageShards: shards.option, reason: 'Estimate includes the complete rune page and all three shards.' }
+    }
+    return pick
+  })
 }
 
 function readRecommendationRows(raw: unknown, catalog?: Catalog): Recommendation[] {
