@@ -105,10 +105,12 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     // A champion taken out of the pool again keeps its place, and so does focus.
     await page.getByRole('button', { name: /Edit pool/ }).click()
     const last = sheet.locator('button[aria-pressed]').last()
-    const name = await last.innerText()
+    // Letters stand in for an icon that could not load, so only the lines after them count.
+    const label = async () => (await last.innerText()).split('\n').slice(-2).join(' ')
+    const name = await label()
     for (const pressed of ['true', 'false']) {
       await last.press('Enter')
-      assert.equal(await last.innerText(), name, 'the list keeps its order while it is open')
+      assert.equal(await label(), name, 'the list keeps its order while it is open')
       assert.equal(await last.getAttribute('aria-pressed'), pressed)
       assert.ok(await last.evaluate(node => {
         const { top, bottom } = node.getBoundingClientRect()
