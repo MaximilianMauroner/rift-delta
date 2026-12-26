@@ -359,9 +359,18 @@ function compatibleGameIdentities(left: MatchRecord, right: MatchRecord) {
     || left.sourceGameId === right.sourceGameId
 }
 
+// Providers can record different game-start moments, even when the exact scoreboard agrees.
+const CLOCK_TOLERANCE_MS = 5 * 60_000
+// Remakes and corrections move a start further. The same slot with the same kills and gold is still one game.
+const EXACT_GAME_CLOCK_TOLERANCE_MS = 60 * 60_000
+
 function uniqueLeaguepediaGameLinks(oracleMatches: MatchRecord[], leaguepediaMatches: MatchRecord[]) {
   const links = new Map<MatchRecord, MatchRecord>()
-  for (const keyFor of [matchStatOutcomeKey, declaredGameSlotKey]) {
+  for (const { keyFor, clockTolerance } of [
+    { keyFor: matchStatOutcomeKey, clockTolerance: CLOCK_TOLERANCE_MS },
+    { keyFor: declaredGameSlotKey, clockTolerance: CLOCK_TOLERANCE_MS },
+    { keyFor: exactGameSlotKey, clockTolerance: EXACT_GAME_CLOCK_TOLERANCE_MS },
+  ]) {
     const reservedIdentities = new Set([...links.values()].map((match) => match.sourceGameId ?? match.id))
     const oracleByKey = new Map<string, MatchRecord[]>()
     const leaguepediaByKey = new Map<string, MatchRecord[]>()
@@ -378,14 +387,14 @@ function uniqueLeaguepediaGameLinks(oracleMatches: MatchRecord[], leaguepediaMat
     }
     const proposed = new Map<MatchRecord, MatchRecord>()
     for (const [key, oracleCandidates] of oracleByKey) for (const match of oracleCandidates) {
-      const candidates = (leaguepediaByKey.get(key) ?? []).filter((candidate) => gameTimesCompatible(match, candidate))
+      const candidates = (leaguepediaByKey.get(key) ?? []).filter((candidate) => gameTimesCompatible(match, candidate, clockTolerance))
       const identities = new Set(candidates.map((candidate) => candidate.sourceGameId ?? candidate.id))
       if (identities.size !== 1) continue
       const duplicate = candidates[0]
       const identityRows = (leaguepediaByKey.get(key) ?? []).filter((candidate) =>
         (candidate.sourceGameId ?? candidate.id) === (duplicate.sourceGameId ?? duplicate.id))
       const reverseCandidates = oracleCandidates.filter((candidate) =>
-        identityRows.some((row) => gameTimesCompatible(candidate, row)))
+        identityRows.some((row) => gameTimesCompatible(candidate, row, clockTolerance)))
       if (reverseCandidates.length === 1 && reverseCandidates[0] === match) proposed.set(match, duplicate)
     }
     const linksPerIdentity = new Map<string, number>()
@@ -407,14 +416,18 @@ function declaredGameSlotKey(match: MatchRecord) {
   return `${matchOutcomeKey(match)}::${league}::${match.season}::${gameNumber}`
 }
 
-function gameTimesCompatible(left: MatchRecord, right: MatchRecord) {
+function exactGameSlotKey(match: MatchRecord) {
+  const slot = declaredGameSlotKey(match)
+  return slot && !isResultOnlyGapFill(match) ? `${slot}::${matchStatOutcomeKey(match)}` : undefined
+}
+
+function gameTimesCompatible(left: MatchRecord, right: MatchRecord, clockTolerance: number) {
   if ((isResultOnlyGapFill(left) || isResultOnlyGapFill(right))
     && (!left.datetimeUtc || !right.datetimeUtc || !Number.isFinite(left.gameLengthSeconds)
       || (left.gameLengthSeconds ?? 0) <= 0 || left.gameLengthSeconds !== right.gameLengthSeconds)) return false
   if (left.datetimeUtc && right.datetimeUtc) {
-    // Providers can record different game-start moments, even when the exact scoreboard agrees.
     const difference = Math.abs(Date.parse(left.datetimeUtc) - Date.parse(right.datetimeUtc))
-    if (!Number.isFinite(difference) || difference > 5 * 60_000) return false
+    if (!Number.isFinite(difference) || difference > clockTolerance) return false
   }
   return left.gameLengthSeconds === undefined || right.gameLengthSeconds === undefined || left.gameLengthSeconds === right.gameLengthSeconds
 }
@@ -453,7 +466,9 @@ function mergeFormatProvenance(retainedMatch: MatchRecord, duplicateMatch: Match
   const retainedRank = retainedMatch.bestOfBasis ? basisRank[retainedMatch.bestOfBasis] : 1
   const duplicateRank = duplicateMatch.bestOfBasis ? basisRank[duplicateMatch.bestOfBasis] : 1
   if (duplicateRank < retainedRank) return
-  if (duplicateRank === retainedRank && duplicateMatch.bestOf <= retainedMatch.bestOf) return
+  // Oracle only flags playoffs, so a named group stage is the better guess when neither source states a format.
+  const namesGroupStage = retainedRank === 0 && retainedMatch.phase === 'Playoffs' && duplicateMatch.phase === 'Group Stage'
+  if (duplicateRank === retainedRank && !namesGroupStage && duplicateMatch.bestOf <= retainedMatch.bestOf) return
   retainedMatch.bestOf = duplicateMatch.bestOf
   retainedMatch.bestOfBasis = duplicateMatch.bestOfBasis
 }

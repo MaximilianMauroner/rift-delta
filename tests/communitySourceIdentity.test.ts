@@ -334,6 +334,39 @@ test('distinct explicit series IDs keep rematches and seasons separate', () => {
   assert.ok(series.every((item) => item.games.length === 3 && item.winsA === 0 && item.winsB === 3))
 })
 
+test('an exact scoreboard in the same slot links games whose start times disagree by up to an hour', () => {
+  for (const [datetimeUtc, linked] of [
+    ['2026-01-15T09:43:47Z', true], ['2026-01-15T08:20:00Z', true], ['2026-01-15T09:56:48Z', false],
+  ] as const) {
+    const sources = importedSources()
+    sources.leaguepediaMatches[1].datetimeUtc = datetimeUtc
+    const merged = mergeCommunityMatchSources(sources)
+    assert.equal(merged.find((match) => match.gameNumber === 2)?.sourceMatchId,
+      linked ? leaguepediaGames[1].id : undefined, datetimeUtc)
+    assert.deepEqual(resolveCanonicalSeries(merged).map((series) => series.games.length), linked ? [2] : [1, 1], datetimeUtc)
+  }
+  const revised = importedSources(oracleCsv.replace('57965', '57966'))
+  revised.leaguepediaMatches[1].datetimeUtc = '2026-01-15T09:43:47Z'
+  assert.equal(mergeCommunityMatchSources(revised)
+    .find((match) => match.sourceGameId === 'LOLTMNT03_336246')?.sourceMatchId, undefined)
+})
+
+test('a named group stage replaces the best-of-five guess from a bare playoffs flag', () => {
+  for (const [stage, wins, format, state] of [
+    ['Group Stage', 1, 1, 'completed'], ['Group Stage', 2, 3, 'completed'], ['Semifinals', 1, 5, 'ongoing'],
+  ] as const) {
+    const csv = oracleCsv.split('\n').slice(0, wins === 1 ? 3 : 5).join('\n').replaceAll(',LCK,Cup,0,', ',EWC,,1,')
+    const merged = mergeCommunityMatchSources({
+      oracleMatches: importOraclesElixirCsv(csv).matches,
+      leaguepediaMatches: importLeaguepediaSnapshot({ matches: leaguepediaGames.slice(0, wins).map((game, index) => ({
+        ...game, id: `Esports World Cup 2026_${stage}_1_${index + 1}`, event: 'Esports World Cup 2026',
+      })) }).matches,
+    })
+    const [series] = resolveCanonicalSeries(merged)
+    assert.deepEqual([series.format, series.state], [format, state], `${stage} ${wins}`)
+  }
+})
+
 test('games without source IDs retain fallback date grouping', () => {
   const games = midnightSweep('2026-10-15', '2026-10-16')
     .map((match) => ({ ...match, sourceMatchId: undefined, sourceGameId: undefined }))
