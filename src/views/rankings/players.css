@@ -10,7 +10,7 @@
    line above), so the list starts right under them. */
 .r8-player-discovery { flex-wrap: wrap; width: fit-content; }
 .r8-player-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
+.r8-player-profile-picker { display: grid; justify-items: start; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-filters > button { margin-left: auto; }
 .r8-player-layout { display: grid; min-width: 0; align-items: start; gap: 16px; }
 .r8-player-list { min-width: 0; }

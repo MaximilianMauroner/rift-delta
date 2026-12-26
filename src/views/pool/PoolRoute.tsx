@@ -1,6 +1,7 @@
 import { AlertTriangle, Info, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
 import { type FormEvent, useState } from 'react'
+import { focusAfterRemoval } from '../../browser/focus'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
 import { DataState } from '../../components/ui/data-state'
@@ -218,12 +219,13 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
           </div>
         )}
         <ul className="pool-saved" aria-label="Saved summoners" aria-live="polite">
-          {summoners.map(row => <li key={row.platform + ':' + row.riotId}>
+          {summoners.map((row, position) => <li key={row.platform + ':' + row.riotId}>
             <button type="button" onClick={() => update(row)}>
               {row.riotId} {row.platform && <small>{regionName(row.platform)}</small>}
             </button>
-            <Button type="button" size="icon" variant="ghost" aria-label={`Remove ${row.riotId}`}
-              onClick={() => {
+            <Button type="button" size="icon" variant="ghost" data-remove aria-label={`Remove ${row.riotId}`}
+              onClick={event => {
+                focusAfterRemoval(event.currentTarget.closest('ul'), position, document.querySelector<HTMLElement>('.pool-form input'))
                 if (save(summoners.filter(item => item !== row)) && riotId === row.riotId) update({ riotId: '', platform: undefined })
               }}><X aria-hidden="true" /></Button>
           </li>)}

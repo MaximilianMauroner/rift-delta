@@ -18,8 +18,9 @@ import { Moments, Timeline } from './Timeline'
 
 const items = [...new Set(Object.values(itemNames))].sort()
 
-function Simulator({ review, simulate }: {
+function Simulator({ review, simulate, running }: {
   review: MatchReviewResponse
+  running: boolean
   simulate: (change?: CounterfactualRequest) => void
 }) {
   const change = review.simulation?.change
@@ -63,8 +64,12 @@ function Simulator({ review, simulate }: {
           {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </Select>
       </label>
-      <Button type="submit" size="tab" variant="outline" disabled={!value}>Run simulation</Button>
-      {change && <Button variant="ghost" onClick={() => simulate()}>Clear simulation</Button>}
+      <Button type="submit" size="tab" variant="outline" disabled={!value}>{running ? 'Running…' : 'Run simulation'}</Button>
+      {change && <Button variant="ghost" onClick={event => {
+        // This button leaves with the simulation, so focus moves to the one that stays.
+        event.currentTarget.closest('form')?.querySelector<HTMLElement>('[type=submit]')?.focus()
+        simulate()
+      }}>Clear simulation</Button>}
     </form>
   </Panel>
 }
@@ -73,7 +78,9 @@ export function ReviewRoute() {
   const routeMatchId = typeof window === 'undefined' ? undefined : reviewMatchIdFromPath(currentPath())
   const [lookup, setLookup] = useState(() => (routeMatchId && !samples.some(s => s.id === routeMatchId) ? routeMatchId : ''))
   const [query, setQuery] = useState<MatchReviewRequest>(() => ({ lookup: routeMatchId ?? samples[0].id }))
-  const response = useCoach(query, client.review)
+  const latest = useCoach(query, client.review)
+  // The last answer stays up only while the same match updates.
+  const response = latest?.stale && latest.result?.data.matchId !== query.lookup ? undefined : latest
   const result = response?.result
   return <CoachPage title="Match review">
     <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
@@ -103,10 +110,11 @@ export function ReviewRoute() {
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
         <strong>{result.data.matchId}</strong><span className="text-muted">{result.data.scope}</span>
+        <span role="status" className="text-muted">{response?.stale ? 'Updating…' : ''}</span>
       </div>
       <Timeline review={result.data} />
       {result.source === 'Local preview' && <Alert role="status"><Info aria-hidden="true" /><AlertDescription>Simulation uses fixed examples based on role and item class. These changes have no measured win-rate evidence.</AlertDescription></Alert>}
-      <Simulator review={result.data} simulate={change => setQuery({ lookup: result.data.matchId, change })} />
+      <Simulator key={result.data.matchId} running={!!response?.stale} review={result.data} simulate={change => setQuery({ lookup: result.data.matchId, change })} />
       <Moments review={result.data} />
       <Ratings review={result.data} />
     </>}

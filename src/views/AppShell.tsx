@@ -223,6 +223,7 @@ export function AppNavigation({
   }
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = searchRef ?? ownRef
+  const searchButtonRef = useRef<HTMLButtonElement>(null)
   const [searchOpen, setSearchOpen] = useState(() => {
     if (!onSearch || window.matchMedia(LG_UP_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
@@ -267,6 +268,7 @@ export function AppNavigation({
   function closeSearch() {
     if (search) onSearch?.('')
     setSearchOpen(false)
+    if (searchOpen) searchButtonRef.current?.focus()
   }
 
   const intent = onIntent ?? preloadView
@@ -329,7 +331,7 @@ export function AppNavigation({
         {section === 'soloq' && mode !== 'login' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
           <div className="bug-find">
             <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
-            <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
+            <Button ref={searchButtonRef} variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
           </div>
         ) : null}
         {pages.length > 0 && <>

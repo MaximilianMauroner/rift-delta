@@ -1,3 +1,4 @@
+import { championFocusKey } from './useChampionFocus'
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { memo, useCallback, useMemo, useState } from 'react'
@@ -93,6 +94,7 @@ const RoleTierTableBody = memo(function RoleTierTableBody({
               <button
                 type="button"
                 className="ch-champ-btn"
+                data-champion={championFocusKey(row.role, row.championId)}
                 onClick={() => onSelectChampion(row.role, row.championId)}
               >
                 <ChampionAvatar champion={champ} patch={patch} size="md" />
