@@ -10,7 +10,8 @@
  *    (full pages hold 205 entries, final page averages half a page) and archived rank-polls/ for apex
  *    tiers. To avoid mixing finished and unfinished seeds, forward-window appearances exclude seeds
  *    still active in state.json ("seeds"), so numerator and denominator (seedsPolled) are counted over
- *    the exact same set of finished seeds. Seed-stratum game volume is V_seed(s) = N_s * r_s.
+ *    the exact same set of finished seeds. A game counts once per seed, however many checks find it.
+ *    Seed-stratum game volume is V_seed(s) = N_s * r_s.
  * 2. Consistent target & classification (L / S split):
  *    - L (lobby-classified games, >= 6 ranked players in lobby-ranks/): classified by lobby median rank
  *      (mapped to the 26 strata), post-stratified to T_median(m) = sum_s T_seed(s) * P(median = m | forward seed in s),
@@ -71,7 +72,7 @@ export const DEFAULT_MIN_TRANSITION_ROW = 50
 const MAX_UNLABELLED_SHARE = 0.05
 const DAY_MS = 86_400_000
 /** Raise when the target or the strata change, so finished patches take a new target too. */
-const WEIGHTING_METHOD = 'ladder-game-poststrat-v2'
+const WEIGHTING_METHOD = 'ladder-game-poststrat-v3'
 /** Older saved estimates are not used in place of a missing current one. */
 const MAX_POPULATION_AGE_DAYS = 7
 
@@ -364,6 +365,8 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
   const transitionCounts = new Map<string, Map<string, number>>()
   const transitionRowTotals = new Map<string, number>()
   let excludedActiveSeedAppearances = 0
+  // A seed's checks all ask for the same window, so a game archived after the first check is found again.
+  const countedAppearances = new Set<string>()
 
   const recordForwardAppearance = (
     stratum: string | null,
@@ -372,9 +375,17 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
     rankPoll: unknown,
   ) => {
     if (!stratum) return
-    if (typeof seedPuuid === 'string' && typeof rankPoll === 'string' && activeSeedKeys.has(`${seedPuuid}\0${rankPoll}`)) {
-      excludedActiveSeedAppearances++
-      return
+    if (typeof seedPuuid === 'string' && typeof rankPoll === 'string') {
+      const seedKey = `${seedPuuid}\0${rankPoll}`
+      if (activeSeedKeys.has(seedKey)) {
+        excludedActiveSeedAppearances++
+        return
+      }
+      if (matchId) {
+        const appearance = `${matchId}\0${seedKey}`
+        if (countedAppearances.has(appearance)) return
+        countedAppearances.add(appearance)
+      }
     }
     forwardAppearances.set(stratum, (forwardAppearances.get(stratum) ?? 0) + 1)
     if (matchId) {

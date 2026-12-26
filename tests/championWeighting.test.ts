@@ -859,6 +859,35 @@ test('a finished patch keeps its ladder target while the ladder moves on', async
   assert.deepEqual(['16.9', '16.10', '16.11'].map(patch => isFinishedPatch(patch, periods, 5)), [true, false, false])
 })
 
+test('a game that one seed finds at two checks counts once, and another seed in it counts separately', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-repeat-check-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'samples'), { recursive: true })
+  await mkdir(join(work, 'lobby-ranks'), { recursive: true })
+  await writeFile(join(work, 'state.json'), JSON.stringify({ seeds: [] }))
+  const found = (seedPuuid: string, rankPoll = 'poll-1') => ({ regime: 'forward_stratified', stratum: 'GOLD_IV', seedPuuid, rankPoll })
+  const lines = (rows: object[]) => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
+  await writeFile(join(work, 'samples', '2026-12-20.jsonl'), lines([
+    { kind: 'archive', matchId: 'M1', ...found('A'), alsoDiscoveredBy: [found('B')] },
+    { kind: 'archive', matchId: 'M2', ...found('A') },
+  ]))
+  // The 25-hour check returns the whole window again, so it finds M1 a second time for both seeds.
+  await writeFile(join(work, 'samples', '2026-12-21.jsonl'), lines([
+    { kind: 'rediscovery', matchId: 'M1', ...found('A') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('B') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('C') },
+    { kind: 'rediscovery', matchId: 'M1', ...found('A', 'poll-2') },
+  ]))
+  await writeFile(join(work, 'lobby-ranks', 'lobby.jsonl'), lines(Array.from({ length: 6 }, (_, i) =>
+    ({ matchId: 'M1', puuid: `P${i}`, entry: { tier: 'GOLD', rank: 'III' } }))))
+
+  const sources = await loadMatchRankSources(work)
+  // M1 for A, B, C and A's second enrollment, plus M2 for A.
+  assert.equal(sources.forwardAppearances.get('GOLD_IV'), 5)
+  assert.equal(sources.transitionRowTotals.get('GOLD_IV'), 4)
+  assert.equal(sources.transitionCounts.get('GOLD_IV')?.get('GOLD_III'), 4)
+})
+
 test('cache cleanup removes only cached sets that no recent run used', async t => {
   const cacheDir = await mkdtemp(join(tmpdir(), 'champ-prune-'))
   t.after(() => rm(cacheDir, { recursive: true, force: true }))
