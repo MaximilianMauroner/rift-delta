@@ -49,7 +49,8 @@ Lessons encoded here:
   45 minutes early: if every stop command hangs, stopping alone takes 30. Without the file, the
   log warns that nothing is checked.
 * An --attach that is refused, or fails before it starts, leaves the session as it was. The message
-  says so first, and the exit code is 3.
+  says so first, and the exit code is 3. If another runner on this machine is active, that one looks
+  after the session: the message says so, and the exit code is 1.
 * --keep-session: the runner stays and holds the session after success or an error, until the limit
   of the whole run or a signal.
 * One run at a time: the runner holds a lock on this machine and refuses to start while the
@@ -542,6 +543,7 @@ class Runner:
         self.stop_failed = False
         self.step_ends = clock() + GRACE
         self.unnamed = []  # New sessions listed without a name, one of them probably ours.
+        self.other_runner = False  # One is active on this machine.
         self.warned = False  # That no switch-off time is set.
         self.holding, self.held = 0, None
         names = [s["name"] for s in plan["stages"]]
@@ -866,11 +868,12 @@ class Runner:
                 f"`{shlex.join([self.args.colab, 'sessions'])}` and stop this one with "
                 f"`{'; '.join(map(self.stop_command, self.unnamed))}`. Reason: "
             )
-        if self.started or self.dry or not self.args.attach:
+        if self.started or self.dry or not self.args.attach or self.other_runner:
             return ""
         return (
-            f"still open and costs money: {self.session}. Stop it now with "
-            f"`{self.stop_command(self.session)}`; results that are not saved are lost. Reason: "
+            f"still open and costs money: {self.session}. Unless a runner on another computer is "
+            f"working on it, stop it now with `{self.stop_command(self.session)}`; results that are "
+            "not saved are lost. Reason: "
         )
 
     def start_session(self):
@@ -910,7 +913,8 @@ class Runner:
             raise StageFailed(
                 "this Colab account has open sessions, so none was started. Continue one of this "
                 "runner with --attach, or close each first: in Colab under Runtime > Manage "
-                "sessions, or with the command next to it. Closing loses whatever is not saved."
+                "sessions, or with the command next to it. Closing loses whatever is not saved, so "
+                "first make sure that no runner on another computer is working on one."
                 f"{listed}"
             )
         self.check_switch_off()
@@ -1447,7 +1451,12 @@ class Runner:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise StageFailed("another runner is active on this machine") from None
+                self.other_runner = True
+                which = f", probably {self.session}" if self.args.attach else ""
+                raise StageFailed(
+                    f"another runner on this machine is managing a session{which}. Leave it running, "
+                    "or end it with Ctrl-C there; it then saves the finished stages first"
+                ) from None
             yield
 
     def run(self):

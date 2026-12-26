@@ -101,6 +101,12 @@ sys.exit(int(os.environ.get("FAKE_FAIL_" + args[0].upper().replace("-", "_"), "0
 """
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    """The lock and the switch-off time of this machine must not reach the tests, nor theirs it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 @pytest.fixture
 def env(tmp_path):
     bin_dir = tmp_path / "bin"
@@ -1241,7 +1247,7 @@ def test_two_runners_cannot_run_at_once(env, drive):
         runner.other = lock
 
     code, err = drive(prepare=prepare)
-    assert code == 1 and "another runner is active" in err and calls(env) == []
+    assert code == 1 and "another runner on this machine is managing" in err and calls(env) == []
 
 
 @pytest.mark.parametrize("rule", [{"exit": 1}, {"hang": HANG}])
@@ -1354,9 +1360,13 @@ def test_a_failed_download_is_retried_for_half_an_hour(env, drive):
 
 
 def test_download_retries_end(env, drive):
+    began = drive.time.now()
     code, err = drive(script=[{"match": "tar -czf", "exit": 1, "times": 9999}])
     assert code == 1 and "finished but could not be downloaded" in err
-    assert 1800 <= drive.time.slept < 2700 and live(env) == {}
+    # The runner's own clock, because the real seconds of its calls count too. The sleeps alone add
+    # up to a little less than 30 minutes.
+    assert drive.time.now() - began >= 1800
+    assert drive.time.slept < 2700 and live(env) == {}
 
 
 def test_a_stage_without_its_outputs_is_not_retried(env, drive):
@@ -2128,3 +2138,27 @@ def test_a_plan_with_an_unusable_stage_limit_is_refused(tmp_path, limit):
     path.write_text('{"stages": [{"name": "c1", "command": "true", "outputs": ["o"], "limit_h": %s}]}' % limit)
     with pytest.raises(SystemExit, match="c1.*limit_h"):
         load_runner().load_plan(path)
+
+
+@pytest.mark.parametrize("extra", [("--attach",), ("--attach", "--keep-session"), ()])
+def test_beside_a_healthy_runner_nobody_is_told_to_stop_its_session(env, drive, extra):
+    locks = []
+
+    def prepare(module, runner):
+        locks.append(module.Runner(runner.args, runner.plan).one_at_a_time())
+        locks[0].__enter__()
+
+    code, err = drive(*extra, live=OPEN, prepare=prepare)
+    locks[0].__exit__(None, None, None)
+    assert code == 1 and "] failed: another runner on this machine is managing " in err, err
+    assert "colab stop" not in err and "costs money" not in err
+    assert calls(env, listings=True) == [] and live(env) == OPEN
+
+
+@pytest.mark.parametrize("extra", [("--attach",), ()])
+def test_advice_to_stop_a_session_mentions_runners_elsewhere(env, drive, extra):
+    """The lock knows only the runners of this machine."""
+    switch_off(env, "soon" if extra else "01:15")
+    code, err = drive(*extra, live=OPEN, prepare=clock_at("2026-12-26T08:00+00:00"))
+    assert code == (3 if extra else 1) and "colab stop -s " in err
+    assert "on another computer" in err[: err.index("colab stop -s ")], err
