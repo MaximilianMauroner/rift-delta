@@ -1,8 +1,10 @@
 """The Colab runner against a fake `colab` executable. No real session is ever started."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -245,3 +247,199 @@ def test_ssh_identity_reaches_every_ssh_call(env):
     assert result.returncode == 0, result.stderr
     ssh = [line for line in result.stdout.splitlines() if "colab ssh" in line]
     assert ssh and all("colab ssh -s test-session -i /keys/colab --" in line for line in ssh)
+
+
+QUIET = ("--heartbeat-s", "30")  # These tests do not look at heartbeats.
+
+
+def quiet(env, *extra, **kw):
+    return run(env, *QUIET, *extra, **kw)
+
+
+def tagged(name, tag="v1", needs=None):
+    """A stage whose output names its own version and copies what it read upstream."""
+    read = f"cat models/{needs}/done;" if needs else ""
+    out = f"models/{name}"
+    return stage(name, f"mkdir -p {out} && ( {read} echo {name}-{tag} ) > {out}/done")
+
+
+def launched(env):
+    return [n for line in ssh_lines(env) for n in ORDER if f"> .runner/{n}.log" in line]
+
+
+def result_of(env, name):
+    return (env["tmp"] / f"out/extracted/models/{name}/done").read_text().split()
+
+
+def chain(tag="v1"):
+    return [tagged("c1"), tagged("c2", tag, "c1"), tagged("oof", needs="c2")]
+
+
+def change_command(env):
+    return chain("v2")
+
+
+def change_code(env):
+    (env["bundle"] / "notes.txt").write_text("other code")
+    return chain()
+
+
+def change_data(env):
+    with open(env["bundle"] / "lake/frames.parquet", "r+b") as f:
+        f.write(b"x")  # Same size, other content.
+    return chain()
+
+
+def forget_identity(env):
+    (env["tmp"] / "out/c2.tar.gz.run.json").unlink()  # As written by older runners.
+    return chain()
+
+
+@pytest.mark.parametrize("fresh_vm", [True, False])
+@pytest.mark.parametrize(
+    ("change", "rerun"),
+    [
+        (change_command, ["c2", "oof"]),
+        (change_code, ["c1", "c2", "oof"]),
+        (change_data, ["c1", "c2", "oof"]),
+        (forget_identity, ["c2", "oof"]),
+        (lambda env: chain(), []),
+    ],
+)
+def test_resume_reruns_stages_from_other_inputs_and_everything_after(env, change, rerun, fresh_vm):
+    assert quiet(env, stages=chain()).returncode == 0
+    if fresh_vm:
+        shutil.rmtree(env["remote"])
+    (env["tmp"] / "colab.log").unlink()
+    stages = change(env)
+    if not fresh_vm and change is forget_identity:
+        rerun = []  # The VM still proves its own run, so only the download repeats.
+    result = quiet(env, "--resume", "--attach", stages=stages)
+    assert result.returncode == 0, result.stderr
+    assert launched(env) == rerun
+    tag = "v2" if change is change_command else "v1"
+    assert result_of(env, "oof") == ["c1-v1", f"c2-{tag}", "oof-v1"]
+
+
+def test_restore_replaces_outputs_of_another_run(env):
+    assert quiet(env, stages=chain()).returncode == 0
+    (env["remote"] / "models/c2/done").write_text("c1-v1 other-run")
+    (env["remote"] / ".runner/c2.run").write_text("0 0")
+    result = quiet(env, "--resume", stages=[*chain(), tagged("c4", needs="c2")])
+    assert result.returncode == 0, result.stderr
+    assert launched(env)[3:] == ["c4"]
+    assert result_of(env, "c4") == ["c1-v1", "c2-v1", "c4-v1"]
+
+
+def test_attached_resume_skips_an_unchanged_upload(env):
+    assert quiet(env, "--keep-session", stages=[tagged("c1")]).returncode == 0
+    (env["tmp"] / "colab.log").unlink()
+    more = [tagged("c1"), tagged("c2", needs="c1")]
+    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
+    assert not any(line.endswith("tar -xf -") for line in ssh_lines(env))
+    (env["bundle"] / "notes.txt").write_text("changed")
+    (env["tmp"] / "colab.log").unlink()
+    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
+    assert any(line.endswith("tar -xf -") for line in ssh_lines(env))
+
+
+def test_resume_adopts_a_stage_still_running_from_the_same_inputs(env):
+    slow = [stage("c1", "sleep 3; mkdir -p models/c1 && echo done > models/c1/done")]
+    first = subprocess.Popen(
+        argv(env, *QUIET, "--keep-session", stages=slow), env=env["env"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    deadline = time.time() + 30
+    while not (env["remote"] / ".runner/c1.pid").exists():
+        assert time.time() < deadline and first.poll() is None
+        time.sleep(0.02)
+    first.send_signal(signal.SIGTERM)
+    first.wait(timeout=30)
+    (env["tmp"] / "colab.log").unlink()
+    result = quiet(env, "--attach", "--resume", stages=slow)
+    assert result.returncode == 0, result.stderr
+    assert "already running" in result.stderr and launched(env) == []
+
+
+def test_resume_needs_the_bundle(env):
+    command = argv(env, *QUIET, "--resume")
+    at = command.index("--bundle")
+    del command[at : at + 2]
+    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
+    assert result.returncode and "--resume needs --bundle" in result.stderr
+    assert calls(env) == []
+
+
+def test_default_plan_needs_native_binaries_and_every_input(env):
+    command = argv(env, *QUIET)
+    at = command.index("--plan")
+    del command[at : at + 2]
+    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
+    assert result.returncode == 1 and calls(env) == []  # Fails before a session is billed.
+    for name in ("bin/rift-ml-choices", "lake/events.parquet", "ddragon"):
+        assert name in result.stderr
+
+
+def test_default_plan_recipe_and_native_environment():
+    spec = importlib.util.spec_from_file_location("runner", RUNNER)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    plan = runner.load_plan(None)
+    text = {s["name"]: runner.stage_script(plan, s, "/r").replace("'\"'\"'", "'") for s in plan["stages"]}
+    assert "--width 128 --layers 4 --batch-size 32 --epochs 20 --trees 1000" in text["c2"]
+    assert "device='cuda')" in text["oof"]  # No recipe override: the defaults apply.
+    assert "decisions_parquet=p" in text["c3"]
+    for script in text.values():
+        assert "export RIFT_ML_NATIVE=require;" in script
+        assert "export RIFT_ML_NATIVE_DIR=/r/bin;" in script
+
+
+@pytest.mark.parametrize("output", ["/etc", "../other", "."])
+def test_outputs_stay_inside_the_remote_root(env, output):
+    bad = dict(stage("c1"), outputs=[output])
+    assert "inside the remote root" in quiet(env, stages=[bad]).stderr
+
+
+def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypatch):
+    from rift_ml import native
+
+    monkeypatch.setenv("RIFT_ML_NATIVE_DIR", str(tmp_path))
+    monkeypatch.setenv("RIFT_ML_NATIVE", "1")
+    assert native.binary("ml-choices") is None
+    monkeypatch.setenv("RIFT_ML_NATIVE", "require")
+    with pytest.raises(FileNotFoundError, match="rift-ml-choices is required"):
+        native.binary("ml-choices")
+
+
+def test_bundle_holds_every_input_the_default_plan_requires(tmp_path, monkeypatch):
+    from rift_ml import pipeline
+    from rift_ml.world_model import features
+
+    lake, root, dd, binaries = (tmp_path / n for n in ("lake", "models", "dd", "native"))
+    for folder in (lake, root / "c1_entities", dd / "16.1.1", binaries):
+        folder.mkdir(parents=True)
+    (dd / "16.1.1/item.json").write_text("{}")
+    for t in ("matches", "history", "frames"):
+        (lake / f"{t}.parquet").write_bytes(t.encode())
+    monkeypatch.setattr(pipeline, "verify_manifest", lambda *a: {"slot": "c1_entities"})
+    monkeypatch.setattr(features, "write_structure", lambda lake, path: path.write_bytes(b"s"))
+    monkeypatch.setenv("RIFT_ML_NATIVE_DIR", str(binaries))
+    target = tmp_path / "bundle"
+    with pytest.raises(FileNotFoundError, match="events.parquet.*rift-ml-encode.*rift-ml-choices"):
+        pipeline.bundle(lake, root, target, dd)
+    assert not target.exists()
+    (lake / "events.parquet").write_bytes(b"events")
+    for name in ("rift-ml-encode", "rift-ml-choices"):
+        (binaries / name).write_text("#!/bin/sh")
+        (binaries / name).chmod(0o755)
+    pipeline.bundle(lake, root, target, dd)
+    spec = importlib.util.spec_from_file_location("runner", RUNNER)
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    for name in runner.DEFAULT_PLAN["requires"]:
+        assert (target / name).exists(), name
+    assert os.access(target / "bin/rift-ml-choices", os.X_OK)
+    hashes = json.loads((target / "lake/bundle.json").read_text())["lake"]
+    assert set(hashes) == {
+        f"{t}.parquet" for t in ("matches", "history", "frames", "events", "structure")
+    }
