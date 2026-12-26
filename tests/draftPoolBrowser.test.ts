@@ -27,7 +27,7 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
   const url = 'http://127.0.0.1:' + address.port + '/coach/draft'
   const advice = previewDraft(emptyBoard())
   const [first, second] = advice.ranking.map(row => row.championId)
-  async function draft(ids: number[]) {
+  async function draft(ids: number[] | undefined, initial = {}) {
     const page = await browser.newPage()
     page.setDefaultTimeout(25_000)
     await page.route('**/*', route => route.request().url().startsWith('http://127.0.0.1:') ? route.continue() : route.abort())
@@ -43,7 +43,7 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
       if (!localStorage.getItem('pool.history')) {
         for (const [name, value] of Object.entries(saved)) localStorage.setItem(name, JSON.stringify(value))
       }
-    }, { 'pool.history': history, [key('First')]: ids, [key('Second')]: [86] })
+    }, { 'pool.history': history, ...(ids && { [key('First')]: ids }), [key('Second')]: [86], ...initial })
     await page.goto(url)
     return page
   }
@@ -61,6 +61,58 @@ test('Draft keeps pool edits and recommendations tied to the selected champions'
     assert.deepEqual(saved, [86])
     await page.getByRole('button', { name: /Edit pool/ }).click()
     await page.locator('button[aria-pressed=true]').filter({ hasText: 'Annie' }).waitFor()
+  })
+
+  await t.test('a saved selection takes priority over stale history across failure and reload', async () => {
+    const page = await draft([103], { 'pool.draft': { riotId: 'Second#EUW', platform: 'EUW1', queue: 'Solo', games: 100 } })
+    assert.equal(await page.getByPlaceholder('gameName#tagLine').inputValue(), 'Second#EUW')
+    await page.getByRole('button', { name: 'Link account' }).click()
+    await page.getByText('Lookup failed').waitFor()
+    await page.getByRole('button', { name: /Edit pool/ }).click()
+    await page.locator('button[aria-pressed]').filter({ hasText: 'Annie' }).first().click()
+    await page.reload()
+    assert.deepEqual(await page.evaluate(keys => keys.map(k => JSON.parse(localStorage.getItem(k)!)),
+      [key('First'), key('Second')]), [[103], [86, 1]])
+    await page.getByRole('button', { name: /Edit pool/ }).click()
+    await page.locator('button[aria-pressed=true]').filter({ hasText: 'Garen' }).waitFor()
+    await page.close()
+  })
+
+  await t.test('Cancel goes back to the saved games and their own pool', async () => {
+    const page = await draft([103], { 'pool.draft': { riotId: 'Second#EUW', platform: 'EUW1', queue: 'Solo', games: 100 } })
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.locator('.draft-account-summary').getByText('First#EUW', { exact: true }).waitFor()
+    await page.getByRole('button', { name: /Edit pool/ }).click()
+    const chosen = page.getByRole('dialog').locator('button[aria-pressed=true]')
+    assert.equal(await chosen.count(), 1)
+    await chosen.filter({ hasText: 'Ahri' }).waitFor()
+    await page.close()
+  })
+
+  await t.test('a late result cannot replace a newer account selection', async () => {
+    const page = await draft([103])
+    const selected = { riotId: 'Third#EUW', platform: 'EUW1', queue: 'Solo', games: 100 }
+    await page.route('**/api/pool/lookup', async route => {
+      await page.evaluate(input => localStorage.setItem('pool.draft', JSON.stringify(input)), selected)
+      await route.fulfill({ body: JSON.stringify({ type: 'result', history: { ...history, account: { ...account, gameName: 'Second' } } }) })
+    })
+    await page.getByRole('button', { name: 'Switch', exact: true }).click()
+    await page.getByPlaceholder('gameName#tagLine').fill('Second#EUW')
+    await page.getByRole('button', { name: 'Link account' }).click()
+    await page.getByRole('button', { name: /Link account|Switch/ }).first().waitFor()
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('pool.draft')!)), selected)
+    await page.close()
+  })
+
+  await t.test('an inferred pool winner is never described as outside the pool', async () => {
+    const match = history.matches[0]
+    const participants = match.participants.map((p, i) => i === match.selfIndex ? { ...p, championId: first, role: 'TOP' } : p)
+    const page = await draft(undefined, { 'pool.history': { ...history, matches: [{ ...match, participants }] } })
+    await page.locator('label').filter({ hasText: 'Your role' }).locator('select').selectOption('MIDDLE')
+    const cards = page.locator('#draft-recommendations')
+    await cards.getByText('Best pool pick', { exact: true }).waitFor()
+    assert.equal(await cards.getByText('Outside pool').count(), 0)
+    await page.close()
   })
 
   await t.test('removing the last champion keeps history from rebuilding the pool on reload', async () => {

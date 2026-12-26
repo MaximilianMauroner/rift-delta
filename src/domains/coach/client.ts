@@ -101,7 +101,7 @@ function resolveParticipantId(playerId: string): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
 }
 
-function eligiblePool(board: DraftBoardState) {
+export function eligiblePool(board: DraftBoardState) {
   const members = new Set(board.pool.map(p => p.championId))
   if (!members.size) {
     for (const match of board.personalMatches ?? []) {

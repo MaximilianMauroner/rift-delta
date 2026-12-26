@@ -19,6 +19,7 @@ import {
   type Platform,
 } from '../../domains/champions/personal'
 import { championById, championName, flexFor, roleNames } from '../../domains/coach/catalog'
+import { eligiblePool } from '../../domains/coach/client'
 import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
@@ -38,8 +39,8 @@ import { client, share, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
   const { state: lookupState, lookup, cancel, forget } = usePoolLookup()
-  const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
-  const savedDraft = readDraft()
+  // The account shown keeps its pool, even when a lookup fails or another tab switches. Only a loaded account, Cancel or Unlink replaces it.
+  const [{ history: linkedHistory, draft: savedDraft }, setLinked] = useState(() => ({ history: activeHistory(), draft: readDraft() }))
   const profile = useMemo(() => profilePool(linkedHistory, savedDraft), [linkedHistory, savedDraft])
   const { pool: champions, edit, saved, chosen } = usePoolEdits(profile)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
@@ -120,9 +121,20 @@ export function DraftRoute() {
       const same = mark === owner
       if (!same) setUndo(undefined)
       setOwner(mark)
+      setLinked({ history: loaded, draft: readDraft() })
       setPlaced(current => main && main !== current.role && !(same && !isEmptyBoard(current))
         ? { ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main) } : current)
     })
+  }
+  function handleCancel() {
+    cancel()
+    const history = readHistory()
+    setOwner(accountMark(history && formatRiotId(history.account)))
+    setLinked({ history, draft: readDraft() })
+  }
+  function handleForget() {
+    forget()
+    setLinked({ history: undefined, draft: readDraft() })
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
@@ -132,8 +144,8 @@ export function DraftRoute() {
       profile={profile}
       poolSize={champions.length}
       onLookup={handleLookup}
-      onCancel={cancel}
-      onForget={forget}
+      onCancel={handleCancel}
+      onForget={handleForget}
     />
     <div className="draft-layout">
       <Panel className="coach-block">
@@ -273,7 +285,7 @@ function AccountBar({
       setRiotId(formatRiotId(saved.account))
       setPlatform(saved.account.platform)
     }
-    if (state.status === 'error') onCancel()
+    if (state.status === 'error' || !history) onCancel()
   }
 
   /**
@@ -461,7 +473,7 @@ function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps &
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
-              {row === best && !board.pool.some(entry => entry.championId === row.championId) && <Badge>Outside pool</Badge>}
+              {label === 'Best overall pick' && !eligiblePool(board).has(row.championId) && <Badge>Outside pool</Badge>}
             </div>
           </> : <p className="text-muted">{best ? noPoolPick(board, linked) : 'No eligible pick remains.'}</p>}
         </section>)}
