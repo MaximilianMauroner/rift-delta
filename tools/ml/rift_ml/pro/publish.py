@@ -127,6 +127,7 @@ def p1_gate(games):
             year: plain[2][year]["series"]["logLoss"]
             - rapm_fit[2][year]["series"]["logLoss"]
             for year in years
+            if plain[2][year]["series"] is not None
         },
         "rapmDelta": passed,
     }
