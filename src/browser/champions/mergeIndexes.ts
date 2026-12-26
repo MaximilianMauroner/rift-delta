@@ -8,6 +8,7 @@ import type { ChampionSet } from './windows'
 const Z95 = 1.959963984540054
 
 type CountedRow = PublishedTierRow & { roleAppearances?: number; pickCount?: number; banCount?: number | null }
+type PresenceRow = Pick<CountedRow, 'championId' | 'pickRate' | 'banRate' | 'presence' | 'banCount'>
 type RowCounts = Pick<PublishedTierRow, 'role' | 'championId' | 'distinctGames' | 'wins'> & { pickCount: number }
 type MergedTierRow = PublishedTierRow & { lowerCi: number | null; roleAppearances: number; pickCount: number; banCount: number | null }
 
@@ -28,6 +29,10 @@ function makeBaseRow(row: RowCounts, roleAppearances: number, minGames: number):
   }
 }
 
+/** One row per champion. Pick rate and bans are champion-wide and repeated on each observed role. */
+const championWide = (sample: CountedRow[], presenceOnly: PresenceRow[] = []) =>
+  new Map([...presenceOnly, ...sample].map(row => [row.championId, row]))
+
 function mergeRowsUnweighted(indexes: PublishedChampionsIndex[], minGames: number, rank?: string) {
   const roles = new Map<Role, number>()
   const rows = new Map<string, RowCounts>()
@@ -39,8 +44,7 @@ function mergeRowsUnweighted(indexes: PublishedChampionsIndex[], minGames: numbe
     const { distinctGames, gamesWithBans } = index.meta.coverage
     games += distinctGames
     withBans += gamesWithBans
-    // Pick rate and bans are champion-wide and repeated on each observed role.
-    for (const [id, row] of new Map(sample.map(row => [row.championId, row]))) {
+    for (const [id, row] of championWide(sample, rank ? [] : index.presenceOnly)) {
       const counts = presence.get(id) ?? { picks: 0, bans: 0, present: 0 }
       counts.picks += Math.round(row.pickRate * distinctGames)
       counts.bans += row.banCount ?? Math.round((row.banRate ?? 0) * gamesWithBans)
@@ -107,7 +111,7 @@ function mergeRowsWeighted(indexes: PublishedChampionsIndex[], minGames: number)
     const alpha = totalVolume > 0 ? volumes[i]! / totalVolume : 0
     const beta = banVolume > 0 && gamesWithBans > 0 ? volumes[i]! / banVolume : 0
 
-    for (const [id, row] of new Map(sample.map(row => [row.championId, row]))) {
+    for (const [id, row] of championWide(sample, index.presenceOnly)) {
       const acc = presence.get(id) ?? { pickRate: 0, banRate: 0, presence: 0, rawBans: 0 }
       acc.pickRate += alpha * row.pickRate
       if (beta > 0) {
@@ -180,7 +184,7 @@ function mergeRowsWeighted(indexes: PublishedChampionsIndex[], minGames: number)
   return { rows: tierRows, roles, totalVolume }
 }
 
-/** Lane leads average over the regions by games. Experience results already pool every region, so any copy will do. */
+/** Lane leads average over the regions by games. Older data also has experience results here. They pool every region, so any copy will do. */
 function mergeQuestions(rows: MergedTierRow[], indexes: PublishedChampionsIndex[]) {
   const sources = groupBy(indexes.flatMap(index => index.tierRows), row => row.role + row.championId)
   return rows.map(row => {
@@ -291,6 +295,7 @@ export function mergeIndexes(indexes: PublishedChampionsIndex[], set: ChampionSe
     champions: Object.fromEntries(indexes.flatMap(index => Object.entries(index.champions))),
     meta: mergedMeta,
     tierRows: mergeQuestions(rows, indexes),
+    experience: indexes.find(index => index.experience)?.experience,
     rankTiers: Object.fromEntries([...ranks].map(rank => [rank, mergeRowsUnweighted(indexes, minGames, rank).rows])),
     roles: ROLES.map(role => {
       const observed = rows.filter(row => row.role === role)

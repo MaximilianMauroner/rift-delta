@@ -842,8 +842,12 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
         }
       }
 
-      const matchWeight = options.weightsByMatchId?.get(normalized.match.matchId)
-      if (matchWeight !== undefined && Number.isFinite(matchWeight) && matchWeight > 0) {
+      if (options.weightsByMatchId) {
+        const matchWeight = options.weightsByMatchId.get(normalized.match.matchId)
+        // Analysis reads a missing weight as one, which would give this game full weight.
+        if (matchWeight === undefined || !Number.isFinite(matchWeight) || matchWeight <= 0) {
+          throw new Error(`Game ${normalized.match.matchId} has no positive weight`)
+        }
         normalized.match.weight = matchWeight
       }
       options.onMatch?.(normalized.match)

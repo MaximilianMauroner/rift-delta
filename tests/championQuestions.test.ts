@@ -3,9 +3,12 @@ import { mkdtemp, readFile, rm, writeFile, link } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { mergeIndexes } from '../src/browser/champions/mergeIndexes.ts'
 import type { ChampionMatch } from '../src/domains/champions/types.ts'
 import { ROLES } from '../src/domains/champions/types.ts'
+import { ResearchTiers } from '../src/views/champions/ResearchTiers.tsx'
 import { addQuestions, Experience, measureLane, PlayerHistory, shrinkage } from '../tools/champions/questions.ts'
 
 /** Repeatable uniform numbers. */
@@ -111,10 +114,13 @@ test('results join the index without touching the cached copy, and regions merge
   const cached = join(dir, 'cached.json'), live = join(dir, 'index.json')
   await writeFile(cached, JSON.stringify({ tierRows: [{ role: 'TOP', championId: 1 }, { role: 'TOP', championId: 2 }] }))
   await link(cached, live)
-  await addQuestions(live, { 'TOP:1': { lane14: { gold: 10, xp: 5, games: 60 } } }, { 'TOP:1': { mains: { winRate: .5, games: 60, players: 20 } } })
-  assert.deepEqual(JSON.parse(await readFile(live, 'utf8')).tierRows, [
-    { role: 'TOP', championId: 1, lane14: { gold: 10, xp: 5, games: 60 }, mains: { winRate: .5, games: 60, players: 20 } }, { role: 'TOP', championId: 2 }])
-  assert.doesNotMatch(await readFile(cached, 'utf8'), /lane14/)
+  await addQuestions(live, { 'TOP:1': { lane14: { gold: 10, xp: 5, games: 60 } } }, { 'TOP:1': { mains: { winRate: .5, games: 60, players: 20 } }, 'TOP:3': { newcomers: { winRate: .4, games: 60, players: 60 } } })
+  const published = JSON.parse(await readFile(live, 'utf8'))
+  assert.deepEqual(published.tierRows, [
+    { role: 'TOP', championId: 1, lane14: { gold: 10, xp: 5, games: 60 } }, { role: 'TOP', championId: 2 }])
+  assert.deepEqual(published.experience, [
+    { role: 'TOP', championId: 1, mains: { winRate: .5, games: 60, players: 20 } }, { role: 'TOP', championId: 3, newcomers: { winRate: .4, games: 60, players: 60 } }])
+  assert.doesNotMatch(await readFile(cached, 'utf8'), /lane14|experience/)
 
   const region = (gold: number, games: number) => ({
     version: 6, champions: {}, detailBaseUrl: '', roles: [], meta: { scope: { platform: 'EUW1' }, source: {}, methods: {}, thresholds: {}, coverage: { distinctGames: 100, gamesWithBans: 0 } },
@@ -124,4 +130,33 @@ test('results join the index without touching the cached copy, and regions merge
   const [row] = mergeIndexes([region(100, 300), region(-100, 100)] as never, set as never).tierRows
   assert.deepEqual(row!.lane14, { gold: 50, xp: 0, games: 400 })
   assert.deepEqual(row!.mains, { winRate: .52, games: 80, players: 30 })
+})
+
+test('the experience list and its tiers are the same when a selection lacks the top champion', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'champion-experience-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const pooled = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`TOP:${i + 1}`, { mains: { winRate: .6 - i * .01, games: 60, players: 20 } }]))
+  const publish = async (platform: string, ids: number[]) => {
+    const path = join(dir, `${platform}.json`)
+    await writeFile(path, JSON.stringify({
+      version: 6, champions: {}, detailBaseUrl: '', roles: [], meta: { scope: { platform, patch: '16.24' }, source: {}, methods: {}, thresholds: {}, coverage: { distinctGames: 100, gamesWithBans: 0 } },
+      tierRows: ids.map(championId => ({ role: 'TOP', championId, supported: true, distinctGames: 100, wins: 50, winRate: .5, pickShare: .1, pickRate: .1, banRate: null, presence: .1, effectiveGames: 100 })),
+    }))
+    await addQuestions(path, {}, pooled)
+    return JSON.parse(await readFile(path, 'utf8'))
+  }
+  const list = (index: object, byRank = false) => renderToStaticMarkup(createElement(ResearchTiers, {
+    search: '', index: index as never, role: 'TOP', byRank, view: 'experience', onSelectChampion: () => {},
+  }))
+  const all = await publish('EUW1', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+  const withoutTop = await publish('KR', [2, 3, 4, 5, 6, 7, 8, 9, 10])
+  assert.equal(list(all).match(/data-champion=/g)?.length, 10)
+  assert.equal(list(withoutTop), list(all))
+
+  const set = { platform: 'ALL', patches: ['16.24'], firstStart: '2026-12-01T00:00:00Z', lastStart: '2026-12-20T00:00:00Z', eligibleGames: 200, heldOutGames: 0 }
+  assert.equal(list(mergeIndexes([withoutTop, withoutTop] as never, set as never)), list(all))
+  assert.match(list({ ...all, tierRows: withoutTop.tierRows.map((row: object) => ({ ...row, mains: undefined })) }, true), /covers all ranks together/)
+  // Data published before the list was separate keeps the results on its rows.
+  const older = { ...all, experience: undefined, tierRows: all.tierRows.map((row: { championId: number }) => ({ ...row, ...pooled[`TOP:${row.championId}`] })) }
+  assert.equal(list(older), list(all))
 })
