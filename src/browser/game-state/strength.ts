@@ -28,9 +28,10 @@ export function strengthStatus(entry: Pick<Entry, 'reliability'>) {
   return entry.reliability?.status === 'uncertain-shape' ? 'Shape uncertain' : 'Unvalidated'
 }
 
-type Curve = Pick<Entry, 'championName' | 'matches' | 'reliability'> & { curve: { p: number }[] }
+type Curve = Pick<Entry, 'championName' | 'matches' | 'reliability'> & { curve: { minute: number; p: number }[] }
 
 export function championOrder(win: boolean, order: string, minute: number) {
+  const value = (row: Curve) => row.curve.find(point => point.minute === minute)?.p ?? -Infinity
   return (a: Curve, b: Curve) => {
     const byName = a.championName.localeCompare(b.championName)
     if (order === 'games') return b.matches - a.matches || byName
@@ -40,7 +41,7 @@ export function championOrder(win: boolean, order: string, minute: number) {
       const second = b.reliability?.validated === true
       if (!first || !second) return Number(second) - Number(first) || byName
     }
-    return (b.curve[minute - 1]?.p ?? -Infinity) - (a.curve[minute - 1]?.p ?? -Infinity) || byName
+    return value(b) - value(a) || byName
   }
 }
 

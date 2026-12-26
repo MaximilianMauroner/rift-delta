@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { championOrder, strengthStatus, winChange, winChanceGap } from '../src/browser/game-state/strength.ts'
 
 const fixture = [
-  { championName: 'X', matches: 50, curve: [{ p: 100 }, { p: 100 }], reliability: { validated: false, status: 'uncertain-shape' } },
-  { championName: 'A', matches: 20, curve: [{ p: 30 }, { p: 40 }], reliability: { validated: false, status: 'uncertain-shape' } },
-  { championName: 'B', matches: 40, curve: [{ p: 1 }, { p: 2 }], reliability: { validated: true, status: 'repeatable-shape' } },
-  { championName: 'C', matches: 30, curve: [{ p: 2 }, { p: 1 }], reliability: { validated: true, status: 'repeatable-shape' } },
+  { championName: 'X', matches: 50, curve: [{ minute: 1, p: 100 }, { minute: 2, p: 100 }], reliability: { validated: false, status: 'uncertain-shape' } },
+  { championName: 'A', matches: 20, curve: [{ minute: 1, p: 30 }, { minute: 2, p: 40 }], reliability: { validated: false, status: 'uncertain-shape' } },
+  { championName: 'B', matches: 40, curve: [{ minute: 1, p: 1 }, { minute: 2, p: 2 }], reliability: { validated: true, status: 'repeatable-shape' } },
+  { championName: 'C', matches: 30, curve: [{ minute: 1, p: 2 }, { minute: 2, p: 1 }], reliability: { validated: true, status: 'repeatable-shape' } },
 ]
 
 test('minute order ranks only validated Strength curves and preserves Win chance sorting', () => {
@@ -35,4 +35,13 @@ test('Win chance change uses each curve’s own 15-minute observation and requir
   assert.deepEqual(winChange(values).map(row => row.p), [-.25, 0, .125])
   assert.deepEqual(winChange([values[0], values[2]]), [])
   assert.equal(values[0].p, .25)
+})
+
+test('sparse win curves rank the selected minute first and missing observations last', () => {
+  const rows = [
+    { championName: 'Annie', matches: 50, curve: [{ minute: 15, p: .4 }] },
+    { championName: 'Zed', matches: 50, curve: [{ minute: 15, p: .7 }] },
+    { championName: 'Ahri', matches: 50, curve: [{ minute: 16, p: .9 }] },
+  ]
+  assert.deepEqual(rows.toSorted(championOrder(true, 'minute', 15)).map(row => row.championName), ['Zed', 'Annie', 'Ahri'])
 })
