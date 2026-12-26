@@ -633,6 +633,52 @@ class CollectorFlow(unittest.TestCase):
             self.assertEqual(path.read_text(), expected)
 
 
+    def test_default_archive_recovers_original_sample_once(self):
+        for stop in ("rename", "seen", "partial", "sample"):
+            with self.subTest(stop=stop), tempfile.TemporaryDirectory() as tmp:
+                config = make_config(pathlib.Path(tmp), max_active_seeds=0)
+                riot = FakeRiot({"NA1_1": HOUR})
+                riot.snapshot_ms = 0
+                state = collector.new_state(config)
+                archive = collector.Archive(config)
+                client = collector.RiotClient("offline", riot)
+                run = collector.Collector(config, client, archive, state, random.Random(0))
+                for i in (1, 2):
+                    attribution = collector.attribution_for(seed(str(i)), Window(FORWARD, i, 2 * HOUR))
+                    collector.merge_discoveries(["NA1_1"], attribution, set(), state["pending"], "original")
+                original = state["pending"][0]["attributions"]
+                append = archive.append_sample
+
+                def interrupt(sample):
+                    if stop == "sample":
+                        append(sample)
+                    if stop == "partial":
+                        archive.sample_path(sample).write_bytes(collector.refresh.sample_line(sample)[:30])
+                    raise OSError("interrupted")
+
+                def rename(mid, data, offload):
+                    collector.atomic_write_bytes(archive.matches / f"{mid}.json.gz", data)
+                    raise OSError("interrupted")
+
+                fault = (patch.object(archive, "write_match", rename) if stop == "rename"
+                         else patch.object(archive, "append_sample", interrupt))
+                with fault, self.assertRaisesRegex(OSError, "interrupted"):
+                    run.fetch_pending(0)
+                for _ in range(2):
+                    run.save(force=True)
+                    archive.store.close()
+                    archive = collector.Archive(config)
+                    run = collector.Collector(config, client, archive, archive.store.read(), random.Random(0))
+                    while run.step():
+                        pass
+                self.addCleanup(archive.store.close)
+                rows = [json.loads(line) for p in archive.samples.glob("*.jsonl") for line in p.read_text().splitlines()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["alsoDiscoveredBy"], original[1:])
+                self.assertEqual({k: rows[0][k] for k in original[0]}, original[0])
+                self.assertEqual(archive.seen_path.read_text().splitlines(), ["NA1_1"])
+                self.assertEqual(len(riot.calls), 2)
+
     def test_seed_snapshot_precedes_forward_matches_and_samples_are_labelled(self):
         games = {"NA1_before": -2 * HOUR, "NA1_after": 2_000}
         riot = FakeRiot(games)
