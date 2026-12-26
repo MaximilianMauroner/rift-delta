@@ -48,6 +48,22 @@ test('actual replay coverage rejects missing scored, empty, warmup, extra, and d
   assert.throws(() => createReplayEvidence({ ...unresolved, predictions: unresolved.predictions.slice(1) }), /coverage differs/)
 })
 
+test('P1 replay evidence and metrics share the matched pregame cohort', () => {
+  const matches = sampleMatches.slice(0, 2).map((match, i) => ({ ...match, sourceGameId: String(i) }))
+  const data = createStaticRankingData({
+    matches, teams: { ...teams }, rosters: {}, generatedAt, dataMode: 'seeded-sample', source: 'Fixture',
+    pro: {
+      modelVersion: 'p1-state-space-v1', modelConfigHash: 'fixture', throughMs: 1, asOfMs: 2,
+      teams: {}, priorDefault: { predictiveRating: 1500, predictiveUncertainty: 80, league: 'LCK',
+        leagueVariance: 2, rawLogit: 0 },
+      meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]], gamePredictions: { '0': [matches[0].teamA, 0.7] },
+    },
+  })
+  assert.deepEqual(data.replayEvidence.sourceGames.map(game => game.id), [matches[0].id])
+  assert.equal(data.replayEvidence.predictions.length, 1)
+  assert.equal(data.walkForward.metrics.predictionCount, 1)
+})
+
 test('actual Bo2 replay round trips game forecasts and preserves the draw probability', () => {
   const template = sampleMatches[0]
   const matches: MatchRecord[] = [

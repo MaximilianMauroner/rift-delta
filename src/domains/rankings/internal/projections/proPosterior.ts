@@ -41,19 +41,6 @@ export type ProPublication = {
   }
 }
 
-function lookupPriorDateRating(series: Record<string, number> | undefined, date: string): number | undefined {
-  if (!series) return undefined
-  let bestDate = ''
-  let bestValue: number | undefined
-  for (const [d, value] of Object.entries(series)) {
-    if (d < date && d > bestDate && Number.isFinite(value)) {
-      bestDate = d
-      bestValue = value
-    }
-  }
-  return bestValue
-}
-
 function lookupDateRating(series: Record<string, number> | undefined, date: string): number | undefined {
   if (!series) return undefined
   const exact = series[date]
@@ -255,52 +242,29 @@ export function posteriorOdds(a: ProPosterior, b: ProPosterior, model: Pick<ProP
   }
 }
 
+export function matchedGameProbabilities(matches: MatchRecord[], pro: ProPublication) {
+  const probabilities = new Map<string, number>()
+  for (const match of matches) {
+    const entry = match.sourceGameId ? pro.gamePredictions?.[match.sourceGameId] : undefined
+    if (!entry || !Number.isFinite(entry[1])) continue
+    const blue = canonicalTeamNameFor(entry[0])
+    if (blue === canonicalTeamNameFor(match.teamA)) probabilities.set(match.id, entry[1])
+    else if (blue === canonicalTeamNameFor(match.teamB)) probabilities.set(match.id, 1 - entry[1])
+  }
+  return probabilities
+}
+
 export function projectWalkForwardPredictions(
   predictions: PregamePrediction[],
   matches: MatchRecord[],
   pro: ProPublication,
+  probabilities = matchedGameProbabilities(matches, pro),
 ): PregamePrediction[] {
-  const gamePredictions = pro.gamePredictions
-  if (!gamePredictions || predictions.length === 0) return predictions
-  const sourceGameIdByMatchId = new Map<string, string>()
-  for (const match of matches) {
-    if (match.sourceGameId) sourceGameIdByMatchId.set(match.id, match.sourceGameId)
-  }
-  const priorPosterior = (team: string, date: string): ProPosterior => {
-    const base = pro.teams[team] ?? pro.priorDefault
-    const rating = lookupPriorDateRating(pro.history?.[team], date) ?? initialTeamRating
-    const uncertainty = lookupPriorDateRating(pro.uncertaintyHistory?.[team], date)
-      ?? pro.priorDefault?.predictiveUncertainty
-      ?? base?.predictiveUncertainty
-      ?? 80
-    return {
-      predictiveRating: rating,
-      predictiveUncertainty: uncertainty,
-      league: base?.league ?? 'unknown',
-      leagueVariance: base?.leagueVariance ?? pro.priorDefault?.leagueVariance ?? 2.0,
-      rawLogit: 0,
-    }
-  }
-  return predictions.map((prediction) => {
-    const sourceGameId = sourceGameIdByMatchId.get(prediction.id)
-    const entry = sourceGameId ? gamePredictions[sourceGameId] : undefined
-    let pA: number | undefined
-    if (entry) {
-      const [rawBlueTeam, rawBlueProb] = entry
-      if (typeof rawBlueProb === 'number' && Number.isFinite(rawBlueProb)) {
-        const blueTeam = canonicalTeamNameFor(rawBlueTeam)
-        const teamA = canonicalTeamNameFor(prediction.teamA)
-        const teamB = canonicalTeamNameFor(prediction.teamB)
-        if (blueTeam === teamA) pA = rawBlueProb
-        else if (blueTeam === teamB) pA = 1 - rawBlueProb
-      }
-    }
-    if (pA === undefined) {
-      // Match not in Oracle's Elixir (e.g. Leaguepedia-only): score with strictly prior-date P1 state.
-      const a = priorPosterior(prediction.teamA, prediction.date)
-      const b = priorPosterior(prediction.teamB, prediction.date)
-      pA = posteriorOdds(a, b, pro, 1, 0).game
-    }
+  if (!pro.gamePredictions) return predictions
+  return predictions.flatMap((prediction) => {
+    const pA = probabilities.get(prediction.id)
+    // Final calibration and league state are unavailable at historical cutoffs.
+    if (pA === undefined) return []
     const clampedA = Math.min(1 - 1e-6, Math.max(1e-6, pA))
     const roundedA = Number(clampedA.toFixed(6))
     const roundedB = Number((1 - roundedA).toFixed(6))
