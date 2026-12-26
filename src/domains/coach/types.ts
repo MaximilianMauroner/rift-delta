@@ -87,7 +87,7 @@ const player = z.strictObject({
     pillars: z.record(z.enum(pillars), z.strictObject({ score, evidence: name })),
   }),
   impact: z.strictObject({ score, events: z.array(credit), economyPp: points }),
-  purchases: z.array(z.strictObject({ second: count, item: name })),
+  purchases: z.array(z.strictObject({ second: count, item: name, itemId: id.optional() })),
 })
 const curve = z.array(z.strictObject({
   second: count, blueProb: probability, event: name.optional(),
@@ -97,7 +97,7 @@ const moment = z.strictObject({
 })
 export const counterfactualSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('champion'), playerId: name, second: count, championId: id }),
-  z.strictObject({ kind: z.literal('item'), playerId: name, second: count, item: name, replacement: name }),
+  z.strictObject({ kind: z.literal('item'), playerId: name, second: count, item: name, itemId: id.optional(), replacement: name }),
 ])
 export const simulationSchema = z.strictObject({
   isSimulation: z.literal(true).optional(), label: z.literal('Simulation'), change: counterfactualSchema, timelineCurve: curve,
@@ -140,7 +140,8 @@ export const matchReviewSchema = z.strictObject({
         const change = simulation.change
         return row.playerId === change.playerId && (change.kind === 'champion'
           ? !players.some(p => p.championId === change.championId)
-          : change.item !== change.replacement && row.purchases.some(p => p.second === change.second && p.item === change.item))
+          : change.item !== change.replacement && row.purchases.some(p => p.second === change.second && p.item === change.item
+            && (change.itemId === undefined || p.itemId === change.itemId)))
       })))
 }, 'Check the lineup, unique impact credits and simulation timeline.')
 export type MatchReviewResponse = z.infer<typeof matchReviewSchema>
