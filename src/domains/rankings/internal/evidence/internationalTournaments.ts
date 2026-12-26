@@ -273,6 +273,7 @@ export function projectTournamentStandings(
       ...standing,
       // The predictive rating belongs to the snapshot date, not the event end.
       // Cleared so odds on an event board come from the event-end Power shown.
+      replayModel: { version: `${tournament.modelVersion}-checkpoint`, configHash: tournament.modelConfigHash },
       predictiveRating: undefined,
       predictiveUncertainty: undefined,
       rating: movement.endRating,
