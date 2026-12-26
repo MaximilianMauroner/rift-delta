@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import numpy as np
 import pyarrow.parquet as pq
+from rift_ml.lake.pro import check_rules
 from scipy.special import expit, logit
 
 DAY = 86400000
@@ -51,6 +52,7 @@ def read_games(lake):
     columns = COLUMNS + [
         f"{action}{i}" for action in ("pick", "ban") for i in range(1, 6)
     ]
+    check_rules(lake / "pro_games.parquet")
     rows = pq.read_table(lake / "pro_games.parquet", columns=columns).to_pylist()
     for row in rows:
         row["year"] = int(row["date"][:4])

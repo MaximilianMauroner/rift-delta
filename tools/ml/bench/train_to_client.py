@@ -380,6 +380,11 @@ def main():
         parser.error("Assertions must be enabled")
     if (args.materialized_roles or args.link_tables) and args.product != "coach":
         parser.error("--link-tables and --materialized-roles only apply to Coach")
+    if args.product == "coach":
+        from rift_ml.serve.export import PRO_SLOTS, check_pro_rules, sources
+
+        # Packaging comes after the paid fit, so refuse outdated Pro models before it.
+        check_pro_rules(sources([args.companion], PRO_SLOTS))
     os.umask(0o077)
     if args.resume and (
         args.product != "coach" or not (args.work / ".continuity.json").is_file()

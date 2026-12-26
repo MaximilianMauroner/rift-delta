@@ -725,6 +725,29 @@ class CollectorFlow(unittest.TestCase):
             resumed.fetch_pending(other)
             self.assertEqual(attempts, [deadline])
 
+    def test_games_that_keep_failing_do_not_stop_new_players(self):
+        clock = FakeClock()
+        pending = []
+        ids = [f"NA1_{i}" for i in range(400)]
+        source = collector.attribution_for(seed("p"), Window(RETROSPECTIVE, 0, HOUR))
+        collector.merge_discoveries(ids, source, set(), pending, "original")
+        with patch("time.time", clock), tempfile.TemporaryDirectory() as tmp:
+            archive = collector.Archive(config := make_config(pathlib.Path(tmp)))
+            self.addCleanup(archive.store.close)
+            strata = collector.Collector(config, collector.RiotClient("k"), archive, collector.new_state(config),
+                                         random.Random(0)).strata_stats()
+
+            def load(count, waiting):
+                items = [dict(item) for item in pending[:count]]
+                for item in items[:waiting]:
+                    item["retryAtMs"] = int(clock() * 1000) + HOUR
+                return collector.scan_pending(items, strata)[1][RETROSPECTIVE]
+
+            self.assertEqual(load(40, 0), 40)
+            self.assertEqual(load(40, 40), 4)
+            # An outage can still not queue without end.
+            self.assertEqual(load(400, 400), 40)
+
     def test_transient_failure_survives_restart(self):
         for history in (False, True):
             with self.subTest(history=history), tempfile.TemporaryDirectory() as tmp:
