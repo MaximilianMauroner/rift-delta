@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useLayoutEffect, type RefObject } from 'react'
 import type { ChampionsRouteState } from '../../browser/champions/navigation'
 
 /**
@@ -66,7 +66,8 @@ export function useChampionFocus(
   { role, championId }: ChampionsRouteState, previousRef: RefObject<FocusedState>,
   ready: boolean, listHeading: RefObject<HTMLHeadingElement | null>,
 ) {
-  useEffect(() => {
+  // With the render, not after it: a reader can go back as soon as the page is visible.
+  useLayoutEffect(() => {
     const from = previousRef.current
     const { held } = from
     const moved = from.championId !== championId
