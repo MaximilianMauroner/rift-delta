@@ -123,6 +123,10 @@ fn split(out: Vec<Vec<Decision>>, parts: usize) -> Vec<Vec<Decision>> {
 fn main() -> Result<()> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     match raw_args.first().map(String::as_str) {
+        Some("--format-version") => {
+            println!("{}", c3_fit::GPU_PROBS_VERSION);
+            return Ok(());
+        }
         Some("--solve-direct") => {
             let mut threads = std::thread::available_parallelism()
                 .map(|n| n.get())

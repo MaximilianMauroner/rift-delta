@@ -221,15 +221,38 @@ The [aggregate timings](pipeline-fit-timings.json) retain unrounded intervals, h
 
 ### Prepare a private Colab runtime
 
-Use separate private runtimes for Pro and Coach. Allocate a high-memory CPU runtime for Pro and an L4 GPU runtime with at least 50 GiB RAM and adequate scratch storage for Coach. The encoded frame file alone is 43.53 GB. Use a fresh private directory and check free space before staging inputs. Do not copy credentials, mounted drives, unfiltered project directories or the whole artifacts tree. The [runtime check](../../tools/ml/rift_ml/compute.py) rejects training on the coding VM, including small fits and resumes.
+Use separate private runtimes for Pro and Coach, one after the other. Allocate a high-memory CPU runtime for Pro and an L4 GPU runtime with at least 50 GiB RAM and adequate scratch storage for Coach. The encoded frame file alone is 43.53 GB. Use a fresh private directory and check free space before staging inputs. Do not copy credentials, mounted drives, unfiltered project directories or the whole artifacts tree. The [runtime check](../../tools/ml/rift_ml/compute.py) rejects training on the coding VM, including small fits and resumes.
+
+Open each session with the [Colab runner](../../tools/ml/colab/runner.py), never with `colab new`: a session opened by hand has no time limit. With the plan below the runner opens a session, holds it, and stops it after 8 hours at the latest (`--total-limit-h`). It must keep running the whole time, so leave it in its own terminal. It starts only while the account has no other session, so finish Pro before Coach. The limit applies to each session: both together may take 16 hours, and about 19 in the worst case, when saving and stopping also take as long as they can. It saves nothing of the work below: download the outputs before the limit. If it ends with "still open and costs money", it holds nothing: run the stop command it shows.
 
 With the authenticated Colab CLI, use a unique session name for each job. From the controller, stage the source and retained inputs only. The [table transfer](../../tools/ml/colab/stage_tables.py) reads each original file sequentially at a capped rate and verifies its [expected size and SHA-256](../../tools/ml/colab/coach-tables.json) on the Coach runtime. Repeating the transfer after disconnection resumes at the last received byte. Use an existing Colab SSH identity or set `COLAB_SSH_IDENTITY` to its path. Keep the sessions private and supervised until the outputs have been checked and copied.
 
 ```bash
 set -euo pipefail
 umask 077
-colab new -s "$PRO_SESSION" --high-mem
-colab new -s "$COACH_SESSION" --gpu L4
+cat > hold.json <<'JSON'
+{"remote_root": "/content", "setup": [], "stages": [
+  {"name": "ready", "command": "mkdir -p ready && date > ready/at", "outputs": ["ready"]}]}
+JSON
+```
+
+In its own terminal, for Pro:
+
+```bash
+python3 -B tools/ml/colab/runner.py --plan hold.json --keep-session \
+  --session "$PRO_SESSION" --gpu none --high-mem --out "$PRO_SESSION-runner"
+```
+
+In its own terminal, for Coach, once the Pro session is stopped:
+
+```bash
+python3 -B tools/ml/colab/runner.py --plan hold.json --keep-session \
+  --session "$COACH_SESSION" --gpu L4 --out "$COACH_SESSION-runner"
+```
+
+In another terminal, while the runner holds the Coach session:
+
+```bash
 ionice -c 3 nice -n 19 python3 -B tools/ml/colab/stage_tables.py \
   --session "$COACH_SESSION" --lake "$COACH_LAKE" --mib-per-sec 6
 ```
@@ -548,7 +571,7 @@ To reproduce the export comparison, use the same 640-game GPU control twice in f
   gpu-control3/timings.json gpu-control4/timings.json
 ```
 
-Download the reports and retain the private model and prediction outputs separately. Verify successful reads before stopping each dedicated runtime. On the controller, `colab stop -s "$PRO_SESSION"` and `colab stop -s "$COACH_SESSION"` release the sessions. Confirm with `colab sessions`. If Colab is unavailable, stop and report the blocker. Never move a fit or a replay onto the coding VM.
+Download the reports and retain the private model and prediction outputs separately. Verify successful reads before stopping each dedicated runtime. Then press Ctrl-C in the terminal of the runner. It stops the session and confirms that; if it reports that the session may still be running, use the command it names. Confirm with `colab sessions`. If Colab is unavailable, stop and report the blocker. Never move a fit or a replay onto the coding VM.
 
 Only small report checks need to run outside Colab. The [checker](../../tools/ml/bench/train_check.py) supports an individual timing file, combining five reports, or checking the published evidence and [ledger](../model-program.md) without any arguments. These checks cover elapsed sums, duplicate runs, chronology counts, slot coverage and browser evidence. The no-argument `train_repeat.py` check verifies the interrupted run through fold five only. A complete comparison requires `--compare` with both private fit directories on the same Colab runtime. These checks cannot establish model quality or recreate the private inputs.
 
