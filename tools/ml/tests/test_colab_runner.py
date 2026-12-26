@@ -1,9 +1,12 @@
 """The Colab runner against a fake `colab` executable. No real session is ever started."""
 
+import ast
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import signal
 import subprocess
@@ -252,138 +255,15 @@ def test_ssh_identity_reaches_every_ssh_call(env):
 QUIET = ("--heartbeat-s", "30")  # These tests do not look at heartbeats.
 
 
-def quiet(env, *extra, **kw):
-    return run(env, *QUIET, *extra, **kw)
-
-
-def tagged(name, tag="v1", needs=None):
-    """A stage whose output names its own version and copies what it read upstream."""
-    read = f"cat models/{needs}/done;" if needs else ""
-    out = f"models/{name}"
-    return stage(name, f"mkdir -p {out} && ( {read} echo {name}-{tag} ) > {out}/done")
-
-
-def launched(env):
-    return [n for line in ssh_lines(env) for n in ORDER if f"> .runner/{n}.log" in line]
-
-
-def result_of(env, name):
-    return (env["tmp"] / f"out/extracted/models/{name}/done").read_text().split()
-
-
-def chain(tag="v1"):
-    return [tagged("c1"), tagged("c2", tag, "c1"), tagged("oof", needs="c2")]
-
-
-def change_command(env):
-    return chain("v2")
-
-
-def change_code(env):
-    (env["bundle"] / "notes.txt").write_text("other code")
-    return chain()
-
-
-def change_data(env):
-    with open(env["bundle"] / "lake/frames.parquet", "r+b") as f:
-        f.write(b"x")  # Same size, other content.
-    return chain()
-
-
-def forget_identity(env):
-    (env["tmp"] / "out/c2.tar.gz.run.json").unlink()  # As written by older runners.
-    return chain()
-
-
-@pytest.mark.parametrize("fresh_vm", [True, False])
-@pytest.mark.parametrize(
-    ("change", "rerun"),
-    [
-        (change_command, ["c2", "oof"]),
-        (change_code, ["c1", "c2", "oof"]),
-        (change_data, ["c1", "c2", "oof"]),
-        (forget_identity, ["c2", "oof"]),
-        (lambda env: chain(), []),
-    ],
-)
-def test_resume_reruns_stages_from_other_inputs_and_everything_after(env, change, rerun, fresh_vm):
-    assert quiet(env, stages=chain()).returncode == 0
-    if fresh_vm:
-        shutil.rmtree(env["remote"])
-    (env["tmp"] / "colab.log").unlink()
-    stages = change(env)
-    if not fresh_vm and change is forget_identity:
-        rerun = []  # The VM still proves its own run, so only the download repeats.
-    result = quiet(env, "--resume", "--attach", stages=stages)
-    assert result.returncode == 0, result.stderr
-    assert launched(env) == rerun
-    tag = "v2" if change is change_command else "v1"
-    assert result_of(env, "oof") == ["c1-v1", f"c2-{tag}", "oof-v1"]
-
-
-def test_restore_replaces_outputs_of_another_run(env):
-    assert quiet(env, stages=chain()).returncode == 0
-    (env["remote"] / "models/c2/done").write_text("c1-v1 other-run")
-    (env["remote"] / ".runner/c2.run").write_text("0 0")
-    result = quiet(env, "--resume", stages=[*chain(), tagged("c4", needs="c2")])
-    assert result.returncode == 0, result.stderr
-    assert launched(env)[3:] == ["c4"]
-    assert result_of(env, "c4") == ["c1-v1", "c2-v1", "c4-v1"]
-
-
-def test_attached_resume_skips_an_unchanged_upload(env):
-    assert quiet(env, "--keep-session", stages=[tagged("c1")]).returncode == 0
-    (env["tmp"] / "colab.log").unlink()
-    more = [tagged("c1"), tagged("c2", needs="c1")]
-    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
-    assert not any(line.endswith("tar -xf -") for line in ssh_lines(env))
-    (env["bundle"] / "notes.txt").write_text("changed")
-    (env["tmp"] / "colab.log").unlink()
-    assert quiet(env, "--attach", "--resume", stages=more).returncode == 0
-    assert any(line.endswith("tar -xf -") for line in ssh_lines(env))
-
-
-def test_resume_adopts_a_stage_still_running_from_the_same_inputs(env):
-    slow = [stage("c1", "sleep 3; mkdir -p models/c1 && echo done > models/c1/done")]
-    first = subprocess.Popen(
-        argv(env, *QUIET, "--keep-session", stages=slow), env=env["env"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    deadline = time.time() + 30
-    while not (env["remote"] / ".runner/c1.pid").exists():
-        assert time.time() < deadline and first.poll() is None
-        time.sleep(0.02)
-    first.send_signal(signal.SIGTERM)
-    first.wait(timeout=30)
-    (env["tmp"] / "colab.log").unlink()
-    result = quiet(env, "--attach", "--resume", stages=slow)
-    assert result.returncode == 0, result.stderr
-    assert "already running" in result.stderr and launched(env) == []
-
-
-def test_resume_needs_the_bundle(env):
-    command = argv(env, *QUIET, "--resume")
-    at = command.index("--bundle")
-    del command[at : at + 2]
-    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
-    assert result.returncode and "--resume needs --bundle" in result.stderr
-    assert calls(env) == []
-
-
-def test_default_plan_needs_native_binaries_and_every_input(env):
-    command = argv(env, *QUIET)
-    at = command.index("--plan")
-    del command[at : at + 2]
-    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
-    assert result.returncode == 1 and calls(env) == []  # Fails before a session is billed.
-    for name in ("bin/rift-ml-choices", "lake/events.parquet", "ddragon"):
-        assert name in result.stderr
-
-
-def test_default_plan_recipe_and_native_environment():
+def load_runner():
     spec = importlib.util.spec_from_file_location("runner", RUNNER)
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
+    return runner
+
+
+def test_default_plan_recipe_and_native_environment():
+    runner = load_runner()
     plan = runner.load_plan(None)
     text = {s["name"]: runner.stage_script(plan, s, "/r").replace("'\"'\"'", "'") for s in plan["stages"]}
     assert "--width 128 --layers 4 --batch-size 32 --epochs 20 --trees 1000" in text["c2"]
@@ -392,12 +272,6 @@ def test_default_plan_recipe_and_native_environment():
     for script in text.values():
         assert "export RIFT_ML_NATIVE=require;" in script
         assert "export RIFT_ML_NATIVE_DIR=/r/bin;" in script
-
-
-@pytest.mark.parametrize("output", ["/etc", "../other", "."])
-def test_outputs_stay_inside_the_remote_root(env, output):
-    bad = dict(stage("c1"), outputs=[output])
-    assert "inside the remote root" in quiet(env, stages=[bad]).stderr
 
 
 def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypatch):
@@ -411,35 +285,222 @@ def test_required_native_binary_fails_instead_of_falling_back(tmp_path, monkeypa
         native.binary("ml-choices")
 
 
-def test_bundle_holds_every_input_the_default_plan_requires(tmp_path, monkeypatch):
+
+def sources(tmp_path, monkeypatch):
+    """Small stand-ins for everything `pipeline --colab-bundle` collects."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
     from rift_ml import pipeline
-    from rift_ml.world_model import features
 
     lake, root, dd, binaries = (tmp_path / n for n in ("lake", "models", "dd", "native"))
     for folder in (lake, root / "c1_entities", dd / "16.1.1", binaries):
         folder.mkdir(parents=True)
-    (dd / "16.1.1/item.json").write_text("{}")
-    for t in ("matches", "history", "frames"):
+    pq.write_table(pa.table({"patch": ["16.1", "16.1"]}), lake / "matches.parquet")
+    for t in ("history", "frames", "events", "structure"):
         (lake / f"{t}.parquet").write_bytes(t.encode())
-    monkeypatch.setattr(pipeline, "verify_manifest", lambda *a: {"slot": "c1_entities"})
-    monkeypatch.setattr(features, "write_structure", lambda lake, path: path.write_bytes(b"s"))
-    monkeypatch.setenv("RIFT_ML_NATIVE_DIR", str(binaries))
-    target = tmp_path / "bundle"
-    with pytest.raises(FileNotFoundError, match="events.parquet.*rift-ml-encode.*rift-ml-choices"):
-        pipeline.bundle(lake, root, target, dd)
-    assert not target.exists()
-    (lake / "events.parquet").write_bytes(b"events")
+    for name in ("championFull.json", "item.json"):
+        (dd / "16.1.1" / name).write_text("{}")
+    (root / "c1_entities/manifest.json").write_text("{}")
     for name in ("rift-ml-encode", "rift-ml-choices"):
-        (binaries / name).write_text("#!/bin/sh")
+        (binaries / name).write_text("#!/bin/sh\n")
         (binaries / name).chmod(0o755)
-    pipeline.bundle(lake, root, target, dd)
-    spec = importlib.util.spec_from_file_location("runner", RUNNER)
-    runner = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(runner)
-    for name in runner.DEFAULT_PLAN["requires"]:
-        assert (target / name).exists(), name
-    assert os.access(target / "bin/rift-ml-choices", os.X_OK)
-    hashes = json.loads((target / "lake/bundle.json").read_text())["lake"]
-    assert set(hashes) == {
-        f"{t}.parquet" for t in ("matches", "history", "frames", "events", "structure")
-    }
+    monkeypatch.setattr(pipeline, "verify_manifest", lambda *a: {"slot": "c1_entities"})
+    monkeypatch.setenv("RIFT_ML_NATIVE_DIR", str(binaries))
+    return lake, root, dd, binaries
+
+
+@pytest.fixture
+def bundle(tmp_path, monkeypatch):
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    pipeline.bundle(lake, root, tmp_path / "built", dd)
+    return tmp_path / "built"
+
+
+def default_run(env, bundle, *extra):
+    """The default plan's own preflight. A session would show up in `calls`."""
+    command = argv(dict(env, bundle=bundle), *QUIET, *extra)
+    at = command.index("--plan")
+    del command[at : at + 2]
+    env["env"]["FAKE_FAIL_NEW"] = "1"  # Stop right after the preflight.
+    return subprocess.run(
+        command, env=env["env"], capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+def test_a_complete_bundle_reaches_session_creation(env, bundle):
+    default_run(env, bundle)
+    assert [c["argv"][0] for c in calls(env)] == ["new", "stop"]
+
+
+def empty_files(bundle):
+    for path in bundle.rglob("*"):
+        if path.is_file() and path.name != "bundle.json":
+            path.write_bytes(b"")
+
+
+def ddragon_file(bundle):
+    shutil.rmtree(bundle / "ddragon")
+    (bundle / "ddragon").write_text("not a folder")
+
+
+def patch_dir_file(bundle):
+    shutil.rmtree(bundle / "ddragon/16.1.1")
+    (bundle / "ddragon/16.1.1").write_text("not a folder")
+
+
+def change_table(bundle):
+    path = bundle / "lake/frames.parquet"
+    path.write_bytes(b"F" * path.stat().st_size)
+
+
+@pytest.mark.parametrize(
+    ("damage", "named"),
+    [
+        (empty_files, "lake/frames.parquet"),
+        (ddragon_file, "ddragon"),
+        (patch_dir_file, "ddragon/16.1.1"),
+        (lambda b: (b / "bin/rift-ml-choices").chmod(0o644), "bin/rift-ml-choices"),
+        (lambda b: (b / "bin/rift-ml-encode").unlink(), "bin/rift-ml-encode"),
+        (lambda b: (b / "ddragon/16.1.1/item.json").unlink(), "ddragon/16.1.1/item.json"),
+        (lambda b: (b / "rift_ml/specialists.py").unlink(), "rift_ml/specialists.py"),
+        (lambda b: (b / "c1_entities/manifest.json").unlink(), "c1_entities/manifest.json"),
+        (lambda b: (b / "ddragon/16.1.2").mkdir() or shutil.copytree(
+            b / "ddragon/16.1.1", b / "ddragon/16.1.2", dirs_exist_ok=True), "ddragon/16.1.2"),
+        (change_table, "lake/frames.parquet"),
+        (lambda b: (b / "lake/bundle.json").unlink(), "lake/bundle.json"),
+        (lambda b: (b / "lake/bundle.json").write_text("{}"), "lake/bundle.json"),
+        (lambda b: (b / "lake/bundle.json").write_text("not json"), "lake/bundle.json"),
+    ],
+)
+def test_an_unusable_bundle_fails_before_a_session_opens(env, bundle, damage, named):
+    damage(bundle)
+    result = default_run(env, bundle)
+    assert result.returncode == 1 and named in result.stderr, result.stderr
+    assert calls(env) == []
+
+
+def test_a_required_patch_missing_from_the_catalog_fails_first(env, bundle):
+    spec = json.loads((bundle / "lake/bundle.json").read_text())
+    spec["patches"].append("16.2")
+    (bundle / "lake/bundle.json").write_text(json.dumps(spec))
+    result = default_run(env, bundle)
+    assert result.returncode == 1 and "16.2" in result.stderr and calls(env) == []
+
+
+def test_the_default_plan_needs_a_bundle_on_a_new_session(env, bundle):
+    command = argv(env, *QUIET)
+    for flag in ("--plan", "--bundle"):
+        at = command.index(flag)
+        del command[at : at + 2]
+    result = subprocess.run(command, env=env["env"], capture_output=True, text=True, check=False)
+    assert result.returncode == 1 and "--bundle" in result.stderr and calls(env) == []
+
+
+def test_files_left_on_the_vm_by_another_bundle_stop_the_run(env, bundle):
+    """The resolver would pick a newer leftover patch folder over the bundled one."""
+    left = env["remote"] / "ddragon/16.1.2"
+    left.mkdir(parents=True)
+    (left / "item.json").write_text("{}")
+    result = default_run(env, bundle, "--attach")
+    assert result.returncode == 1 and "ddragon/16.1.2/item.json" in result.stderr
+    assert (left / "item.json").exists()  # Reported, never deleted.
+    assert not any("pip install" in line for line in ssh_lines(env))
+
+
+def test_builder_names_every_missing_input_and_writes_nothing(tmp_path, monkeypatch):
+    from rift_ml import pipeline
+
+    lake, root, dd, binaries = sources(tmp_path, monkeypatch)
+    (lake / "events.parquet").write_bytes(b"")
+    (binaries / "rift-ml-encode").unlink()
+    (binaries / "rift-ml-choices").chmod(0o644)
+    (dd / "16.1.1/item.json").write_text("")
+    with pytest.raises(FileNotFoundError) as error:
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    for name in ("events.parquet", "rift-ml-encode", "rift-ml-choices", "16.1.1/item.json"):
+        assert name in str(error.value)
+    assert not (tmp_path / "built").exists()
+
+
+def test_builder_refuses_a_folder_that_holds_anything(tmp_path, monkeypatch):
+    from rift_ml import pipeline
+
+    lake, root, dd, _ = sources(tmp_path, monkeypatch)
+    left = tmp_path / "built/ddragon/16.1.2/item.json"
+    left.parent.mkdir(parents=True)
+    left.write_text("{}")
+    with pytest.raises(FileExistsError, match="not empty"):
+        pipeline.bundle(lake, root, tmp_path / "built", dd)
+    assert left.read_text() == "{}" and not (tmp_path / "built/lake").exists()
+
+
+ML = RUNNER.parents[1]
+
+
+def signature(module, name):
+    """A function's real signature, read from its source: importing the stages needs torch."""
+    path = ML / Path(*module.split("."))
+    package = path.is_dir()
+    path = path / "__init__.py" if package else path.with_suffix(".py")
+    for node in ast.parse(path.read_text()).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            a = node.args
+            for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg):
+                if arg is not None:
+                    arg.annotation = None
+            a.defaults = [ast.Constant(None) for _ in a.defaults]
+            a.kw_defaults = [d and ast.Constant(None) for d in a.kw_defaults]
+            space = {}
+            exec(f"def f({ast.unparse(a)}): pass", space)
+            return inspect.signature(space["f"])
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if (alias.asname or alias.name) == name:
+                    parts = module.split(".")
+                    base = parts[: len(parts) - node.level + package] if node.level else []
+                    return signature(".".join([*base, *filter(None, [node.module])]), alias.name)
+    raise AssertionError(f"{module} has no function {name}")
+
+
+def check_calls(code):
+    """Bind every call to a `rift_ml` function in ``code`` and return the names checked."""
+    tree = ast.parse(code)
+    names, checked = {}, []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module.split(".")[0] == "rift_ml":
+            for alias in node.names:
+                names[alias.asname or alias.name] = node.module, alias.name
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in names:
+            target = names[f.id]
+        elif isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id in names:
+            target = ".".join(names[f.value.id]), f.attr
+        else:
+            continue
+        signature(*target).bind(*node.args, **{k.arg: k.value for k in node.keywords})
+        checked.append(target[1])
+    return checked
+
+
+def test_stage_commands_match_the_functions_they_call():
+    checked = []
+    for stage in load_runner().DEFAULT_PLAN["stages"]:
+        words = shlex.split(stage["command"])
+        for flag, code in zip(words, words[1:]):
+            if flag == "-c":
+                checked += check_calls(code)
+    assert sorted(checked) == sorted([
+        "oof_predict", "load", "draft_model", "load", "ratings", "extract_native", "choices"
+    ])
+
+
+def test_the_call_check_catches_an_argument_that_was_removed():
+    start = "from rift_ml import specialists as s; s.extract_native(1, 2, 3, out=4, "
+    assert check_calls(start + "sharded=True)") == ["extract_native"]
+    with pytest.raises(TypeError, match="shards_dir"):
+        check_calls(start + "shards_dir=5)")

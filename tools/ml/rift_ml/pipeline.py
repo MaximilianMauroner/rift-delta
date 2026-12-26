@@ -15,37 +15,79 @@ from .compute import require_colab
 BUNDLE_BINARIES = ("ml-encode", "ml-choices")
 
 
+def _filled(path):
+    return path.is_file() and path.stat().st_size > 0
+
+
+def require_clean(target):
+    """Leftovers of an older bundle would be uploaded and used, so never build over them."""
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise FileExistsError(f"{target} is not empty. Choose a new folder for the bundle")
+
+
+def _patch_files_missing(lake, ddragon):
+    """(patches the lake needs, their missing or empty Data Dragon files)."""
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
+
+    from .lake.ddragon import resolve_ddragon_patch_dir
+
+    table = pq.read_table(lake / "matches.parquet", columns=["patch"])
+    patches, missing = sorted(pc.unique(table["patch"]).to_pylist()), []
+    for patch in patches:
+        try:
+            folder = resolve_ddragon_patch_dir(ddragon, patch)
+        except OSError:
+            missing.append(f"{ddragon}/{patch}")
+            continue
+        files = (folder / "championFull.json", folder / "item.json")
+        missing += [str(p) for p in files if not _filled(p)]
+    return patches, missing
+
+
 def bundle(lake, root, target, ddragon):
-    """Collect every input of the runner's default plan. Fail before copying if one is missing."""
+    """Collect every input of the runner's default plan. Fail before copying if one is missing.
+
+    lake/bundle.json, written last, lists every file with its digest and the patches the
+    matches need. The runner compares the bundle with it before it opens a session.
+    """
     package = Path(__file__).parent
+    require_clean(target)
     verify_manifest(root / "c1_entities", "c1_entities")
     tables = [lake / f"{t}.parquet" for t in ("matches", "history", "frames", "events")]
-    missing = [str(p) for p in tables if not p.is_file()]
-    if not (ddragon.is_dir() and any(ddragon.iterdir())):
-        missing.append(str(ddragon))
-    binaries = {name: native.binary(name) for name in BUNDLE_BINARIES}
-    missing += [f"rift-{name} (build worker/ first)" for name, path in binaries.items() if not path]
+    missing, patches = [str(p) for p in tables if not _filled(p)], []
+    if not ddragon.is_dir():
+        missing.append(f"{ddragon} (not a folder)")
+    elif _filled(tables[0]):
+        patches, files = _patch_files_missing(lake, ddragon)
+        missing += files
+    binaries = []
+    for name in BUNDLE_BINARIES:
+        try:
+            path = native.binary(name)
+        except FileNotFoundError:
+            path = None
+        if path is None or not _filled(path):
+            missing.append(f"rift-{name} (build worker/ first)")
+        else:
+            binaries.append(path)
     if missing:
         raise FileNotFoundError("Bundle inputs missing: " + ", ".join(missing))
-    target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
         package,
         target / "rift_ml",
         dirs_exist_ok=True,
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    shutil.copytree(root / "c1_entities", target / "c1_entities", dirs_exist_ok=True)
-    shutil.copytree(ddragon, target / "ddragon", dirs_exist_ok=True)
-    (target / "bin").mkdir(exist_ok=True)
-    for path in binaries.values():
+    shutil.copytree(root / "c1_entities", target / "c1_entities")
+    shutil.copytree(ddragon, target / "ddragon")
+    (target / "bin").mkdir()
+    for path in binaries:
         shutil.copy(path, target / "bin")
     shutil.copy(package.parent / "colab/train_c2_world.ipynb", target)
-    (target / "lake").mkdir(exist_ok=True)
-    hashes = {}
+    (target / "lake").mkdir()
     for path in tables:
         shutil.copy(path, target / "lake")
-        with path.open("rb") as stream:
-            hashes[path.name] = file_digest(stream, "sha256").hexdigest()
     structure_path = target / "lake/structure.parquet"
     if (lake / "structure.parquet").exists():
         shutil.copy(lake / "structure.parquet", structure_path)
@@ -53,15 +95,22 @@ def bundle(lake, root, target, ddragon):
         from .world_model.features import write_structure
 
         write_structure(lake, structure_path)
-    with structure_path.open("rb") as stream:
-        hashes[structure_path.name] = file_digest(stream, "sha256").hexdigest()
+    files = {}
+    for path in sorted(p for p in target.rglob("*") if p.is_file()):
+        with path.open("rb") as stream:
+            files[str(path.relative_to(target))] = file_digest(stream, "sha256").hexdigest()
     (target / "lake/bundle.json").write_text(
         json.dumps(
-            dict(lake=hashes, entities=verify_manifest(target / "c1_entities", "c1_entities")),
+            dict(
+                lake={Path(n).name: d for n, d in files.items() if n.startswith("lake/")},
+                entities=verify_manifest(target / "c1_entities", "c1_entities"),
+                patches=patches,
+                files=files,
+            ),
             indent=2,
         )
+        + "\n"
     )
-
 
 def evaluate_oof(lake, path):
     import numpy as np
@@ -102,6 +151,8 @@ def main():
     # Even a bundle-only invocation can scan the entire event table and
     # materialize the structure sidecar for training.
     require_colab()
+    if args.colab_bundle:
+        require_clean(args.colab_bundle)  # Before hours of training, not after.
     if args.device and not args.coach:
         parser.error("--device requires --coach")
     if args.device == "cuda":

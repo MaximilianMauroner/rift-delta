@@ -24,13 +24,11 @@ Lessons encoded here:
   --resume skips stages that have a verified tarball. If the VM lacks those outputs, it streams
   them back up. With --attach --resume, a stage that already finished remotely is downloaded
   without rerunning it, and a stage that is still running is awaited.
-* Stale results: --resume reuses a stage only if its key matches. The key covers the command,
-  outputs, environment, setup, every bundled file (code, binaries, data) and the exact run of
-  each earlier stage, so rerunning a stage also reruns everything after it. Tarballs from before
-  keys existed are rerun. --resume needs --bundle, because the inputs cannot be checked without it.
 * Native code: the default plan sets RIFT_ML_NATIVE=require. A missing binary fails the run
-  instead of silently using the much slower Python path. Inputs in `requires` are checked before
-  a session starts.
+  instead of silently using the much slower Python path.
+* Bundle check: a plan with `requires` compares the bundle with the file list and digests that
+  `pipeline --colab-bundle` wrote, before a session starts. After the upload the VM must hold
+  exactly those files in the bundled folders.
 * Cost: `colab stop -s <session>` runs on success, on any error and on SIGINT, SIGTERM or
   SIGHUP (try/finally plus signal handlers). --keep-session disables this.
 
@@ -50,7 +48,7 @@ lake/bundle.json against that manifest. Default order: c1, c2, oof, c4, c5, c3.
 """
 
 import argparse
-from hashlib import file_digest, sha256 as sha256_bytes
+from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -61,7 +59,6 @@ import sys
 import tarfile
 import threading
 import time
-import uuid
 
 
 def _py(code):
@@ -85,17 +82,19 @@ DEFAULT_PLAN = {
         "RIFT_ML_NATIVE_DIR": "{root}/bin",
         "RIFT_ML_READ_GAMES": "native",
     },
-    "requires": [
-        "rift_ml/native.py",
-        "lake/bundle.json",
-        "lake/matches.parquet",
-        "lake/history.parquet",
-        "lake/frames.parquet",
-        "lake/events.parquet",
-        "ddragon",
-        "bin/rift-ml-encode",
-        "bin/rift-ml-choices",
-    ],
+    # Bundled path -> kind. Checked before a session starts.
+    "requires": {
+        "rift_ml/native.py": "file",
+        "c1_entities/manifest.json": "file",
+        "lake/matches.parquet": "file",
+        "lake/history.parquet": "file",
+        "lake/frames.parquet": "file",
+        "lake/events.parquet": "file",
+        "lake/structure.parquet": "file",
+        "ddragon": "folder",
+        "bin/rift-ml-encode": "program",
+        "bin/rift-ml-choices": "program",
+    },
     "setup": [
         "pip install -q lightgbm onnx onnxruntime pyarrow scipy orjson",
         _py(
@@ -139,12 +138,11 @@ DEFAULT_PLAN = {
         },
         {
             "name": "c3",
-            # Extract to Parquet and fit from its shards. Without decisions_parquet every
-            # decision becomes a Python object and the slow in-memory fit runs.
-            "command": "rm -rf work/c3_decisions.parquet* && " + _py(
+            # Fit from shards on disk. Without decisions_parquet every decision becomes a Python
+            # object and the slow in-memory fit runs.
+            "command": _py(
                 _SPECIALIST + "p = s.extract_native(lake, dd, oof, out=Path('work/c3_decisions.parquet'), "
-                "shards_dir=Path('work/c3_decisions.parquet.shards')); "
-                "s.choices(lake, dd, r, oof, decisions_parquet=p)"
+                "sharded=True); s.choices(lake, dd, r, oof, decisions_parquet=p)"
             ),
             "outputs": ["models/c3_choices"],
         },
@@ -175,8 +173,47 @@ def stage_script(plan, stage, root):
     return f"{exports}; ( {stage['command']}\n)"
 
 
-def digest_json(value):
-    return sha256_bytes(json.dumps(value, sort_keys=True).encode()).hexdigest()
+def bundle_problems(bundle, requires):
+    """Everything that would make this bundle fail or mislead a stage. Empty when it is usable."""
+    record = bundle / "lake/bundle.json"
+    try:
+        spec = json.loads(record.read_text())
+        files, patches = dict(spec["files"]), list(spec["patches"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return ["lake/bundle.json (missing or without a file list; build the bundle again)"]
+    problems = []
+    for name, kind in requires.items():
+        path = bundle / name
+        if kind == "folder":
+            if not path.is_dir():
+                problems.append(f"{name} (not a folder)")
+        elif not path.is_file() or not path.stat().st_size:
+            problems.append(f"{name} (missing or empty)")
+        elif kind == "program" and not os.access(path, os.X_OK):
+            problems.append(f"{name} (not executable)")
+    for patch in patches or ["?"]:
+        # Same rule as rift_ml.lake.ddragon.resolve_ddragon_patch_dir.
+        if not any(
+            Path(name).parts[0] == "ddragon"
+            and Path(name).name == "championFull.json"
+            and f"{Path(name).parts[1]}.".startswith(f"{patch}.")
+            and f"ddragon/{Path(name).parts[1]}/item.json" in files
+            for name in files
+        ):
+            problems.append(f"ddragon has no championFull.json and item.json for patch {patch}")
+    present = {
+        str(p.relative_to(bundle)): p for p in bundle.rglob("*") if p.is_symlink() or not p.is_dir()
+    }
+    present.pop("lake/bundle.json", None)
+    problems += [f"{name} (listed but missing)" for name in sorted(files.keys() - present.keys())]
+    problems += [f"{name} (not in the file list)" for name in sorted(present.keys() - files.keys())]
+    if problems:
+        return problems  # Do not hash gigabytes of a bundle that is already unusable.
+    return [
+        f"{name} (differs from the file list)"
+        for name, path in sorted(present.items())
+        if path.is_symlink() or sha256(path) != files[name]
+    ]
 
 
 def sha256(path):
@@ -254,39 +291,38 @@ class Runner:
         if unknown:
             raise SystemExit(f"Unknown stages: {sorted(unknown)}")
         self.stages = [s for s in plan["stages"] if s["name"] in wanted]
-        self.inputs = {}  # Bundled file -> SHA-256.
-        self.runs = {}  # Stage -> identity of the run whose outputs are in use.
-        if args.resume and args.bundle is None:
-            raise SystemExit("--resume needs --bundle to prove that finished stages used it")
-
-    # Stage identity -------------------------------------------------------------------------
 
     def check_bundle(self):
-        """Fail on a missing input before a session costs anything, then fingerprint the bundle."""
-        bundle = self.args.bundle
-        if bundle is None:
+        """Fail on an unusable bundle before a session costs anything."""
+        requires = self.plan.get("requires")
+        if not requires:
             return
-        missing = [name for name in self.plan.get("requires", []) if not (bundle / name).exists()]
-        if missing:
-            raise StageFailed(f"bundle {bundle} lacks {', '.join(missing)}")
-        if not self.dry:
-            files = sorted(p for p in bundle.rglob("*") if p.is_file())
-            self.inputs = {str(p.relative_to(bundle)): sha256(p) for p in files}
+        if self.args.bundle is None:
+            if self.args.attach:
+                return  # The VM was filled earlier. Its setup lines still test the binaries.
+            raise StageFailed("this plan needs --bundle: a new session starts empty")
+        problems = bundle_problems(self.args.bundle, requires)
+        if problems:
+            more = f" and {len(problems) - 20} more" if len(problems) > 20 else ""
+            raise StageFailed(f"bundle {self.args.bundle}: {'; '.join(problems[:20])}{more}")
 
-    def key(self, stage):
-        """Everything that decides a stage's result, including which runs it builds on."""
-        names = [s["name"] for s in self.plan["stages"]]
-        earlier = names[: names.index(stage["name"])]
-        return digest_json(
-            {
-                "command": stage["command"],
-                "outputs": stage["outputs"],
-                "env": self.plan.get("env", {}),
-                "setup": self.plan.get("setup", []),
-                "inputs": self.inputs,
-                "earlier": {name: self.runs.get(name) for name in earlier},
-            }
-        )
+    def check_remote_files(self, entries):
+        """An upload adds files but removes none, so leftovers of another bundle would mix in."""
+        find = f"find {shlex.join(entries)} -name __pycache__ -prune -o ! -type d -print"
+        result = self.call(self.ssh(self.in_root(find)), capture=True)
+        if self.dry:
+            return
+        local = {
+            str(p.relative_to(self.args.bundle))
+            for p in self.args.bundle.rglob("*")
+            if not p.is_dir()
+        }
+        extra = sorted(set(result.stdout.splitlines()) - local)
+        if extra:
+            raise StageFailed(
+                f"{self.root} holds files that are not in this bundle: {', '.join(extra[:20])}. "
+                "Use a new session or another --remote-root"
+            )
 
     # Command construction ------------------------------------------------------------------
 
@@ -353,7 +389,7 @@ class Runner:
                 first.wait()
         if any(codes):
             raise StageFailed(f"transfer failed with exit codes {codes}")
-        time.sleep(min(3, self.args.poll_s))  # Let the tunnel close before the next call.
+        time.sleep(3)
 
     def stream_to_file(self, argv, path):
         self.show(f"{shlex.join(argv)} > {shlex.quote(str(path))}")
@@ -391,12 +427,11 @@ class Runner:
         if bundle is None:
             log("no --bundle given; assuming the remote root is already populated")
             return
-        if self.args.attach and not self.dry and self.remote_inputs_match():
-            log("the VM already holds this exact bundle; skipping the upload")
-            return
         entries = sorted(p.name for p in bundle.iterdir())
         consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xf -"))
         self.pipe(["tar", "-C", str(bundle), "-cf", "-", "--", *entries], consumer)
+        if self.plan.get("requires"):
+            self.check_remote_files(entries)
         large = sorted(
             p
             for p in bundle.rglob("*")
@@ -414,17 +449,9 @@ class Runner:
             reversed(line.split(maxsplit=1)) for line in result.stdout.splitlines() if line.strip()
         )
         for name, path in zip(names, large):
-            if remote.get(name, "").strip() != self.inputs[str(path.relative_to(bundle))]:
+            if remote.get(name, "").strip() != sha256(path):
                 raise StageFailed(f"remote digest mismatch for {name}")
         log(f"verified {len(large)} large files remotely")
-
-    def remote_inputs_match(self):
-        lines = "".join(f"{digest}  {name}\n" for name, digest in self.inputs.items())
-        manifest = self.out / "bundle.sha256"
-        manifest.write_text(lines)
-        check = self.in_root("sha256sum --check --status --strict -")
-        with open(manifest, "rb") as source:
-            return subprocess.run(self.ssh(check), stdin=source, check=False).returncode == 0
 
     def setup(self):
         for line in self.plan.get("setup", []):
@@ -435,44 +462,21 @@ class Runner:
 
     def downloaded(self, stage):
         path = self.tarball(stage)
-        record = path.with_name(path.name + ".run.json")
-        if not path.exists():
+        digest = path.with_name(path.name + ".sha256")
+        if not (path.exists() and digest.exists()):
             return False
-        if not record.exists():
-            log(f"{path.name} does not say what produced it; the stage will run again")
-            return False
-        saved = json.loads(record.read_text())
-        if saved["key"] != self.key(stage):
-            log(f"{path.name} came from other inputs, code or settings; the stage will run again")
-            return False
-        if sha256(path) != saved["sha256"]:
+        if sha256(path) != digest.read_text().split()[0]:
             log(f"{path.name} fails its digest; it will be fetched again")
             return False
-        self.runs[stage["name"]] = saved["run"]
         return True
 
     def restore(self, stage):
         """Stream a previously downloaded stage back to a VM that lacks its outputs."""
-        name, outputs = stage["name"], shlex.join(stage["outputs"])
-        marker = shlex.quote(f".runner/{name}.restored")
-        run = "dry-run" if self.dry else self.runs[name]
         test = " && ".join(f"test -e {shlex.quote(o)}" for o in stage["outputs"])
-        # Outputs of another run may sit at the same paths, so existence alone proves nothing.
-        same = (
-            f'(test "$(cat {marker} 2>/dev/null)" = {run} || '
-            f"test \"$(cut -d' ' -f2 .runner/{name}.run 2>/dev/null)\" = {run})"
-        )
-        present = self.call(self.ssh(self.in_root(f"{test} && {same}")), check=False, capture=True)
+        present = self.call(self.ssh(self.in_root(test)), check=False, capture=True)
         if not self.dry and present.returncode == 0:
             return
-        consumer = self.ssh(
-            f"mkdir -p {shlex.quote(self.root + '/.runner')} && "
-            + self.in_root(
-                f"rm -rf -- {outputs} .runner/{name}.exit .runner/{name}.run "
-                f".runner/{name}.pid && tar -xzf - && "
-                f"echo {run} > {marker}"
-            )
-        )
+        consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xzf -"))
         self.show(f"{shlex.join(consumer)} < {self.tarball(stage)}")
         if self.dry:
             return
@@ -481,18 +485,14 @@ class Runner:
                 raise StageFailed(f"could not restore {stage['name']} outputs")
 
     def status(self, name):
-        """(kind, exit code, key and run at launch), or None if the poll failed.
-
-        The kind is "exit", "running" or "absent".
-        """
+        """One of ("exit", code), ("running", None) or ("absent", None); None if the poll failed."""
         exit_file = shlex.quote(f".runner/{name}.exit")
         pid_file = shlex.quote(f".runner/{name}.pid")
         line = (
             f"cd {shlex.quote(self.root)} 2>/dev/null || {{ echo ABSENT; exit 0; }}; "
-            f"R=$(cat .runner/{name}.run 2>/dev/null); "
-            f"if [ -f {exit_file} ]; then echo EXIT $(cat {exit_file}) $R; "
+            f"if [ -f {exit_file} ]; then echo EXIT $(cat {exit_file}); "
             f'elif [ -f {pid_file} ] && kill -0 "$(cat {pid_file})" 2>/dev/null; '
-            "then echo RUNNING $R; else echo ABSENT; fi"
+            "then echo RUNNING; else echo ABSENT; fi"
         )
         try:
             result = self.call(
@@ -501,31 +501,24 @@ class Runner:
         except subprocess.TimeoutExpired:
             return None
         if self.dry:
-            return ("exit", 0, [])
+            return ("exit", 0)
         words = result.stdout.split()
         if result.returncode or not words:
             return None
         if words[0] == "EXIT" and len(words) > 1:
-            return ("exit", int(words[1]), words[2:])
-        return ("running", None, words[1:]) if words[0] == "RUNNING" else ("absent", None, [])
+            return ("exit", int(words[1]))
+        return ("running", None) if words[0] == "RUNNING" else ("absent", None)
 
     def launch(self, stage):
         name = stage["name"]
         runner_dir = ".runner"
-        self.runs[name] = "dry-run" if self.dry else uuid.uuid4().hex
-        identity = f"{'dry-run' if self.dry else self.key(stage)} {self.runs[name]}"
         body = (
             f"{stage_script(self.plan, stage, self.root)}; "
             f"echo $? > {runner_dir}/{name}.exit.tmp && "
             f"mv {runner_dir}/{name}.exit.tmp {runner_dir}/{name}.exit"
         )
         line = self.in_root(
-            f"mkdir -p {runner_dir} && "
-            # A leftover process of this stage would write over the new outputs.
-            f'if [ -f {runner_dir}/{name}.pid ] && [ ! -f {runner_dir}/{name}.exit ]; then '
-            f'kill -KILL -- "-$(cat {runner_dir}/{name}.pid)" 2>/dev/null; fi; '
-            f"rm -rf -- {runner_dir}/{name}.exit {runner_dir}/{name}.restored "
-            f"{shlex.join(stage['outputs'])} && echo {identity} > {runner_dir}/{name}.run && "
+            f"mkdir -p {runner_dir} && rm -f {runner_dir}/{name}.exit && "
             f"(setsid nohup bash -c {shlex.quote(body)} > {runner_dir}/{name}.log 2>&1 "
             f"< /dev/null & echo $! > {runner_dir}/{name}.pid)"
         )
@@ -544,7 +537,7 @@ class Runner:
                     raise StageFailed(f"{name}: lost contact with the session")
             else:
                 failures = 0
-                kind, code, _ = state
+                kind, code = state
                 if kind == "exit":
                     if code:
                         self.call(
@@ -563,25 +556,13 @@ class Runner:
     def run_stage(self, stage):
         name = stage["name"]
         if self.args.resume and not self.dry:
-            for _ in range(self.args.max_poll_failures):
-                state = self.status(name)
-                if state is not None:
-                    break
-                time.sleep(self.args.poll_s)
-            else:  # Launching now could kill a healthy stage that is only out of reach.
-                raise StageFailed(f"{name}: lost contact with the session")
-            kind, code, identity = state
-            if len(identity) == 2 and identity[0] == self.key(stage):
-                if kind == "exit" and code == 0:
-                    log(f"{name}: already finished on the VM; downloading")
-                    self.runs[name] = identity[1]
-                    return
-                if kind == "running":
-                    log(f"{name}: already running on the VM; waiting")
-                    self.runs[name] = identity[1]
-                    return self.wait(stage)
-            elif kind != "absent":
-                log(f"{name}: the VM has it from other inputs, code or settings; running again")
+            state = self.status(name)
+            if state == ("exit", 0):
+                log(f"{name}: already finished on the VM; downloading")
+                return
+            if state == ("running", None):
+                log(f"{name}: already running on the VM; waiting")
+                return self.wait(stage)
         log(f"{name}: launching")
         self.launch(stage)
         if self.dry:
@@ -614,11 +595,7 @@ class Runner:
                     raise
                 time.sleep(min(30, self.args.poll_s))
         os.replace(part, path)
-        digest = sha256(path)
-        path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n")
-        record = path.with_name(path.name + ".run.json")
-        saved = {"key": self.key(stage), "run": self.runs[stage["name"]], "sha256": digest}
-        record.write_text(json.dumps(saved, indent=2) + "\n")
+        path.with_name(path.name + ".sha256").write_text(f"{sha256(path)}  {path.name}\n")
         log(f"{stage['name']}: saved {path} ({path.stat().st_size} bytes)")
 
     def record(self, name, status):
@@ -654,7 +631,6 @@ class Runner:
         try:
             if not self.dry:
                 self.out.mkdir(parents=True, exist_ok=True)
-            self.check_bundle()
             pending = []
             for stage in self.stages:
                 if self.args.resume and self.downloaded(stage):
@@ -666,6 +642,7 @@ class Runner:
             if not remaining:
                 log("every requested stage is already downloaded")
                 return 0
+            self.check_bundle()
             self.start_session()
             self.start_heartbeat()
             self.upload_bundle()
@@ -699,17 +676,13 @@ class Runner:
 def load_plan(path):
     plan = json.loads(json.dumps(DEFAULT_PLAN))
     if path:
-        override = json.loads(Path(path).read_text())
-        if "stages" in override:
-            plan.update(env={}, requires=[])
-        plan.update(override)
+        custom = json.loads(Path(path).read_text())
+        if "stages" in custom:  # Its stages need not share the default plan's inputs.
+            plan.pop("env"), plan.pop("requires")
+        plan.update(custom)
     names = [s["name"] for s in plan["stages"]]
     if len(names) != len(set(names)) or not all(s.get("outputs") for s in plan["stages"]):
         raise SystemExit("Each stage needs a unique name and at least one output")
-    for name in (o for s in plan["stages"] for o in s["outputs"]):
-        # Old outputs are removed before a stage runs, so they must stay inside the remote root.
-        if Path(name).is_absolute() or ".." in Path(name).parts or not Path(name).parts:
-            raise SystemExit(f"Stage output {name!r} must be a path inside the remote root")
     return plan
 
 

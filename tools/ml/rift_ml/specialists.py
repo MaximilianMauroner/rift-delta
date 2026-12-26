@@ -31,7 +31,7 @@ from .ratings.world import replay
 from .world_model import Runtime
 
 
-def _load_legendary_slot1_arrays(decisions_parquet):
+def _load_legendary_slot1_arrays(decisions_parquet, lake):
     """Read `kind == 'legendary' and slot == 1` columns directly as compact arrays (no Decision objects)."""
     cols = [
         "match",
@@ -56,20 +56,17 @@ def _load_legendary_slot1_arrays(decisions_parquet):
         "z0",
         "skill",
     ]
-    tbl = None
     shards = read_shards(decisions_parquet)
     if shards is not None:
-        try:
-            leg1_files = [
-                file
-                for (_, kind, slot), (file, rows) in shards.items()
-                if kind == "legendary" and slot == 1 and rows > 0
-            ]
-            if leg1_files:
-                tbl = pa.concat_tables([pq.read_table(p, columns=cols) for p in leg1_files])
-        except Exception:
-            tbl = None
-    if tbl is None:
+        files = [
+            file
+            for (_, kind, slot), (file, rows) in shards.items()
+            if kind == "legendary" and slot == 1 and rows > 0
+        ]
+        if not files:
+            return None
+        tbl = pa.concat_tables([pq.read_table(p, columns=cols) for p in files])
+    else:
         tbl = pq.read_table(
             decisions_parquet,
             columns=cols,
@@ -77,6 +74,15 @@ def _load_legendary_slot1_arrays(decisions_parquet):
         )
     if tbl.num_rows == 0:
         return None
+    ids = pq.read_table(Path(lake) / "matches.parquet", columns=["match_id"])["match_id"]
+    position = pc.index_in(tbl["match"], value_set=ids.combine_chunks())
+    if position.null_count:
+        raise ValueError("Decisions name matches that are not in the lake")
+    # Shards group rows by role. Put them back in extraction order, see `_in_order`.
+    order = np.lexsort((
+        np.array(tbl["role"].to_pylist()), tbl["ts"].to_numpy(), position.to_numpy()
+    ))
+    tbl = tbl.take(pa.array(order))
     action_col = tbl["action"].combine_chunks()
     # Every legendary action is a 1-element list; extract int64 directly.
     act_offs = action_col.offsets.to_numpy(zero_copy_only=False)
@@ -124,6 +130,23 @@ def _load_legendary_slot1_arrays(decisions_parquet):
     }
 
 
+def _in_order(items):
+    """Rows by match, time and role. The seeded placebo and the float32 GPU sums depend on row
+    order, so both paths need the same one. Extraction order is by match and time already, but
+    shards do not record which of two roles came first within a millisecond."""
+    match = {}
+    for r in items:
+        match.setdefault(r.match, len(match))
+    return sorted(items, key=lambda r: (match[r.match], r.ts, r.role))
+
+
+def _top_pair(actions):
+    """The two most bought items. The lower item id wins a tie, whatever the row order."""
+    values, counts = np.unique(np.asarray(actions, dtype=np.int64), return_counts=True)
+    first, second = values[np.argsort(-counts, kind="stable")[:2]]
+    return int(first), int(second)
+
+
 def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
     embeddings = root / "c1_entities/embeddings.npz"
     workers_env = os.getenv("RIFT_ML_WORKERS", "").strip()
@@ -134,12 +157,10 @@ def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
         print("C3 decisions (parquet)", total_decisions, flush=True)
         model = fit_choices_parquet(decisions_parquet, kits, embeddings, progress=progress)
         model.export(root / "c3_choices")
-        leg1 = _load_legendary_slot1_arrays(decisions_parquet)
+        leg1 = _load_legendary_slot1_arrays(decisions_parquet, lake)
         if leg1 is None:
             raise ValueError("No legendary slot 1 decisions found")
-        vals, cnts = np.unique(leg1["action0"], return_counts=True)
-        top2 = vals[np.argsort(-cnts, kind="stable")[:2]]
-        a_id, b_id = int(top2[0]), int(top2[1])
+        a_id, b_id = _top_pair(leg1["action0"])
         a, b = (a_id,), (b_id,)
         sel = (leg1["action0"] == a_id) | (leg1["action0"] == b_id)
         sel_idx = np.flatnonzero(sel)
@@ -191,9 +212,8 @@ def choices(lake, ddragon, root, oof, *, decisions_parquet=None, progress=None):
         print("C3 decisions", total_decisions, flush=True)
         model = fit_choices(rows, kits, embeddings)
         model.export(root / "c3_choices")
-        items = [r for r in rows if r.kind == "legendary" and r.slot == 1]
-    actions = Counter(r.action for r in items).most_common(2)
-    a, b = [v for v, _ in actions]
+        items = _in_order([r for r in rows if r.kind == "legendary" and r.slot == 1])
+    a, b = ((v,) for v in _top_pair([r.action[0] for r in items]))
     pair = [r for r in items if r.action in (a, b)]
     args = (
         [r.controls() for r in pair],
