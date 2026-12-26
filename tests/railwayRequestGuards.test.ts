@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from '../scripts/railway-request-guards.mjs'
+import { accessPaths, requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from '../scripts/railway-request-guards.mjs'
 
 test('draft grading, Coach, pool lookup and champion setup require a session; public inference status does not', () => {
   for (const path of ['/api/pro/draft/grade', '/api/coach/draft/recommend', '/api/coach/review/match', '/api/champion-setup/regions.json', '/api/pool/lookup']) {
@@ -11,6 +11,17 @@ test('draft grading, Coach, pool lookup and champion setup require a session; pu
   }
   // Exact match: a sibling path must not slip past the guard by prefix.
   assert.equal(requiresSession('/api/pro/draft/grade/'), false)
+})
+
+test('an encoded spelling needs the same session as the plain path', () => {
+  for (const path of ['/api/%63oach/draft/recommend', '/api/%2563oach/review/match', '/api%2fcoach%2Freview', '/api/x%2f..%2fcoach/review', '/api%5ccoach%5Creview', '/api/pool/%6Cookup', '/api/pro/draft/%67rade', '/api/champion%2Dsetup/regions.json']) {
+    assert.equal(requiresSession(path), true, path)
+  }
+  for (const path of ['/data/scopes/a%20b.json', '/data/scopes/100%25%20Team.json', '/api/live%', '/api/%zz/coach']) {
+    assert.equal(requiresSession(path), false, path)
+  }
+  assert.deepEqual(accessPaths('/data/%2563hampions/%zz'), ['/data/%2563hampions/%zz', '/data/%63hampions/%zz', '/data/champions/%zz'])
+  assert.ok(accessPaths('/data/%' + '25'.repeat(8_000)).length <= 5, 'a long nested encoding costs a fixed number of passes')
 })
 
 test('session cookie is read by exact name', () => {

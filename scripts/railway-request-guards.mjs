@@ -1,7 +1,40 @@
 // Request guards shared by the Railway web server. Kept free of server side effects so they can be unit tested.
+import { posix } from 'node:path'
+
+/** No handler decodes a path more than twice. The bound keeps a long nested encoding cheap. */
+const MAX_DECODES = 4
+
+/**
+ * The paths a request could stand for as its percent-encoding is undone, starting with the path as sent.
+ *
+ * Handlers decode at different points, so an access check must hold for all of these, not only for the
+ * raw spelling. A segment that cannot be decoded stays as it is.
+ */
+export function accessPaths(pathname) {
+  const paths = []
+  let path = pathname
+  for (let pass = 0; ; pass += 1) {
+    paths.push(posix.normalize(path.replaceAll('\\', '/')))
+    const decoded = path.split('/').map(decodeSegment).join('/')
+    if (decoded === path || pass === MAX_DECODES) return paths
+    path = decoded
+  }
+}
+
+function decodeSegment(segment) {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
 
 /** Paths that need a signed-in session before they may reach a handler or wake inference. */
 export function requiresSession(pathname) {
+  return accessPaths(pathname).some(isSessionPath)
+}
+
+function isSessionPath(pathname) {
   return pathname.startsWith('/api/champion-setup/')
     || pathname.startsWith('/api/coach/')
     || pathname === '/api/pro/draft/grade'
