@@ -87,8 +87,14 @@ class RiotHTTPError(Exception):
 class RetryExhausted(RiotHTTPError):
     """Retryable resource failure after the immediate attempts ran out."""
 
-    def defer(self, item: dict[str, Any]) -> None:
-        item["retryAtMs"] = int(time.time() * 1000) + 60_000
+    def defer(self, queue: list[dict[str, Any]], index: int) -> None:
+        # Immediate retries may outlast another item's delay. Rotate failures
+        # behind ready discoveries and back off repeated outages up to one hour.
+        item = queue.pop(index)
+        delay = min(3_600_000, 2 * item.get("retryDelayMs", 30_000))
+        item["retryDelayMs"] = delay
+        item["retryAtMs"] = int(time.time() * 1000) + delay
+        queue.append(item)
 
 
 def redact_url(url: str) -> str:
@@ -371,6 +377,7 @@ class RiotClient:
         self.host_limits: dict[str, tuple[tuple[int, float], ...]] = {}
         self.history: dict[str, collections.deque[float]] = collections.defaultdict(collections.deque)
         self.blocked_until: dict[str, float] = {}
+        self.retry_after: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
         self.forbidden: set[str] = set()
@@ -456,6 +463,14 @@ class RiotClient:
                     return
             self._wait_for_quota(wait)
 
+    def restore_retry_after(self, state: dict[str, Any]) -> None:
+        # Monotonic clocks do not survive a reboot. Only store epoch deadlines.
+        self.retry_after = state.setdefault("retryAfterByHost", {})
+        now = time.time()
+        for host, deadline in self.retry_after.copy().items():
+            if deadline > now:
+                self._block(host, deadline - now)
+
     def _block(self, host: str, delay: float) -> None:
         until = self.clock() + delay
         if host in self.shared:
@@ -522,6 +537,7 @@ class RiotClient:
                 self.metrics.count(f"retries.http{status}")
             if status == 429:
                 self.rate_limited[host] += 1
+                self.retry_after[host] = max(self.retry_after.get(host, 0), time.time() + delay)
                 self._block(host, delay)
             else:
                 with refresh.timed(self.metrics, "requests.backoff"):
@@ -980,6 +996,7 @@ class Collector:
         self.client = client
         self.archive = archive
         self.state = state
+        self.client.restore_retry_after(state)
         # The checkpoint list stays in enrollment order. Stable sequence numbers
         # break ties exactly like list indices, even after earlier seeds retire.
         self.seed_order = list(range(len(state["seeds"])))
@@ -1105,6 +1122,7 @@ class Collector:
         if self.lobby is None:
             return
         self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS, key_grace=KEY_ROLLOUT_GRACE_SEC)
+        self.rank_client.restore_retry_after(self.state)
         self.rank_client.metrics = self.client.metrics
         self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
 
@@ -1383,7 +1401,7 @@ class Collector:
         try:
             self.poll_seed(entry, window, self.config.history_backfill_per_player)
         except RetryExhausted as err:
-            err.defer(entry)
+            err.defer(queue, index)
             raise
         except RiotHTTPError:
             # Drop a terminal resource error. A stop or expired key instead
@@ -1449,7 +1467,7 @@ class Collector:
             match = self.client.get(base)
             timeline = self.client.get(f"{base}/timeline") if match is not None else None
         except RetryExhausted as err:
-            err.defer(item)
+            err.defer(pending, index)
             raise
         except RiotHTTPError:
             # The client rejected this resource.
