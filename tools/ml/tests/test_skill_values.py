@@ -128,6 +128,9 @@ class Table:
         return self.table.select(columns) if columns else self.table
 
 
+    read_row_groups = read_row_group
+
+
 def one_match(order, level_ms=60_000):
     """Blue wins. Player 6 (red top) levels `order`; each frame's gold names its minute and player."""
     import pyarrow as pa
@@ -153,7 +156,7 @@ def one_match(order, level_ms=60_000):
 
 def test_extraction_reads_the_right_player_before_the_decision(monkeypatch):
     monkeypatch.setattr(skills, "_G", {"files": one_match("QWEQQRQWQWRWW"), "profiles": {}})
-    got = skills.extract(0)
+    got = skills.extract((0, [0], [0]))
     kinds = [skills.KINDS[k] for k in got["kind"]]
     assert kinds == ["start", "first", "second"]
     assert not got["win"].any()  # red lost
@@ -172,7 +175,7 @@ def test_extraction_leaves_out_reserved_games(monkeypatch):
     files = one_match("QWEQ")
     late = files["matches"].table.to_pylist()[0] | {"creation_ms": skills.MAX_CREATION_MS + 1}
     monkeypatch.setattr(skills, "_G", {"files": files | {"matches": Table([late])}, "profiles": {}})
-    assert skills.extract(0) is None
+    assert skills.extract((0, [0], [0])) is None
 
 
 def test_comparisons_set_the_usual_choice_against_each_common_one(monkeypatch):

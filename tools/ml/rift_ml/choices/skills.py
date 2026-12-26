@@ -161,12 +161,28 @@ def _smooth(wins, games, k):
     return (wins + k / 2) / (games + k)
 
 
-def _skill_events(group):
+def _timeline_groups(lake, groups):
+    """Index just the ID columns once, before distributing match groups to workers."""
+    import pyarrow.parquet as pq
+
+    matches = pq.ParquetFile(lake / "matches.parquet")
+    owner = {mid: g for g in groups for mid in matches.read_row_group(g, columns=["match_id"])["match_id"].to_pylist()}
+    tasks = {g: (g, [], []) for g in groups}
+    for slot, name in enumerate(("frames", "events"), 1):
+        source = pq.ParquetFile(lake / f"{name}.parquet", read_dictionary=["match_id"])
+        for i in range(source.num_row_groups):
+            ids = source.read_row_group(i, columns=["match_id"])["match_id"].unique().to_pylist()
+            for group in {owner[mid] for mid in ids if mid in owner}:
+                tasks[group][slot].append(i)
+    return tasks.values()
+
+
+def _skill_events(groups):
     import pyarrow as pa
     import pyarrow.compute as pc
 
     columns = ["match_id", "event_type", "participant_id", "timestamp_ms", "raw_json"]
-    t = _G["files"]["events"].read_row_group(group, columns=columns)
+    t = _G["files"]["events"].read_row_groups(groups, columns=columns)
     t = t.filter(pc.is_in(t["event_type"], value_set=pa.array(["SKILL_LEVEL_UP", "LEVEL_UP"])))
     points, evolved, level_up = defaultdict(list), defaultdict(list), {}
     for mid, kind, pid, at, raw in zip(*(t[c].to_pylist() for c in columns)):
@@ -215,8 +231,11 @@ def _pregame(match, history, i, profiles):
     ], (champions[o] if o is not None else 0)
 
 
-def extract(group):
+def extract(task):
     """Decision rows of one row group: numeric features, categories, labels and keys."""
+    group, frame_groups, event_groups = task
+    if not event_groups:
+        return None
     files, profiles = _G["files"], _G["profiles"]
     matches = [m for m in files["matches"].read_row_group(group).to_pylist()
                if usable(m["match_id"], m["region"], m["patch"], m["creation_ms"])]
@@ -225,7 +244,7 @@ def extract(group):
     history = defaultdict(dict)
     for row in files["history"].read_row_group(group).to_pylist():
         history[row["match_id"]][row["player_slot"]] = row
-    frames = files["frames"].read_row_group(group, columns=[
+    frames = files["frames"].read_row_groups(frame_groups, columns=[
         "match_id", "timestamp_ms", "total_gold", "xp", "level", "cs", "kills", "deaths", "assists", "champion_stats"])
     frame_rows = defaultdict(list)
     for i, mid in enumerate(frames["match_id"].to_pylist()):
@@ -235,7 +254,7 @@ def extract(group):
     stats = frames["champion_stats"].combine_chunks().flatten()
     s = {c: stats.field(c).to_numpy(zero_copy_only=False).astype(float).reshape(-1, 10)
          for c in ("abilityPower", "attackDamage", "abilityHaste", "healthMax")}
-    points, evolved, level_up = _skill_events(group)
+    points, evolved, level_up = _skill_events(event_groups)
     out = defaultdict(list)
     for m in matches:
         mid = m["match_id"]
@@ -284,6 +303,8 @@ def extract(group):
                 out["win"].append(m["blue_win"] == (i < 5))
                 out["match"].append(_digest(mid))
                 out["player"].append(_digest(m["puuids"][i]))
+    if not out:
+        return None
     return {
         "x": np.array(out["x"], np.float32), "cat": np.array(out["cat"], np.int32),
         **{k: np.array(out[k], np.uint64 if k in ("match", "player") else np.int32)
@@ -565,8 +586,11 @@ def save_rows(lake, ddragon, output, workers, groups):
 
     raw = json.loads((ddragon / "championFull.json").read_text())
     groups = range(groups or pq.ParquetFile(lake / "matches.parquet").metadata.num_row_groups)
+    tasks = _timeline_groups(lake, groups)
     with ProcessPoolExecutor(workers, initializer=_start_worker, initargs=(str(lake), champion_profiles(raw))) as workers_:
-        parts = [p for p in workers_.map(extract, groups, chunksize=4) if p is not None]
+        parts = [p for p in workers_.map(extract, tasks, chunksize=4) if p is not None]
+    if not parts:
+        raise ValueError("No skill decisions in selected match groups")
     d = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
     np.savez(output / "rows.npz", **d)
     return d
