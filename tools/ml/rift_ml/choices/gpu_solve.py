@@ -1,6 +1,6 @@
 """Batched CUDA GPU solver for C3 direct overlap-AIPW problems (`probs.bin`).
 
-Matches `worker/ml-choices/src/solve.rs` (`solve_one`) using zero-sync batched FP32 damped
+Matches `worker/ml-choices/src/solve.rs` (`solve_one`) using batched FP32 damped
 Newton (`torch.bmm` + `torch.linalg.cholesky_ex`) with FP64 AIPW/influence/variance aggregation,
 falling back seamlessly to the native Rust FP64 solver for any ill-conditioned problem.
 """
@@ -11,15 +11,20 @@ import os
 import struct
 import threading
 import time
+from typing import NamedTuple
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 _MAGIC = b"C3GP"
-_VERSION = 1
-_GPU_LOCK = threading.Lock()
+_VERSION = 2
+# Launching kernels and waiting for results leaves the device idle, so more than one shard
+# may use it at once. Every result depends only on its own tensors.
+_GPU_LOCK = threading.BoundedSemaphore(max(1, int(os.getenv("RIFT_ML_C3_GPU_JOBS", "").strip() or 2)))
 _N_BUCKETS = (256, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+_N_STEP = 64  # rows are padded to a multiple of this
+_STEP_TOL = 1e-3  # largest Newton step of a converged fit
 _Q_BUCKETS = (20, 24, 32, 48, 64, 80, 96, 128)
 
 
@@ -37,69 +42,152 @@ def _bucket_q(q: int) -> int:
     return (q + 15) & ~15
 
 
+class DirectStates(NamedTuple):
+    """Distinct decision states shared by a shard's comparisons. The last row is all zero, for padding."""
+
+    controls: np.ndarray  # (S + 1, C) float32
+    win: np.ndarray  # (S + 1,) float32
+    z0: np.ndarray  # (S + 1,) float32
+    inventory: np.ndarray  # (S + 1, slots) item codes; `codes` marks an empty slot
+    codes: int
+
+
+class DirectProblem(NamedTuple):
+    patch_idx: int
+    champion: int
+    option: int
+    n: int
+    p: int
+    columns: np.ndarray  # item code of each inventory column
+    states: np.ndarray  # row of `DirectStates` for each decision
+    t: np.ndarray
+    w: np.ndarray | None
+    folds: np.ndarray
+    match_codes: np.ndarray
+    player_codes: np.ndarray
+    pair_codes: np.ndarray
+
+
 def _parse_probs_bin(path: str):
-    """Zero-copy unpack of `C3GP` binary problem file written by `rift-ml-choices --fit-shard`."""
+    """Unpack the `C3GP` file written by `rift-ml-choices --fit-shard` (layout: `write_gpu_probs`)."""
     with open(path, "rb") as f:
         raw = memoryview(f.read())
-    if len(raw) < 12 or bytes(raw[:4]) != _MAGIC:
+    if len(raw) < 28 or bytes(raw[:4]) != _MAGIC:
         raise ValueError("Invalid C3GP probs file")
-    version, count = struct.unpack_from("<II", raw, 4)
+    version, count, n_states, n_ctrl, slots, codes = struct.unpack_from("<6I", raw, 4)
     if version != _VERSION:
         raise ValueError(f"Unsupported C3GP version {version}")
-    off = 12
+    off = 28
+
+    def take(dtype, size):
+        nonlocal off
+        out = np.frombuffer(raw, dtype=dtype, count=size, offset=off)
+        off += out.nbytes
+        return out
+
+    def padded(values, shape, fill=0):
+        out = np.full((n_states + 1, *shape), fill, dtype=values.dtype)
+        out[:-1] = values.reshape(n_states, *shape)
+        return out
+
+    states = DirectStates(
+        padded(take("<f4", n_states * n_ctrl), (n_ctrl,)),
+        padded(take("<f4", n_states), ()),
+        padded(take("<f4", n_states), ()),
+        padded(take("<u2", n_states * slots), (slots,), codes).astype(np.int32),
+        codes,
+    )
     probs = []
     for _ in range(count):
         patch_idx, champ, a_opt, n, p, weighted = struct.unpack_from("<IqIIIB", raw, off)
         off += 25
-        nx = n * p
-        x = np.frombuffer(raw, dtype="<f4", count=nx, offset=off).reshape(n, p)
-        off += nx * 4
-        t = np.frombuffer(raw, dtype="<f4", count=n, offset=off)
-        off += n * 4
-        y = np.frombuffer(raw, dtype="<f4", count=n, offset=off)
-        off += n * 4
-        z0 = np.frombuffer(raw, dtype="<f4", count=n, offset=off)
-        off += n * 4
-        if weighted:
-            w = np.frombuffer(raw, dtype="<f4", count=n, offset=off)
-            off += n * 4
-        else:
-            w = None
-        folds = np.frombuffer(raw, dtype="<i4", count=n, offset=off)
-        off += n * 4
-        m_codes = np.frombuffer(raw, dtype="<u4", count=n, offset=off)
-        off += n * 4
-        p_codes = np.frombuffer(raw, dtype="<u4", count=n, offset=off)
-        off += n * 4
-        pair_codes = np.frombuffer(raw, dtype="<u4", count=n, offset=off)
-        off += n * 4
-        probs.append((patch_idx, champ, a_opt, n, p, x, t, y, z0, w, folds, m_codes, p_codes, pair_codes))
-    return probs
+        probs.append(DirectProblem(
+            patch_idx,
+            champ,
+            a_opt,
+            n,
+            p,
+            take("<u2", p - n_ctrl),
+            take("<u4", n),
+            take("<f4", n),
+            take("<f4", n) if weighted else None,
+            take("<i4", n),
+            take("<u4", n),
+            take("<u4", n),
+            take("<u4", n),
+        ))
+    if off != len(raw):
+        raise ValueError("Truncated or oversized C3GP probs file")
+    return states, probs
+
+
+def _dense_x(states: DirectStates, item: DirectProblem):
+    """The comparison's own `(n, p)` float32 matrix, for the native fallback."""
+    n_ctrl = states.controls.shape[1]
+    column = np.full(states.codes + 1, -1)
+    column[item.columns] = np.arange(n_ctrl, item.p)
+    x = np.zeros((item.n, item.p), dtype=np.float32)
+    x[:, :n_ctrl] = states.controls[item.states]
+    col = column[states.inventory[item.states]]
+    row, slot = np.nonzero(col >= 0)
+    np.add.at(x, (row, col[row, slot]), 1.0)
+    return x
+
+
+def _to_device(states: DirectStates, device):
+    return DirectStates(*(torch.from_numpy(a).to(device) for a in states[:4]), states.codes)
+
+
+def _gather_x(states: DirectStates, batch, idx, p_pad: int):
+    """Assemble the padded `(B, N, p_pad)` float32 matrices on the device from shared states."""
+    B, n_pad = idx.shape
+    device = idx.device
+    n_ctrl = states.controls.shape[1]
+    X = torch.zeros((B, n_pad, p_pad + 1), dtype=torch.float32, device=device)
+    X[:, :, :n_ctrl] = states.controls[idx]
+    if states.inventory.shape[1] and p_pad > n_ctrl:
+        # Empty slots land in one extra column that is dropped. Counts are small whole
+        # numbers, so float32 addition is exact in any order.
+        column = np.full((B, states.codes + 1), p_pad, dtype=np.int64)
+        for b, item in enumerate(batch):
+            column[b, item.columns] = np.arange(n_ctrl, item.p)
+        codes = states.inventory[idx].long().view(B, -1)
+        col = torch.from_numpy(column).to(device).gather(1, codes).view(B, n_pad, -1)
+        X.scatter_add_(2, col, torch.ones_like(col, dtype=torch.float32))
+    return X[:, :, :p_pad].contiguous()
 
 
 @torch.no_grad()
-def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=None, n_iters=7):
-    """Zero-sync batched L2-penalized damped Newton logistic regression on CUDA (`(B, N, Q)` fp32)."""
+def _logistic_batch_cuda(Z, y, base, w_tr, reg_vec, diag_idx, *, n_iters):
+    """Batched L2-penalized damped Newton logistic regression on CUDA (`(B, N, Q)` fp32).
+
+    `n_iters` is a limit. A fit whose last two steps were both under the convergence bound is
+    finished, as is one that failed, and finished fits stop taking part in the batch.
+    """
     B, _, Q = Z.shape
     dev = Z.device
-    if init_beta is not None:
-        beta = init_beta.clone()
-        logits = base + torch.bmm(Z, beta.unsqueeze(-1)).squeeze(-1)
-    else:
-        beta = torch.zeros((B, Q), dtype=torch.float32, device=dev)
-        logits = base.clone()
-
+    beta = torch.zeros((B, Q), dtype=torch.float32, device=dev)
+    logits = base.clone()
     ok = w_tr.sum(dim=1) > 0
-    cur_loss = (w_tr * (F.softplus(logits) - y * logits)).sum(dim=1) + 0.5 * (
-        reg_vec * beta * beta
-    ).sum(dim=1)
+    cur_loss = (w_tr * (F.softplus(logits) - y * logits)).sum(dim=1)
     L = torch.eye(Q, dtype=torch.float32, device=dev).unsqueeze(0).expand(B, Q, Q).clone()
     step_max = torch.full((B,), float("inf"), dtype=torch.float32, device=dev)
+
+    everyone = y, beta, L, logits, ok, step_max
+    rows = None  # positions of the fits still in the batch; None while all are
+
+    def store():
+        if rows is None:
+            return beta, L, logits, ok, step_max
+        for full, part in zip(everyone[1:], (beta, L, logits, ok, step_max), strict=True):
+            full[rows] = part
+        return everyone[1:]
 
     for it in range(n_iters):
         p = torch.sigmoid(logits)
         v = (w_tr * p * (1.0 - p)).clamp_min_(0.0)
         rw = w_tr * (y - p)
+        zt = Z.transpose(1, 2)
         grad = torch.bmm(zt, rw.unsqueeze(-1)).squeeze(-1) - reg_vec * beta
         zw = Z * v.sqrt().unsqueeze(-1)
         H = torch.bmm(zw.transpose(1, 2), zw)
@@ -112,10 +200,11 @@ def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=N
         finite = torch.isfinite(step).all(dim=1) & ok
         ok = finite
         step = torch.where(ok[:, None], step, torch.zeros_like(step))
+        was_small = step_max < _STEP_TOL
         step_max = step.abs().amax(dim=1)
 
-        # Zero-sync damped step from beta=0: full step (1.0) works ~99.9% of the time;
-        # keep a single 0.5/0.25 fallback for rare extreme steps.
+        # Damped step from beta=0: full step (1.0) works ~99.9% of the time;
+        # keep a single 0.5 fallback for rare extreme steps.
         step_logits = torch.bmm(Z, step.unsqueeze(-1)).squeeze(-1)
         t_logits = logits + step_logits
         t_beta = beta + step
@@ -139,9 +228,20 @@ def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=N
             beta = torch.where(acc[:, None], t_beta, beta)
             cur_loss = torch.where(acc, t_loss, cur_loss)
 
-    converged = ok & (step_max < 1e-3)
-    res = y - torch.sigmoid(logits)
-    return beta, L, res, converged
+        if it < 2 or it + 1 == n_iters:
+            continue
+        left = torch.nonzero(ok & ~(was_small & (step_max < _STEP_TOL))).squeeze(1)
+        if not len(left):
+            break
+        if 2 * len(left) <= len(ok):
+            everyone = (everyone[0], *store())
+            rows = left if rows is None else rows[left]
+            Z, y, w_tr = Z[left], y[left], w_tr[left]
+            beta, L, logits, ok = beta[left], L[left], logits[left], ok[left]
+            step_max, cur_loss = step_max[left], cur_loss[left]
+
+    beta, L, logits, ok, step_max = store()
+    return beta, L, everyone[0] - torch.sigmoid(logits), ok & (step_max < _STEP_TOL)
 
 
 def _variance_by_code_batch(phi_list, code_list, n_groups_list):
@@ -182,38 +282,35 @@ def _effective_n_batch(w_list, code_list, n_groups_list):
 
 
 @torch.no_grad()
-def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device):
+def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device, states: DirectStates):
     B = len(batch)
     p_pad = q_pad - 1
-    x_cpu = np.zeros((B, n_pad, p_pad), dtype=np.float32)
+    idx_cpu = np.full((B, n_pad), len(states.win) - 1, dtype=np.int64)
     t_cpu = np.zeros((B, n_pad), dtype=np.float32)
-    y_cpu = np.zeros((B, n_pad), dtype=np.float32)
-    z0_cpu = np.zeros((B, n_pad), dtype=np.float32)
     w_cpu = np.zeros((B, n_pad), dtype=np.float32)
     f_cpu = np.full((B, n_pad), -1, dtype=np.int32)
     ns = np.empty(B, dtype=np.int64)
     ps = np.empty(B, dtype=np.int64)
     max_fold = 0
     for b, item in enumerate(batch):
-        _, _, _, n, p, x, t, y, z0, w, folds, _, _, _ = item
+        n = item.n
         ns[b] = n
-        ps[b] = p
-        x_cpu[b, :n, :p] = x
-        t_cpu[b, :n] = t
-        y_cpu[b, :n] = y
-        z0_cpu[b, :n] = z0
-        w_cpu[b, :n] = w if w is not None else 1.0
-        f_cpu[b, :n] = folds
-        mf = int(folds.max()) if n else 0
+        ps[b] = item.p
+        idx_cpu[b, :n] = item.states
+        t_cpu[b, :n] = item.t
+        w_cpu[b, :n] = item.w if item.w is not None else 1.0
+        f_cpu[b, :n] = item.folds
+        mf = int(item.folds.max()) if n else 0
         if mf > max_fold:
             max_fold = mf
     n_folds = max_fold + 1
 
     with _GPU_LOCK:
-        X = torch.from_numpy(x_cpu).to(device)
+        idx = torch.from_numpy(idx_cpu).to(device)
+        X = _gather_x(states, batch, idx, p_pad)
         T = torch.from_numpy(t_cpu).to(device)
-        Y = torch.from_numpy(y_cpu).to(device)
-        Z0 = torch.from_numpy(z0_cpu).to(device)
+        Y = states.win[idx]
+        Z0 = states.z0[idx]
         W = torch.from_numpy(w_cpu).to(device)
         Folds = torch.from_numpy(f_cpu).to(device)
         valid = Folds >= 0
@@ -258,13 +355,13 @@ def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device):
         e_iters = 10 if q_pad <= 24 else 13
         m_iters = 8 if q_pad <= 24 else 10
         beta_e, L_e, res_e, ok_e = _logistic_batch_cuda(
-            Z_bf, zt_bf, T_bf, zeros_bf, W_tr_bf, reg_vec, diag_idx, n_iters=e_iters
+            Z_bf, T_bf, zeros_bf, W_tr_bf, reg_vec, diag_idx, n_iters=e_iters
         )
         beta_0, L_0, res_0, ok_0 = _logistic_batch_cuda(
-            Z_bf, zt_bf, Y_bf, Z0_bf, W_tr_bf * (1.0 - T_bf), reg_vec, diag_idx, n_iters=m_iters
+            Z_bf, Y_bf, Z0_bf, W_tr_bf * (1.0 - T_bf), reg_vec, diag_idx, n_iters=m_iters
         )
         beta_1, L_1, res_1, ok_1 = _logistic_batch_cuda(
-            Z_bf, zt_bf, Y_bf, Z0_bf, W_tr_bf * T_bf, reg_vec, diag_idx, n_iters=m_iters
+            Z_bf, Y_bf, Z0_bf, W_tr_bf * T_bf, reg_vec, diag_idx, n_iters=m_iters
         )
 
         all_ok_bf = (ok_e & ok_0 & ok_1) | (~has_test_bf)
@@ -358,9 +455,9 @@ def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device):
     phi_slices = [phi_np[b, : ns[b]] for b in range(B)]
     ww1_slices = [ww1_np[b, : ns[b]] for b in range(B)]
     ww0_slices = [ww0_np[b, : ns[b]] for b in range(B)]
-    m_codes_l = [item[11] for item in batch]
-    p_codes_l = [item[12] for item in batch]
-    pair_codes_l = [item[13] for item in batch]
+    m_codes_l = [item.match_codes for item in batch]
+    p_codes_l = [item.player_codes for item in batch]
+    pair_codes_l = [item.pair_codes for item in batch]
     n_m_l = [int(c.max()) + 1 if len(c) else 0 for c in m_codes_l]
     n_p_l = [int(c.max()) + 1 if len(c) else 0 for c in p_codes_l]
     n_pair_l = [int(c.max()) + 1 if len(c) else 0 for c in pair_codes_l]
@@ -395,7 +492,7 @@ def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device):
     return results, fallbacks
 
 
-def _fallback_cpu(items, native_bin: str):
+def _fallback_cpu(items, native_bin: str, states: DirectStates):
     if not items:
         return []
     import subprocess
@@ -405,7 +502,9 @@ def _fallback_cpu(items, native_bin: str):
     buf.extend(b"C3DR")
     buf.extend(struct.pack("<II", 1, len(items)))
     for item in items:
-        _, _, _, n, p, x, t, y, z0, w, folds, m_codes, p_codes, pair_codes = item
+        n, p, t, w, folds = item.n, item.p, item.t, item.w, item.folds
+        x, y, z0 = _dense_x(states, item), states.win[item.states], states.z0[item.states]
+        m_codes, p_codes, pair_codes = item.match_codes, item.player_codes, item.pair_codes
         weighted = 1 if w is not None else 0
         buf.extend(struct.pack("<IIB", n, p, weighted))
         buf.extend(np.ascontiguousarray(x, dtype="<f8").tobytes())
@@ -449,14 +548,14 @@ def solve_probs_file_cuda(probs_path: str, native_bin: str | None = None):
     """Solve all problems in `probs_path` on CUDA GPU and return `[(patch_idx, champ, a_opt, eff6)]`."""
     prof = os.getenv("RIFT_ML_C3_PROFILE") == "1"
     t0 = time.monotonic()
-    probs = _parse_probs_bin(probs_path)
+    states, probs = _parse_probs_bin(probs_path)
     t_parse = time.monotonic() - t0
     if not probs:
         return []
     buckets: dict[tuple[int, int], list] = {}
     for item in probs:
-        n_b = _bucket_n(item[3])
-        q_b = _bucket_q(item[4] + 1)
+        n_b = _bucket_n(item.n)
+        q_b = _bucket_q(item.p + 1)
         buckets.setdefault((n_b, q_b), []).append(item)
 
     device = torch.device("cuda")
@@ -464,20 +563,34 @@ def solve_probs_file_cuda(probs_path: str, native_bin: str | None = None):
     fallbacks = []
     n_batches = 0
     t1 = time.monotonic()
-    for (n_pad, q_pad), group in buckets.items():
+    with _GPU_LOCK:
+        on_device = _to_device(states, device)
+    for (_, q_pad), group in buckets.items():
         # 5 folds are stacked into (5 * B, n_pad, q_pad); bound 5*B*N*Q <= 40M (~160 MB).
-        max_b = max(1, min(128, 8_000_000 // max(1, n_pad * q_pad)))
-        for lo in range(0, len(group), max_b):
+        # Similar sizes share a batch, so few of its rows are padding.
+        order = sorted(range(len(group)), key=lambda i: -group[i].n)
+        solved, failed = [], []
+        lo = 0
+        while lo < len(order):
+            n_pad = -(-max(group[order[lo]].n, 1) // _N_STEP) * _N_STEP
+            max_b = max(1, min(128, 8_000_000 // (n_pad * q_pad)))
+            batch = [group[i] for i in order[lo : lo + max_b]]
+            lo += max_b
             n_batches += 1
-            res, fb = _solve_batch_cuda(group[lo : lo + max_b], n_pad, q_pad, device)
-            results.extend(res)
-            fallbacks.extend(fb)
+            res, fb = _solve_batch_cuda(batch, n_pad, q_pad, device, on_device)
+            solved.extend(res)
+            failed.extend(fb)
+        # Hand results on in the order the comparisons came in.
+        place = {(q.patch_idx, q.champion, q.option): i for i, q in enumerate(group)}
+        results.extend(sorted(solved, key=lambda r: place[r[:3]]))
+        fallbacks.extend(sorted(failed, key=lambda q: place[q[:3]]))
+    del on_device
     t_gpu = time.monotonic() - t1
     t2 = time.monotonic()
     if fallbacks:
         if not native_bin:
             raise RuntimeError(f"{len(fallbacks)} GPU direct solves needed CPU fallback but native_bin is None")
-        results.extend(_fallback_cpu(fallbacks, native_bin))
+        results.extend(_fallback_cpu(fallbacks, native_bin, states))
     t_fb = time.monotonic() - t2
     if prof:
         print(
