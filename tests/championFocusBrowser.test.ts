@@ -155,7 +155,7 @@ test('Back returns a keyboard reader to the control that opened the champion', {
       await page.reload()
       await back(page).waitFor()
       hold = new Promise(resolve => { finish = resolve })
-      await page.goBack()
+      await back(page).press('Enter')
       await page.getByRole('status').filter({ hasText: 'Comparing' }).waitFor()
       const role = page.getByRole('group', { name: 'Role filter' }).getByRole('button', { name: 'Top' })
       if (moves) await role.focus()
