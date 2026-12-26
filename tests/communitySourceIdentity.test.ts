@@ -350,6 +350,19 @@ test('an exact scoreboard in the same slot links games whose start times disagre
     .find((match) => match.sourceGameId === 'LOLTMNT03_336246')?.sourceMatchId, undefined)
 })
 
+test('an exact scoreboard links one game that the sources date on either side of UTC midnight', () => {
+  for (const [oracleTime, leaguepediaTime, games] of [
+    ['23:59:00', '2026-01-16T00:01:00Z', 1], ['23:59:00', '2026-01-15T23:57:00Z', 1],
+    ['23:30:00', '2026-01-16T00:31:00Z', 2], ['23:59:00', undefined, 2],
+  ] as const) {
+    const sources = importedSources()
+    const oracle = { ...sources.oracleMatches.find((match) => match.gameNumber === 2)!, date: '2026-01-15', datetimeUtc: `2026-01-15T${oracleTime}Z` }
+    const leaguepedia = { ...sources.leaguepediaMatches[1], date: leaguepediaTime?.slice(0, 10) ?? '2026-01-16', datetimeUtc: leaguepediaTime }
+    const merged = mergeCommunityMatchSources({ oracleMatches: [oracle], leaguepediaMatches: [leaguepedia] })
+    assert.equal(merged.length, games, `${oracleTime} and ${leaguepediaTime}`)
+  }
+})
+
 test('one linked game keeps its unlinked neighbours in the same series', () => {
   for (const linked of [0, 1]) {
     const sources = importedSources()
@@ -374,6 +387,9 @@ test('only a finished group stage of single games replaces the best-of-five gues
     ['finished stage', [opener, semifinal], 1, 'completed'],
     ['running stage', [opener], 5, 'ongoing'],
     ['another match went longer', [opener, otherLonger, semifinal], 5, 'ongoing'],
+    ['another match went longer at an unknown time', [opener, { ...otherLonger, datetimeUtc: '' }, semifinal], 5, 'ongoing'],
+    ['the stage may still run on the day of the next one', [opener, { ...otherLonger, id: `${event}_Group Stage_2_1`, datetimeUtc: '', date: '2026-01-16' }, semifinal], 5, 'ongoing'],
+    ['the next stage has no known time', [opener, { ...semifinal, datetimeUtc: '', date: '2026-01-15' }], 5, 'ongoing'],
     ['this match went longer', [opener, secondGame, semifinal], 3, 'completed'],
     ['knockout', [{ ...opener, id: `${event}_Quarterfinals_1_1` }, semifinal], 5, 'ongoing'],
   ] as const) {

@@ -418,14 +418,18 @@ function declaredGameSlotKey(match: MatchRecord) {
 }
 
 function exactGameSlotKey(match: MatchRecord) {
-  const slot = declaredGameSlotKey(match)
-  return slot && !isResultOnlyGapFill(match) ? `${slot}::${matchStatOutcomeKey(match)}` : undefined
+  if (isResultOnlyGapFill(match)) return undefined
+  // Without the date: the two start times can fall on either side of UTC midnight.
+  const undated = { ...match, date: '' }
+  const slot = declaredGameSlotKey(undated)
+  return slot ? `${slot}::${matchStatOutcomeKey(undated)}` : undefined
 }
 
 function gameTimesCompatible(left: MatchRecord, right: MatchRecord, clockTolerance: number) {
   if ((isResultOnlyGapFill(left) || isResultOnlyGapFill(right))
     && (!left.datetimeUtc || !right.datetimeUtc || !Number.isFinite(left.gameLengthSeconds)
       || (left.gameLengthSeconds ?? 0) <= 0 || left.gameLengthSeconds !== right.gameLengthSeconds)) return false
+  if (left.date !== right.date && (!left.datetimeUtc || !right.datetimeUtc)) return false
   if (left.datetimeUtc && right.datetimeUtc) {
     const difference = Math.abs(Date.parse(left.datetimeUtc) - Date.parse(right.datetimeUtc))
     if (!Number.isFinite(difference) || difference > clockTolerance) return false
@@ -470,19 +474,23 @@ function leaguepediaStage(match: MatchRecord) {
 
 /** Group stages where every match has one game and the event has already moved on to a later stage. */
 function completedSingleGameGroupStages(matches: MatchRecord[]) {
-  const stages = new Map<string, { event: string; group: boolean; lastGame: number; start: string; end: string }>()
+  const stages = new Map<string, { event: string; group: boolean; lastGame: number; start: number; end: number }>()
   for (const match of matches) {
     const parsed = leaguepediaStage(match)
-    const time = match.datetimeUtc
-    if (!parsed || !time) continue
+    if (!parsed) continue
+    // A game without a time still counts. It may have been played at any moment of its day.
+    const time = Date.parse(match.datetimeUtc ?? '')
+    const start = Number.isFinite(time) ? time : Date.parse(`${match.date}T00:00:00Z`)
+    const end = Number.isFinite(time) ? time : start + 86_400_000
     const stage = stages.get(parsed.stage)
     if (!stage) {
-      stages.set(parsed.stage, { event: match.event, group: match.phase === 'Group Stage', lastGame: parsed.game, start: time, end: time })
+      stages.set(parsed.stage, { event: match.event, group: match.phase === 'Group Stage', lastGame: parsed.game, start, end })
       continue
     }
     stage.lastGame = Math.max(stage.lastGame, parsed.game)
-    if (time < stage.start) stage.start = time
-    if (time > stage.end) stage.end = time
+    // An unreadable date gives NaN here, and then no comparison below proves progress.
+    stage.start = Math.min(stage.start, start)
+    stage.end = Math.max(stage.end, end)
   }
   return new Set([...stages].filter(([, stage]) => stage.group && stage.lastGame === 1
     && [...stages.values()].some((later) => later.event === stage.event && later.start > stage.end))

@@ -154,21 +154,50 @@ function joinConsecutiveGames(seriesIds: Map<MatchRecord, string>) {
   const unlinked = (match: MatchRecord) => seriesIds.get(match)!.startsWith('fallback\u0000')
   for (const games of gamesByPairing.values()) {
     if (!games.some(unlinked)) continue
-    games.sort(compareSeriesGames)
-    for (let index = games.length - 2; index >= 0; index--) {
-      const [game, next] = [games[index]!, games[index + 1]!]
-      if (unlinked(game) && !unlinked(next) && directlyContinues(game, next)) seriesIds.set(game, seriesIds.get(next)!)
+    const runs: MatchRecord[][] = []
+    for (const game of games.sort(compareSeriesGames)) {
+      const run = runs.at(-1)
+      if (run && directlyContinues(run, game)) run.push(game)
+      else runs.push([game])
     }
-    for (let index = 1; index < games.length; index++) {
-      const [previous, game] = [games[index - 1]!, games[index]!]
-      if (unlinked(game) && directlyContinues(previous, game)) seriesIds.set(game, seriesIds.get(previous)!)
+    for (const run of runs) {
+      const linkedIds = new Set(run.filter((game) => !unlinked(game)).map((game) => seriesIds.get(game)!))
+      // Between two different series nothing says which one an unlinked game belongs to.
+      if (linkedIds.size > 1) continue
+      const id = [...linkedIds][0] ?? seriesIds.get(run[0]!)!
+      for (const game of run) seriesIds.set(game, id)
     }
   }
 }
 
-function directlyContinues(previous: MatchRecord, game: MatchRecord) {
+function directlyContinues(run: MatchRecord[], game: MatchRecord) {
+  const previous = run.at(-1)!
   return game.gameNumber === previous.gameNumber! + 1
     && Date.parse(game.datetimeUtc!) - Date.parse(previous.datetimeUtc!) <= MAX_CONSECUTIVE_GAME_GAP_MS
+    && run.every((earlier) => phasesCompatible(earlier.phase, game.phase))
+    && !hasEnded(run, game)
+}
+
+/** Whether the stated format, if any source gives one, leaves no room for another game. */
+function hasEnded(run: MatchRecord[], next: MatchRecord) {
+  const stated = [...run, next].filter((game) => game.bestOfBasis !== 'fallback').map((game) => normalizedBestOf(game.bestOf))
+  if (stated.length === 0) return false
+  const wins = new Map<string, number>()
+  for (const game of run) {
+    const winner = canonicalTeamNameFor(game.winner)
+    wins.set(winner, (wins.get(winner) ?? 0) + 1)
+  }
+  const [winsA = 0, winsB = 0] = wins.values()
+  return seriesState(Math.max(...stated) as SeriesFormat, winsA, winsB, run.length) !== 'ongoing'
+}
+
+/** Oracle only flags playoffs, sometimes for group games too, so its two values fit most detailed phases. */
+function phasesCompatible(left: string, right: string) {
+  const [a, b] = [left, right].map((phase) => phase.trim().toLowerCase()) as [string, string]
+  if (a === b || !a || !b) return true
+  const flags = [a, b].filter((phase) => phase === 'playoffs' || phase === 'regular season')
+  if (flags.length !== 1) return false
+  return flags[0] === 'playoffs' || !/final|knockout|bracket/.test(a + b)
 }
 
 function canonicalSeriesId(match: MatchRecord) {

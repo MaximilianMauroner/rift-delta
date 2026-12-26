@@ -175,6 +175,33 @@ test('an unlinked game after midnight stays separate without a direct continuati
     .map((entry) => entry.games.length), [3, 3])
 })
 
+test('a game is not added to a series that has ended, to another phase or between two different series', () => {
+  const game = (gameNumber: number, datetimeUtc: string, overrides: Partial<MatchRecord> = {}) =>
+    ({ ...lateGame(gameNumber, datetimeUtc), ...overrides })
+  const bo3 = { bestOf: 3, bestOfBasis: 'provider' } as const
+  const linkedA = { sourceMatchId: 'series-a-game-1' }, linkedB = { sourceMatchId: 'series-b-game-3' }
+  for (const [label, games, expected] of [
+    ['decided best-of-three', [game(1, '2026-07-01T22:30:00Z', bo3), game(2, '2026-07-01T23:25:00Z', bo3),
+      game(3, '2026-07-02T00:15:00Z', { winner: 'Beta' })], [2, 1]],
+    ['decided by the format of the next game', [game(1, '2026-07-01T22:30:00Z'), game(2, '2026-07-01T23:25:00Z'),
+      game(3, '2026-07-02T00:15:00Z', { ...bo3, winner: 'Beta' })], [2, 1]],
+    ['other phase', [game(1, '2026-07-01T22:30:00Z', { phase: 'Group Stage' }), game(2, '2026-07-01T23:25:00Z', { phase: 'Group Stage' }),
+      game(3, '2026-07-02T00:15:00Z', { phase: 'Finals' })], [2, 1]],
+    ['regular season and a final', [game(1, '2026-07-01T23:25:00Z', { phase: 'Regular season' }),
+      game(2, '2026-07-02T00:15:00Z', { phase: 'Finals' })], [1, 1]],
+    ['source flag and detailed phase', [game(1, '2026-07-01T23:25:00Z', { phase: 'Playoffs' }),
+      game(2, '2026-07-02T00:15:00Z', { phase: 'Semifinals' })], [2]],
+    ['between two series IDs', [game(1, '2026-07-01T20:00:00Z', linkedA), game(2, '2026-07-01T21:00:00Z'),
+      game(3, '2026-07-01T22:00:00Z', linkedB)], [1, 1, 1]],
+    ['undecided best-of-three', [game(1, '2026-07-01T22:30:00Z', bo3), game(2, '2026-07-01T23:25:00Z', { ...bo3, winner: 'Beta' }),
+      game(3, '2026-07-02T00:15:00Z', bo3)], [3]],
+  ] as const) {
+    for (const input of [games, games.toReversed()]) {
+      assert.deepEqual(resolveCanonicalSeries(input).map((entry) => entry.games.length), expected, label)
+    }
+  }
+})
+
 test('Leaguepedia match IDs keep a Bo1-guessed series whole across UTC midnight and rematches apart', () => {
   const game = (id: string, datetimeUtc: string) => fixture({
     id: `leaguepedia-${id}`, sourceProvider: 'leaguepedia-cargo', sourceGameId: id,
