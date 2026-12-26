@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { cn } from '../../shared/utils'
 import './segmented.css'
 
@@ -57,6 +57,27 @@ export function Segmented<T extends string>({
   kind?: 'filter' | 'view'
   className?: string
 }) {
+  const row = useRef<HTMLElement>(null)
+  // A long row scrolls sideways, so bring the chosen option into view when the page opens on it.
+  function showChosen() {
+    const track = row.current
+    const item = track?.querySelector('[aria-pressed="true"], [aria-current]')
+    if (!track || !item || track.scrollWidth <= track.clientWidth) return
+    const outer = track.getBoundingClientRect()
+    const inner = item.getBoundingClientRect()
+    // Clears the fade at the edge as well as the edge itself.
+    const fade = 32
+    if (inner.left < outer.left + fade) track.scrollLeft += inner.left - outer.left - fade
+    else if (inner.right > outer.right - fade) track.scrollLeft += inner.right - outer.right + fade
+  }
+  useLayoutEffect(showChosen, [value])
+  // A narrower window can push it out of view again.
+  useEffect(() => {
+    if (!row.current) return
+    const resized = new ResizeObserver(showChosen)
+    resized.observe(row.current)
+    return () => resized.disconnect()
+  }, [])
   const links = options.some((option) => option.href !== undefined)
   const props = {
     className: cn('segmented', className),
@@ -83,5 +104,6 @@ export function Segmented<T extends string>({
       <button key={option.value} {...shared} type="button" disabled={option.disabled} aria-pressed={value === option.value}>{content}</button>
     )
   })
-  return links ? <nav {...props}>{items}</nav> : <div role="group" {...props}>{items}</div>
+  return links ? <nav ref={row} {...props}>{items}</nav>
+    : <div ref={node => { row.current = node }} role="group" {...props}>{items}</div>
 }

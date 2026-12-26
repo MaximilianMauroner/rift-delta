@@ -1,8 +1,8 @@
 import { TextSummary } from '../../components/ui/text-toggle'
 import { Bookmark, TriangleAlert } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
-import { useEffect, useMemo, useState } from 'react'
-import { currentQuery, queryParam, readMode, routeHref, routes, subscribeToVisits, writeAddress } from '../../browser/navigation'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { addressWithParam, currentQuery, queryParam, readMode, routeHref, routes, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventAddress'
 import { useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
 import { worldsFeedEventKey } from '../../browser/tournaments/worldsArtifacts'
@@ -14,12 +14,14 @@ import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { forecastSourceUnavailable, forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
+import { formatDate } from '../../shared/display'
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
 import { splitEdition } from '../../shared/competition'
 import { upsetAlert } from '../matches/draft'
 import { SwissPreview } from './SwissPreview'
 import { CompetitionEvidence } from './CompetitionEvidence'
+import { useFocusHandoff } from '../matches/useFocusHandoff'
 import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
 import { cn } from '../../shared/utils'
@@ -30,6 +32,8 @@ const MINUTE_MS = 60_000
 /** The server rechecks Leaguepedia every five minutes while the hub is viewed. */
 const STALE_MS = 15 * MINUTE_MS
 const EMPTY_EVENTS: TournamentEvent[] = []
+
+const ZONES = [['UTC', 'UTC'], ['Europe/Vienna', 'Vienna'], ['Asia/Seoul', 'Seoul']] as const
 
 const SAVED_KEY = 'rift.saved-series'
 function readSaved(): string[] {
@@ -53,6 +57,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
 }) {
   const [requestedEvent, setRequestedEvent] = useState(() => queryParam('event') ?? '')
   const { state, now, forecastArtifacts, refresh } = useTournamentResources(view)
+  // A refresh can move or remove its own button, between the stale notice and the footer.
+  const handOffFocus = useFocusHandoff(() => state.status === 'loading' ? null : document.querySelector<HTMLElement>('[data-schedule-refresh]'))
   const events = state.status === 'ready' ? state.feed.events : EMPTY_EVENTS
   useEffect(() => {
     const onVisit = () => {
@@ -72,13 +78,22 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   useEffect(() => {
     replaceLegacyEventAlias(requestedEvent, address)
   }, [address, requestedEvent])
-  const [zone, setZone] = useState('')
+  const requestedZone = useAddressParam('tz')
+  const zone = ZONES.find(([id]) => id === requestedZone)?.[0] ?? ''
+  const page = useRef<HTMLDivElement>(null)
   const [saved, setSaved] = useState(readSaved)
   const [savedOnly, setSavedOnly] = useState(false)
   const timezone = (view === 'schedule' && zone) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const grouped = useMemo(() => groupTournamentSeries((selected?.series ?? []).filter(entry =>
     !savedOnly || saved.includes(entry.id))), [selected, savedOnly, saved])
   function toggleSaved(id: string) {
+    if (savedOnly) {
+      // The row leaves the Saved list, so focus moves to a neighbour first, or to the Saved filter after the last one.
+      const buttons = [...page.current?.querySelectorAll<HTMLElement>('[data-save-series]') ?? []]
+      const index = buttons.findIndex(button => button.dataset.saveSeries === id)
+      const next = buttons[index + 1] ?? buttons[index - 1] ?? page.current?.querySelector<HTMLElement>('.segmented [aria-pressed="true"]')
+      next?.focus()
+    }
     const next = saved.includes(id) ? saved.filter(key => key !== id) : [...saved, id]
     setSaved(next)
     try { localStorage.setItem(SAVED_KEY, JSON.stringify(next)) } catch { /* Session only when storage is disabled. */ }
@@ -93,23 +108,23 @@ export function TournamentsView({ view, onAvailabilityChange }: {
     onAvailabilityChange(hasEvent, swissAvailable, selectedAddress ? { address: selectedAddress, edition: selectedEdition } : undefined)
   }, [hasEvent, onAvailabilityChange, selectedAddress, selectedEdition, swissAvailable])
   if (state.status === 'loading') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2"><LoadingState presentation="page" layout="schedule" delay={false} label="Loading tournament schedule" /></div>
-  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable. {plainError(state.message)} <Button variant="outline" className="ml-2" onClick={() => void refresh()}>Retry</Button></div></Alert></div>
+  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable. {plainError(state.message)} <Button variant="outline" className="ml-2" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Retry</Button></div></Alert></div>
   const sourceAge = now - Date.parse(state.health?.checkedAt ?? state.feed.fetchedAt)
   const stale = Boolean(state.error) || (state.health
     ? !state.health.complete || !Number.isFinite(sourceAge) || sourceAge > STALE_MS
     : !state.healthPending)
   const fixture = state.feed.dataMode === 'synthetic-fixture'
-  const refreshButton = <Button variant="outline" size="sm" onClick={() => void refresh()}>Refresh</Button>
+  const refreshButton = <Button variant="outline" size="sm" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Refresh</Button>
   const sourceNotice = forecastSourceUnavailable(state.feed.source)
   const worldsPanel = selected?.competition === 'worlds' ? <WorldsTournamentPanel
     key={JSON.stringify([state.feed.source, worldsFeedEventKey(selected), forecastArtifacts.basis?.snapshotId, forecastArtifacts.basis?.model.version,
       forecastArtifacts.basis?.model.configHash, forecastArtifacts.basis?.ratingDataAsOf, forecastArtifacts.basis?.ratingPublishedAt, forecastArtifacts.basis?.identityMap.revision])}
-    event={selected} forecast={{ seriesSource: state.feed.source, basis: forecastArtifacts.basis }} fixtureFeed={state.feed.dataMode === 'synthetic-fixture'} /> : null
+    event={selected} forecast={{ seriesSource: state.feed.source, basis: forecastArtifacts.basis }} timezone={timezone} fixtureFeed={state.feed.dataMode === 'synthetic-fixture'} /> : null
   return (
-    <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-5">
+    <div ref={page} className="grid min-w-0 grid-cols-1 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
         <label htmlFor="tournament-event" className="text-sm font-semibold text-muted">Competition</label>
-        <Select id="tournament-event" className="max-w-full text-sm font-semibold text-text" value={selected?.id ?? ''} onChange={(event) => {
+        <Select id="tournament-event" className="max-w-full" value={selected?.id ?? ''} onChange={(event) => {
           const picked = events.find((candidate) => candidate.id === event.target.value)
           if (picked) selectEvent(picked, setRequestedEvent)
         }}>
@@ -125,7 +140,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <div className="grid min-w-0 flex-1 gap-0.5">
           {fixture ? <p>Test fixture data. Not official LoL Esports results.</p> : null}
           {stale ? <p className={fixture ? 'text-muted' : undefined}>Schedule may be stale. Feed changed {formatFeedAge(state.feed.fetchedAt, now)}, last checked {state.health ? formatFeedAge(state.health.checkedAt, now) : 'unknown'}.
-            {[state.error, ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}</p> : null}
+            {[state.error && plainError(state.error), ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}</p> : null}
         </div>
         {refreshButton}
       </div></Alert> : null}
@@ -158,16 +173,16 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       ) : (
         <>
           <h2 className="sr-only">{selected.label}</h2>
-          {forecastArtifacts.ledgerWarning ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{forecastArtifacts.ledgerWarning}</div></Alert> : null}
+          {forecastArtifacts.ledgerWarning ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{forecastArtifacts.ledgerWarning} <Button variant="outline" size="sm" className="ml-2" data-schedule-refresh onClick={(event) => { handOffFocus(event); void refresh() }}>Retry</Button></div></Alert> : null}
           <div className="flex flex-wrap items-center gap-1">
             <Segmented ariaLabel="Series shown" value={savedOnly ? 'saved' : 'all'} onChange={value => setSavedOnly(value === 'saved')}
               options={[{ value: 'all', label: 'All' }, { value: 'saved', label: 'Saved' }]} />
-            <Select className="ml-auto w-auto max-w-full" aria-label="Time zone" value={zone} onChange={event => setZone(event.target.value)}>
-              <option value="">Local time</option>
-              <option value="UTC">UTC</option>
-              <option value="Europe/Vienna">Vienna</option>
-              <option value="Asia/Seoul">Seoul</option>
-            </Select>
+            <div className="ml-auto min-w-0">
+              <Select className="w-auto max-w-full" aria-label="Time zone" value={zone} onChange={event => writeAddress(addressWithParam('tz', event.target.value || null), 'replace')}>
+                <option value="">Local time</option>
+                {ZONES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </Select>
+            </div>
           </div>
           {SECTION_ORDER.some((group) => grouped[group].length > 0) ? null : <p className="text-sm text-muted">{savedOnly ? 'No saved series in this competition.' : 'No series in the schedule window.'}</p>}
           {sourceNotice && SECTION_ORDER.some(group => grouped[group].length) ? <details className="text-xs text-muted">
@@ -179,11 +194,11 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           {(['results', 'unresolved'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
         </>
       )}
-      {selected && view !== 'swiss' ? <CompetitionEvidence now={now} event={selected} forecasts={forecastArtifacts} source={state.feed.source} /> : null}
+      {selected && view !== 'swiss' ? <CompetitionEvidence now={now} event={selected} timezone={timezone} forecasts={forecastArtifacts} source={state.feed.source} /> : null}
       <footer className="mt-2 grid gap-1.5 border-t border-line pt-3 text-xs leading-[1.6] text-muted">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Times in {timezone}.</span>
-          <span className="min-w-[30ch]">Checked {state.health ? formatTournamentTime(state.health.checkedAt, timezone) : state.healthPending ? 'checking…' : 'unknown'}.</span>
+          <span className="min-w-[min(30ch,100%)]">Checked {state.health ? formatTournamentTime(state.health.checkedAt, timezone) : state.healthPending ? 'checking…' : 'unknown'}.</span>
           {fixture || stale ? null : refreshButton}
         </div>
         <p><SourceNote feed={state.feed} event={selected} /></p>
@@ -259,7 +274,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
   const scored = first?.gameWins != null || second?.gameWins != null
   const live = series.status === 'live'
   const historical = series.status === 'completed' || series.status === 'cancelled'
-  return <li className={cn('grid rounded-lg gap-x-4 gap-y-1.5 px-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
+  return <li className={cn('grid gap-x-4 first:rounded-t-lg last:rounded-b-lg gap-y-1.5 px-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
     <div className="flex flex-wrap gap-x-2 text-xs text-muted sm:grid sm:gap-0.5">
       <span className="text-text tabular-nums">{series.startTime ? formatClock(series.startTime, timezone) : 'Time not supplied'}</span>
       <span>{series.stage ?? 'Stage not supplied'}</span>
@@ -269,19 +284,19 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
       <span className="flex shrink-0 gap-1" aria-hidden="true">
         {[first, second].map((team, index) => team?.name
           ? <TeamMark key={index} team={team.name} code={team.code ?? undefined} fallback="initial" className="size-6" />
-          : <span key={index} className="size-6 shrink-0 rounded-md border border-dashed border-line" />)}
+          : <span key={index} className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-dashed border-line text-xs leading-none"><span className="invisible">–</span></span>)}
       </span>
       <p className="min-w-0 text-base text-text">
         <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ? <TeamLink team={first.name}>{first.name}</TeamLink> : 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ? <TeamLink team={second.name}>{second.name}</TeamLink> : 'TBD'}</span>
       </p>
     </div>
     <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 xl:col-start-auto xl:justify-end">
-      {live ? <Badge variant="emphasis">Live</Badge> : <span>{series.status === 'unknown' ? `Source state: ${series.sourceState || 'unknown'}` : STATUS_LABELS[series.status]}</span>}
+      {live ? <Badge variant="emphasis">Live</Badge> : <span>{series.status === 'unknown' ? unknownStateLabel(series.sourceState) : STATUS_LABELS[series.status]}</span>}
       {winningTeam?.name ? <span className="min-w-0 font-semibold text-text">Winner: {winningTeam.name}</span> : null}
-      <Button variant="tab" size="icon" className="ml-auto" aria-pressed={saved.includes(series.id)} aria-label={`Save ${first?.name ?? 'TBD'} vs ${second?.name ?? 'TBD'} · ${series.stage ?? series.startTime ?? series.id}`} onClick={() => toggleSaved(series.id)}>
+      {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-link">Watch VOD</a>)}
+      <Button variant="tab" size="icon" className="ml-auto" data-save-series={series.id} aria-pressed={saved.includes(series.id)} aria-label={`Save ${first?.name ?? 'TBD'} vs ${second?.name ?? 'TBD'} · ${series.stage ?? series.startTime ?? series.id}`} onClick={() => toggleSaved(series.id)}>
         <Bookmark aria-hidden="true" fill={saved.includes(series.id) ? 'currentColor' : 'none'} />
       </Button>
-      {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-link">Watch VOD</a>)}
     </p>
     {forecast && (!historical || forecast.status === 'ready') ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
       {alert && <div className="grid gap-1 text-sm">
@@ -299,17 +314,26 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
   const [first, second] = series.teams
   const receipt = 'receiptKey' in forecast ? forecast : null
   const conditional = receipt && (series.status === 'live' || series.status === 'completed') ? scoreConditionedSeriesOdds(receipt, series, seriesSource) : null
-  return <div className="grid min-w-0 gap-1.5 border-l-2 border-dashed border-[var(--forecast)] py-2 pr-2 pl-3 text-sm text-muted">
+  return <div className="grid min-w-0 gap-1.5 border-l-2 border-dashed border-[var(--forecast)] py-2 pr-2 pl-3 text-sm wrap-anywhere text-muted">
     <strong className="text-xs font-semibold text-[var(--forecast)]">{receipt ? 'Published pre-match forecast' : 'Forecast · Current model estimate · not archived'}</strong>
-    <span className="text-text">Series win (Bo{forecast.bestOf}): {first?.name ?? 'Home'} {percent(forecast.homeSeriesWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awaySeriesWinProbability)}</span>
-    <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awayGameWinProbability)}</span>
-    {conditional?.status === 'ready' ? <span>Score-conditioned series odds: {percent(conditional.homeSeriesWinProbability)} · {percent(conditional.awaySeriesWinProbability)}. Uses the frozen pre-series model, not in-game telemetry.</span> : null}
+    <span className="text-text">Series win (Bo{forecast.bestOf}): {first?.name ?? 'Home'} {percent(forecast.homeSeriesWinProbability)} · {second?.name ?? 'Away'} {restPercent(forecast.homeSeriesWinProbability)}</span>
+    <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {restPercent(forecast.homeGameWinProbability)}</span>
+    {conditional?.status === 'ready' ? <span>Score-conditioned series odds: {percent(conditional.homeSeriesWinProbability)} · {restPercent(conditional.homeSeriesWinProbability)}. Uses the frozen pre-series model, not in-game telemetry.</span> : null}
     {conditional?.status === 'unavailable' ? <span>Score-conditioned odds unavailable: {conditional.detail}</span> : null}
-    <span className="text-xs">Power data through {forecast.ratingDataAsOf.slice(0, 10)} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
+    <span className="text-xs">Power data through {formatDate(forecast.ratingDataAsOf.slice(0, 10))} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
     <span className="text-xs">{forecast.sideBasis} {receipt ? `Receipt published ${formatTournamentTime(receipt.publishedAt, timezone)} before the scheduled start, while source state was upcoming. Not certified for out-of-sample evaluation.` : ''}</span>
     {forecast.warnings.map((warning) => <span key={warning} className="text-xs">{warning}</span>)}
     <a href={routes.matches} className="text-link">Rating evidence ledger</a>
   </div>
+}
+/** Words for a source state that gives no status, or an end without a confirmed winner. */
+function unknownStateLabel(state: string) {
+  switch (state.toLowerCase()) {
+    case '': case 'unknown': return 'Status not supplied'
+    case 'result-missing': return 'Result not supplied'
+    case 'complete': case 'completed': return 'Ended, result not confirmed'
+    default: return `Status unclear: ${state.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').toLowerCase()}`
+  }
 }
 const STATUS_LABELS = { upcoming: 'Upcoming', live: 'Live', completed: 'Completed', postponed: 'Postponed', cancelled: 'Cancelled', unknown: 'Unknown' } as const
 /**
@@ -340,7 +364,7 @@ function NotStarted({ event, timezone }: { event: TournamentEvent; timezone: str
             <span className="flex min-w-0 flex-wrap items-center gap-x-2">
               {series.teams.map((team, index) => <span key={team.name ?? index} className="inline-flex min-w-0 items-center gap-2">
                 {index ? <span className="text-muted">vs</span> : null}
-                <TeamMark team={team.name ?? 'TBD'} code={team.code ?? undefined} className="size-5" />
+                <TeamMark team={team.name ?? 'TBD'} code={team.code ?? undefined} fallback="initial" className="size-5" />
                 {team.name ? <TeamLink team={team.name} className="truncate">{team.name}</TeamLink> : <span className="truncate">TBD</span>}
               </span>)}
             </span>
@@ -369,6 +393,8 @@ function leaguepediaPageUrl(page: string) {
 }
 function score(value: number | null | undefined) { return value ?? '–' }
 function percent(value: number) { return `${(value * 100).toFixed(1)}%` }
+/** The other side of `percent`, so the two printed chances add up to 100. */
+function restPercent(value: number) { return `${(100 - parseFloat(percent(value))).toFixed(1)}%` }
 /** An event that starts further out than this is not "next" yet: the latest results lead instead. */
 const NEXT_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 

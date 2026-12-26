@@ -13,7 +13,7 @@ export function FormDots({ form }: { form?: string[] }) {
           <i
             key={`${result}-${index}`}
             className={cn(
-              'grid size-[17px] place-items-center text-xs font-bold not-italic',
+              'grid size-[1.0625rem] place-items-center text-xs font-bold not-italic',
               // The shared win/loss pair: wins filled, losses outlined, so the result reads without colour.
               'rounded-[var(--r-xs)]',
               tone === 'w' && 'bg-[var(--up-wash)] text-[var(--up)]',

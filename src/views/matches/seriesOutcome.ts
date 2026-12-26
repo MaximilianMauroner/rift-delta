@@ -1,6 +1,6 @@
 import type { PublicMatchHistoryEntry } from '../../domains/rankings/types'
 import { hasConsistentImpactDirection } from '../../domains/rankings/read'
-import { UPSET_CHANCE } from '../rankings/upset'
+import { UPSET_CHANCE, upsetChanceLabel } from '../rankings/upset'
 
 export type SeriesSide = 'A' | 'B'
 
@@ -22,19 +22,27 @@ export type SeriesRatingChange =
     upset: boolean
   }
 
-/** The side with more series wins. A level score has no winner. */
-export function seriesWinner(match: Pick<PublicMatchHistoryEntry, 'seriesWinsA' | 'seriesWinsB'>): SeriesSide | undefined {
-  if (match.seriesWinsA === match.seriesWinsB) return undefined
+type SeriesScore = Pick<PublicMatchHistoryEntry, 'bestOf' | 'seriesWinsA' | 'seriesWinsB'>
+
+/** The side with the majority its format asks for. A lead short of that has not won: the series may still be running. */
+export function seriesWinner(match: SeriesScore): SeriesSide | undefined {
+  if (Math.max(match.seriesWinsA, match.seriesWinsB) <= match.bestOf / 2 || match.seriesWinsA === match.seriesWinsB) return undefined
   return match.seriesWinsA > match.seriesWinsB ? 'A' : 'B'
 }
 
 /**
- * A level score in an odd best-of cannot be a final result. The series state
- * comes from the score, so it cannot tell a live series from one with a
- * missing game. An even best-of can end level.
+ * The score neither decides its format nor fills it with a draw. That can be a
+ * live series, a missing game or a wrong stored format. The score cannot tell
+ * which, so it is shown without a winner. Wrong formats are put right in the source.
  */
-export function isUnresolvedSeries(match: Pick<PublicMatchHistoryEntry, 'bestOf' | 'seriesWinsA' | 'seriesWinsB'>) {
-  return !seriesWinner(match) && match.bestOf % 2 === 1
+export function isUnresolvedSeries(match: SeriesScore) {
+  return !seriesFormat(match.bestOf, match.seriesWinsA, match.seriesWinsB)
+}
+
+/** "Bo5", or nothing when the score neither reaches its majority nor fills it, because the stored format may be wrong. */
+export function seriesFormat(bestOf: number, winsA: number, winsB: number) {
+  const fits = winsA === winsB ? winsA + winsB === bestOf : Math.max(winsA, winsB) > bestOf / 2
+  return fits ? `Bo${bestOf}` : undefined
 }
 
 /**
@@ -60,6 +68,17 @@ export function seriesRatingChange(match: PublicMatchHistoryEntry): SeriesRating
     eventWeight: typeof eventWeight === 'number' && Number.isFinite(eventWeight) ? eventWeight : undefined,
     upset: winner !== undefined && chance !== undefined && chance < UPSET_CHANCE,
   }
+}
+
+/**
+ * Both sides' chances as percents that add up to 100. An upset winner keeps its
+ * own label, which stays under the upset line, and the other side is the rest.
+ */
+export function seriesChances(change: SeriesRatingChange): Record<SeriesSide, string> | undefined {
+  if (change.kind !== 'applied' || change.chance === undefined) return undefined
+  const label = change.upset ? upsetChanceLabel(change.chance) : `${Math.round(change.chance * 100)}%`
+  const rest = `${Number((100 - parseFloat(label)).toFixed(1))}%`
+  return change.chanceSide === 'A' ? { A: label, B: rest } : { A: rest, B: label }
 }
 
 /** Bar length in pixels for a rating change. Any non-zero change stays visible. */

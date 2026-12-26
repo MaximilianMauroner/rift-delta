@@ -6,8 +6,9 @@ import { TextSummary } from '../../components/ui/text-toggle'
 import { CURVE_MINUTES, TIMING_GROUPS, type EarlyOrLateData, type TimedChampion } from '../../domains/champions/earlyOrLate'
 import { championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
+import { championFocusKey, focusIfLost, headingIn } from './useChampionFocus'
 import { ChampionAvatar } from './ChampionAvatar'
-import { formatInt } from './format'
+import { formatCount } from './format'
 import { tierLists } from './ranking'
 import './earlyOrLate.css'
 
@@ -29,21 +30,26 @@ type Props = {
   index: PublishedChampionsIndex
   role: Role
   onSelectChampion: (role: Role, id: number) => void
+  /** The champion whose curve is shown, once the reader has chosen one. */
+  picked?: number
+  onPick: (id: number) => void
 }
 
 export function EarlyOrLate(props: Props) {
   const { state, retry } = useResource(loadEarlyOrLate, 'Could not load the curves.')
   return <div className="ch-body ch-timing">
     <h2>{tierLists.timing}</h2>
-    {state.status === 'loading' ? <p role="status">Loading the curves…</p>
+    {state.status === 'loading' ? <p role="status" data-list-loading="">Loading the curves…</p>
       : state.status === 'missing' ? <p role="status">These curves are not published yet.</p>
-      : state.status === 'error' ? <div role="alert">Could not load the curves. <Button variant="outline" onClick={retry}>Try again</Button></div>
+      : state.status === 'error' ? <div role="alert">Could not load the curves. <Button variant="outline" onClick={() => {
+        retry()
+        focusIfLost(() => headingIn(document.querySelector('.ch-timing')))
+      }}>Try again</Button></div>
       : <Board {...props} data={state.data} />}
   </div>
 }
 
-function Board({ search, index, role, onSelectChampion, data }: Props & { data: EarlyOrLateData }) {
-  const [picked, setPicked] = useState<number>()
+function Board({ search, index, role, onSelectChampion, picked, onPick, data }: Props & { data: EarlyOrLateData }) {
   const card = useRef<HTMLDivElement>(null)
   const { champions, unclear } = data.roles[role]
   const name = (id: number) => championCatalogEntry(index.champions, id).name
@@ -56,18 +62,18 @@ function Board({ search, index, role, onSelectChampion, data }: Props & { data: 
   const patches = data.patches.length > 1 ? `patches ${data.patches[0]} to ${data.patches.at(-1)}` : `patch ${data.patches[0]}`
 
   return <>
-    <p>When each champion is stronger than the average {ROLE_LABELS[role].toLowerCase()} pick. From {formatInt(data.games)} ranked games on {patches}, all regions and ranks together, so the rank, period and region above don&rsquo;t change it.</p>
+    <p>When each champion is stronger than the average {ROLE_LABELS[role].toLowerCase()} pick. From {formatCount(data.games, 'ranked game')} on {patches}, all regions and ranks together, so the rank, period and region above don&rsquo;t change it.</p>
     {current && <div className="ch-timing-current" ref={card}><CurveCard key={current.id} row={current} name={name(current.id)}
       avatar={<ChampionAvatar champion={championCatalogEntry(index.champions, current.id)} patch={index.meta.scope.patch} eager />}
-      onOpen={() => onSelectChampion(role, current.id)} /></div>}
+      focusKey={championFocusKey(role, current.id)} onOpen={() => onSelectChampion(role, current.id)} /></div>}
     {shown.length > 0 && <div className="ch-timing-groups">
       {TIMING_GROUPS.map(group => {
         const rows = shown.filter(row => row.group === group)
         return <section key={group} aria-label={group}>
           <h3><svg viewBox="0 0 20 14" aria-hidden="true"><path d={SHAPES[group]} /></svg>{group}<span>{rows.length}</span></h3>
           {rows.length ? <ul>{rows.map(({ id }) => <li key={id}>
-            <button type="button" aria-label={name(id)} title={name(id)} aria-pressed={id === current?.id} onClick={() => {
-              setPicked(id)
+            <button type="button" data-champion={championFocusKey(role, id)} aria-label={name(id)} title={name(id)} aria-pressed={id === current?.id} onClick={() => {
+              onPick(id)
               // On a phone the chart is above the groups, so bring it back into view.
               card.current?.scrollIntoView({ block: 'nearest' })
             }}>
@@ -79,7 +85,7 @@ function Board({ search, index, role, onSelectChampion, data }: Props & { data: 
     </div>}
     <p role="status">{query
       ? noPattern.length ? `No clear pattern yet: ${noPattern.map(name).join(', ')}.` : !shown.length && `No ${ROLE_LABELS[role].toLowerCase()} pick matches your search.`
-      : `Strongest pattern first. ${unclear.length} more ${ROLE_LABELS[role].toLowerCase()} picks have no clear pattern yet.`}</p>
+      : `Strongest pattern first. ${unclear.length} more ${ROLE_LABELS[role].toLowerCase()} ${unclear.length === 1 ? 'pick has' : 'picks have'} no clear pattern yet.`}</p>
     <details>
       <TextSummary help>How to read this</TextSummary>
       <p>The line shows how many points of win chance a champion gains or loses each minute compared with the average pick in the role, whatever the score is at that moment. The pale band is the 90% range.</p>
@@ -88,7 +94,7 @@ function Board({ search, index, role, onSelectChampion, data }: Props & { data: 
   </>
 }
 
-function CurveCard({ row, name, avatar, onOpen }: { row: TimedChampion; name: string; avatar: ReactNode; onOpen: () => void }) {
+function CurveCard({ row, name, avatar, focusKey, onOpen }: { row: TimedChampion; name: string; avatar: ReactNode; focusKey: string; onOpen: () => void }) {
   const clip = useId()
   const [minute, setMinute] = useState<number>()
   const { points, margin } = row
@@ -107,7 +113,7 @@ function CurveCard({ row, name, avatar, onOpen }: { row: TimedChampion; name: st
     <header>
       {avatar}
       <div><h3>{name}</h3><span>{row.group}</span></div>
-      <output>{minute === undefined ? `${formatInt(row.games)} games` : reading(minute)}</output>
+      <output>{minute === undefined ? formatCount(row.games, 'game') : reading(minute)}</output>
     </header>
     <div className="ch-timing-plot" onPointerLeave={() => setMinute(undefined)}>
       <span className="ch-timing-tick" data-average style={{ top: '50%' }}>avg</span>
@@ -142,7 +148,7 @@ function CurveCard({ row, name, avatar, onOpen }: { row: TimedChampion; name: st
             <td>{signed(value - margin[i]!)} to {signed(value + margin[i]!)}</td></tr>)}</tbody>
         </table></div>
       </details>
-      <Button type="button" variant="outline" onClick={onOpen}>Open {name}</Button>
+      <Button type="button" variant="outline" data-champion={focusKey} data-opener="curve" onClick={onOpen}>Open {name}</Button>
     </footer>
   </section>
 }

@@ -2,23 +2,11 @@ import { TextSummary } from '../../../components/ui/text-toggle'
 import { TeamMark } from '../../../components/TeamMark'
 import type { TournamentReport, TournamentReportTeam } from '../../../domains/rankings/tournament-reports'
 import { formatDate } from '../../../shared/display'
+import { reportTeamSeries } from './reportStage'
 
 export function TeamRun({ team, report }: { team: TournamentReportTeam; report: TournamentReport }) {
-  // Published games have no series ID. Aggregate only by date and opponent.
-  const days = new Map<string, { date: string; opponent: string; wins: number; losses: number; unknown: number }>()
-  for (const game of report.games ?? []) {
-    if (!game.sides.some(side => side.teamId === team.id)) continue
-    const opponent = game.sides.find(side => side.teamId !== team.id)?.teamId
-    if (!opponent) continue
-    const key = game.date + opponent
-    const day = days.get(key) ?? { date: game.date, opponent, wins: 0, losses: 0, unknown: 0 }
-    if (game.winnerId === team.id) day.wins++
-    else if (game.winnerId === opponent) day.losses++
-    else day.unknown++
-    days.set(key, day)
-  }
-  if (!days.size) return null
-  const rows = [...days.values()].sort((a, b) => a.date.localeCompare(b.date))
+  const rows = reportTeamSeries(report, team.id)
+  if (!rows.length) return null
   const opponents = new Map(report.teams.map(entry => [entry.id, entry]))
   const list = (results: typeof rows) => (
     <ol className="grid min-w-0 gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -43,8 +31,8 @@ export function TeamRun({ team, report }: { team: TournamentReportTeam; report: 
     </ol>
   )
   return (
-    <section aria-label="Results by day and opponent" className="grid min-w-0 gap-2" data-first-answer="tournament-reports">
-      <h3 className="text-sm font-semibold">Results by day</h3>
+    <section aria-label="Series results" className="grid min-w-0 gap-2" data-first-answer="tournament-reports">
+      <h3 className="text-sm font-semibold">Series results</h3>
       {list(rows.slice(-4))}
       {rows.length > 4 && <details>
         <TextSummary className="mb-2">Earlier results ({rows.length - 4})</TextSummary>

@@ -36,11 +36,16 @@ export function resolveCanonicalSeries(matches: readonly MatchRecord[]): Canonic
       previous === undefined || previous === match.officialMatchId ? match.officialMatchId : null)
   }
 
-  const grouped = new Map<string, MatchRecord[]>()
+  const seriesIds = new Map<MatchRecord, string>()
   for (const match of matches) {
     const sourceId = sourceMatchSeriesKey(match)
     const officialMatchId = match.officialMatchId || (sourceId && officialIdsBySourceSeries.get(sourceId))
-    const id = officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match)
+    seriesIds.set(match, officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match))
+  }
+  joinConsecutiveGames(seriesIds)
+
+  const grouped = new Map<string, MatchRecord[]>()
+  for (const [match, id] of seriesIds) {
     const games = grouped.get(id)
     if (games) games.push(match)
     else grouped.set(id, [match])
@@ -128,6 +133,73 @@ function buildCanonicalSeries(id: string, inputGames: MatchRecord[]): CanonicalS
   }
 }
 
+const MAX_CONSECUTIVE_GAME_GAP_MS = 3 * 60 * 60_000
+
+/**
+ * A game without a series ID is grouped by its UTC date. Join it to the series its game number directly
+ * continues, so a late series survives midnight and one unlinked game stays with its linked neighbours.
+ */
+function joinConsecutiveGames(seriesIds: Map<MatchRecord, string>) {
+  const gamesByPairing = new Map<string, MatchRecord[]>()
+  for (const match of seriesIds.keys()) {
+    const statedBo1 = normalizedBestOf(match.bestOf) === 1 && match.bestOfBasis !== 'fallback'
+    if (statedBo1 || match.gameNumber === undefined || !Number.isFinite(Date.parse(match.datetimeUtc ?? ''))) continue
+    const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)].sort(compareCodeUnits)
+    const key = joinKey(match.sourceProvider ?? 'unknown', match.event, ...teams)
+    const games = gamesByPairing.get(key)
+    if (games) games.push(match)
+    else gamesByPairing.set(key, [match])
+  }
+
+  const unlinked = (match: MatchRecord) => seriesIds.get(match)!.startsWith('fallback\u0000')
+  for (const games of gamesByPairing.values()) {
+    if (!games.some(unlinked)) continue
+    const runs: MatchRecord[][] = []
+    for (const game of games.sort(compareSeriesGames)) {
+      const run = runs.at(-1)
+      if (run && directlyContinues(run, game)) run.push(game)
+      else runs.push([game])
+    }
+    for (const run of runs) {
+      const linkedIds = new Set(run.filter((game) => !unlinked(game)).map((game) => seriesIds.get(game)!))
+      // Between two different series nothing says which one an unlinked game belongs to.
+      if (linkedIds.size > 1) continue
+      const id = [...linkedIds][0] ?? seriesIds.get(run[0]!)!
+      for (const game of run) seriesIds.set(game, id)
+    }
+  }
+}
+
+function directlyContinues(run: MatchRecord[], game: MatchRecord) {
+  const previous = run.at(-1)!
+  return game.gameNumber === previous.gameNumber! + 1
+    && Date.parse(game.datetimeUtc!) - Date.parse(previous.datetimeUtc!) <= MAX_CONSECUTIVE_GAME_GAP_MS
+    && run.every((earlier) => phasesCompatible(earlier.phase, game.phase))
+    && !hasEnded(run, game)
+}
+
+/** Whether the stated format, if any source gives one, leaves no room for another game. */
+function hasEnded(run: MatchRecord[], next: MatchRecord) {
+  const stated = [...run, next].filter((game) => game.bestOfBasis !== 'fallback').map((game) => normalizedBestOf(game.bestOf))
+  if (stated.length === 0) return false
+  const wins = new Map<string, number>()
+  for (const game of run) {
+    const winner = canonicalTeamNameFor(game.winner)
+    wins.set(winner, (wins.get(winner) ?? 0) + 1)
+  }
+  const [winsA = 0, winsB = 0] = wins.values()
+  return seriesState(Math.max(...stated) as SeriesFormat, winsA, winsB, run.length) !== 'ongoing'
+}
+
+/** Oracle only flags playoffs, sometimes for group games too, so its two values fit most detailed phases. */
+function phasesCompatible(left: string, right: string) {
+  const [a, b] = [left, right].map((phase) => phase.trim().toLowerCase()) as [string, string]
+  if (a === b || !a || !b) return true
+  const flags = [a, b].filter((phase) => phase === 'playoffs' || phase === 'regular season')
+  if (flags.length !== 1) return false
+  return flags[0] === 'playoffs' || !/final|knockout|bracket/.test(a + b)
+}
+
 function canonicalSeriesId(match: MatchRecord) {
   const provider = match.sourceProvider ?? 'unknown'
   const sourceMatchId = sourceMatchSeriesKey(match)
@@ -145,11 +217,18 @@ function canonicalSeriesId(match: MatchRecord) {
 }
 
 export function sourceMatchSeriesKey(match: MatchRecord) {
-  if (!match.sourceMatchId) return undefined
+  const sourceMatchId = match.sourceMatchId ?? leaguepediaGameId(match)
+  if (!sourceMatchId) return undefined
   const teams = [canonicalTeamNameFor(match.teamA), canonicalTeamNameFor(match.teamB)]
     .sort((left, right) => compareCodeUnits(left, right))
-  const sourceId = sourceMatchSeriesId(match.sourceMatchId)
+  const sourceId = sourceMatchSeriesId(sourceMatchId)
   return joinKey('source-match', sourceId, ...teams)
+}
+
+/** Leaguepedia game IDs name the stage, match and game, so they identify a series without its date. */
+function leaguepediaGameId(match: MatchRecord) {
+  if (match.sourceProvider !== 'leaguepedia-cargo' || !match.sourceGameId) return undefined
+  return sourceMatchSeriesId(match.sourceGameId) === match.sourceGameId ? undefined : match.sourceGameId
 }
 
 export function sourceMatchSeriesId(value: string) {

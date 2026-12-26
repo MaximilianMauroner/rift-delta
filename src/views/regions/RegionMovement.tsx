@@ -33,7 +33,7 @@ export function RegionMovement({ state, standings, left, right, colors }: {
     <header className="region-movement-head">
       <div>
         <h3 className="subsection-title">{diff === 0 ? 'Same Power change' : (diff > 0 ? left : right) + ' gained ' + Math.abs(diff) + ' Power on ' + (diff > 0 ? right : left)}</h3>
-        <p className="text-xs text-muted">Top three · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
+        <p className="text-xs text-muted">Top three ranked · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
       </div>
       <label className="flex items-center gap-2 text-xs text-muted">
         Since

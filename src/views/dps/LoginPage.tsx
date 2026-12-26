@@ -2,16 +2,19 @@ import "../../styles/login.css";
 import { AppNavigation } from "../AppShell";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { finishLogin } from "../../browser/navigation";
+import { plainError } from "../../shared/errors";
 
 export default function LoginPage() {
-  const [password, setPassword] = useState("");
+  const field = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Read from the form: a password manager can fill the field without a change event.
+    const password = new FormData(event.currentTarget).get("password");
     setLoading(true);
     setError("");
     try {
@@ -24,7 +27,8 @@ export default function LoginPage() {
       if (!response.ok) throw new Error(payload.error ?? "Login failed");
       finishLogin();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Login failed");
+      setError(caught instanceof Error ? plainError(caught.message) : "Login failed");
+      field.current?.focus();
     } finally {
       setLoading(false);
     }
@@ -42,15 +46,18 @@ export default function LoginPage() {
           <label>
             <span>Access password</span>
             <Input
+              ref={field}
               autoFocus
+              required
+              name="password"
               type="password"
               autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
             />
           </label>
-          {error && <div className="error">{error}</div>}
-          <Button type="submit" disabled={loading || !password}>
+          {error && <p id="login-error" role="alert" className="field-error">{error}</p>}
+          <Button type="submit" disabled={loading}>
             {loading ? "Checking…" : "Enter"}
           </Button>
           <small>

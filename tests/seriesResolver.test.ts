@@ -143,6 +143,81 @@ test('interleaved provider rows and every row permutation resolve identically', 
   assert.equal(canonicalSeriesForMatches(matches).size, matches.length)
 })
 
+const lateGame = (gameNumber: number | undefined, datetimeUtc: string, winner = 'Alpha') => fixture({
+  id: `late-${datetimeUtc}`, sourceGameId: `opaque-${datetimeUtc}`, date: datetimeUtc.slice(0, 10),
+  datetimeUtc, gameNumber, winner, bestOf: 5, bestOfBasis: 'fallback',
+})
+
+test('consecutive game numbers keep an unlinked series whole across UTC midnight', () => {
+  const games = [
+    lateGame(1, '2026-07-01T22:04:00Z', 'Beta'), lateGame(2, '2026-07-01T22:53:00Z'), lateGame(3, '2026-07-01T23:44:00Z'),
+    lateGame(4, '2026-07-02T00:40:00Z', 'Beta'), lateGame(5, '2026-07-02T01:32:00Z'),
+  ]
+  for (const input of [games, games.toReversed()]) {
+    const series = resolveCanonicalSeries(input)
+    assert.deepEqual(series.map(({ date, winsA, winsB, state }) => ({ date, winsA, winsB, state })),
+      [{ date: '2026-07-01', winsA: 3, winsB: 2, state: 'completed' }])
+  }
+})
+
+test('an unlinked game after midnight stays separate without a direct continuation', () => {
+  const first = [lateGame(1, '2026-07-01T22:00:00Z'), lateGame(2, '2026-07-01T23:00:00Z')]
+  for (const [label, next] of [
+    ['restarted numbers', lateGame(1, '2026-07-02T00:10:00Z')],
+    ['skipped number', lateGame(4, '2026-07-02T00:10:00Z')],
+    ['missing number', lateGame(undefined, '2026-07-02T00:10:00Z')],
+    ['long gap', lateGame(3, '2026-07-02T02:00:01Z')],
+  ] as const) {
+    assert.deepEqual(resolveCanonicalSeries([...first, next]).map((entry) => entry.games.length), [2, 1], label)
+  }
+  const rematch = [1, 2, 3].map((number) => lateGame(number, `2026-07-02T1${number}:00:00Z`))
+  assert.deepEqual(resolveCanonicalSeries([...first, lateGame(3, '2026-07-02T00:10:00Z'), ...rematch])
+    .map((entry) => entry.games.length), [3, 3])
+})
+
+test('a game is not added to a series that has ended, to another phase or between two different series', () => {
+  const game = (gameNumber: number, datetimeUtc: string, overrides: Partial<MatchRecord> = {}) =>
+    ({ ...lateGame(gameNumber, datetimeUtc), ...overrides })
+  const bo3 = { bestOf: 3, bestOfBasis: 'provider' } as const
+  const linkedA = { sourceMatchId: 'series-a-game-1' }, linkedB = { sourceMatchId: 'series-b-game-3' }
+  for (const [label, games, expected] of [
+    ['decided best-of-three', [game(1, '2026-07-01T22:30:00Z', bo3), game(2, '2026-07-01T23:25:00Z', bo3),
+      game(3, '2026-07-02T00:15:00Z', { winner: 'Beta' })], [2, 1]],
+    ['decided by the format of the next game', [game(1, '2026-07-01T22:30:00Z'), game(2, '2026-07-01T23:25:00Z'),
+      game(3, '2026-07-02T00:15:00Z', { ...bo3, winner: 'Beta' })], [2, 1]],
+    ['other phase', [game(1, '2026-07-01T22:30:00Z', { phase: 'Group Stage' }), game(2, '2026-07-01T23:25:00Z', { phase: 'Group Stage' }),
+      game(3, '2026-07-02T00:15:00Z', { phase: 'Finals' })], [2, 1]],
+    ['regular season and a final', [game(1, '2026-07-01T23:25:00Z', { phase: 'Regular season' }),
+      game(2, '2026-07-02T00:15:00Z', { phase: 'Finals' })], [1, 1]],
+    ['source flag and detailed phase', [game(1, '2026-07-01T23:25:00Z', { phase: 'Playoffs' }),
+      game(2, '2026-07-02T00:15:00Z', { phase: 'Semifinals' })], [2]],
+    ['between two series IDs', [game(1, '2026-07-01T20:00:00Z', linkedA), game(2, '2026-07-01T21:00:00Z'),
+      game(3, '2026-07-01T22:00:00Z', linkedB)], [1, 1, 1]],
+    ['undecided best-of-three', [game(1, '2026-07-01T22:30:00Z', bo3), game(2, '2026-07-01T23:25:00Z', { ...bo3, winner: 'Beta' }),
+      game(3, '2026-07-02T00:15:00Z', bo3)], [3]],
+  ] as const) {
+    for (const input of [games, games.toReversed()]) {
+      assert.deepEqual(resolveCanonicalSeries(input).map((entry) => entry.games.length), expected, label)
+    }
+  }
+})
+
+test('Leaguepedia match IDs keep a Bo1-guessed series whole across UTC midnight and rematches apart', () => {
+  const game = (id: string, datetimeUtc: string) => fixture({
+    id: `leaguepedia-${id}`, sourceProvider: 'leaguepedia-cargo', sourceGameId: id,
+    date: datetimeUtc.slice(0, 10), datetimeUtc, bestOf: 1, bestOfBasis: 'fallback',
+  })
+  const series = resolveCanonicalSeries([
+    game('LCS/2026 Season/Summer Season_Week 3_2_1', '2026-08-08T23:25:00Z'),
+    game('LCS/2026 Season/Summer Season_Week 3_2_2', '2026-08-09T00:22:00Z'),
+    game('LCS/2026 Season/Summer Season_Week 3_5_1', '2026-08-09T03:00:00Z'),
+  ])
+  assert.deepEqual(series.map(({ date, format, state, games }) => ({ date, format, state, games: games.length })), [
+    { date: '2026-08-08', format: 3, state: 'completed', games: 2 },
+    { date: '2026-08-09', format: 1, state: 'completed', games: 1 },
+  ])
+})
+
 function fixture(overrides: Partial<MatchRecord>): MatchRecord {
   return {
     id: 'game-1',

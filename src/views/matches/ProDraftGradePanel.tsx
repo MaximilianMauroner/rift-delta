@@ -6,7 +6,12 @@ import { Select } from '../../components/ui/select'
 import { draftRequest, previewDraft, readDraftGrade, recordedDraft, type DraftGame } from './draft'
 
 function probability(value: number) { return (100 * value).toFixed(1) + '%' }
-function shift(pp: number) { return (pp > 0 ? '+' : '') + pp.toFixed(1) + ' pp' }
+/** Both sides from blue's printed chance, so the two add up to 100. */
+function sideProbability(blue: number, red: number) { return red ? (100 - parseFloat(probability(blue))).toFixed(1) + '%' : probability(blue) }
+function shift(pp: number) {
+  const size = Math.abs(pp).toFixed(1)
+  return (Number(size) === 0 ? '' : pp > 0 ? '+' : '−') + size + ' pp'
+}
 
 export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: DraftGame[] }) {
   const [blue, setBlue] = useState('')
@@ -41,10 +46,10 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
           <option value="">Choose blue team</option>
           {[game.teamA, game.teamB].map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
         </Select></label>
-        {game.gameNumber > 1 && <label><input type="checkbox" checked={fearless} disabled={live === 'loading'} onChange={event => { setFearless(event.target.checked); setLive(undefined) }} /> Fearless · Exclude earlier picks by either team</label>}
+        {game.gameNumber > 1 && <label className="flex items-center gap-2"><input type="checkbox" checked={fearless} disabled={live === 'loading'} onChange={event => { setFearless(event.target.checked); setLive(undefined) }} /><span>Fearless · Exclude earlier picks by either team</span></label>}
       </>}
       {board && game.patch ? <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'}>Grade draft</Button>
+        <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'} focusableWhenDisabled>Grade draft</Button>
         <span role="status">{live === 'loading' ? 'Grading…' : live === 'offline' ? 'Live grade unavailable. Check draft coverage or retry.' : live === 'signin' ? <>Live grading needs a signed-in session. <a className="underline" href="/login">Sign in</a></> : null}</span>
       </div> : (blue || !game.picks || !game.patch) && <p className="text-muted">Grading needs the patch, complete picks and a legal draft under the chosen restrictions.</p>}
       {grade && board && <>
@@ -54,7 +59,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
         {[first, second].map((team, i) => {
           const before = i ? 1 - grade.preDraftWinProbability : grade.preDraftWinProbability
           const after = i ? 1 - grade.postDraftWinProbability : grade.postDraftWinProbability
-          return <p key={team.id}>{team.name} · {probability(before)} → {probability(after)} ({shift(100 * (after - before))})</p>
+          return <p key={team.id}>{team.name} · {sideProbability(grade.preDraftWinProbability, i)} → {sideProbability(grade.postDraftWinProbability, i)} ({shift(100 * (after - before))})</p>
         })}
         <p className="text-muted">The forecast shift cannot prove a draft decision caused the outcome.</p>
         <h4 className="font-semibold">Turn-by-turn draft grades</h4>
