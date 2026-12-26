@@ -861,11 +861,11 @@ test('windows reuse cache skips unchanged periods and rejects tampered or partia
     assert.equal(fourth.reused, false, 'corrupted cached file must never be reused')
 
     // A win and a loss that swap weights change the rates, so the saved set must not be reused
-    const weigh = (order: Game[]) => computePeriodWeights({
+    const weigh = (order: Game[], totals = { totalGameVolume: 1000, totalPlayers: 500 }) => computePeriodWeights({
       games,
       population: {
         platform: 'EUW1', seedTarget26: Object.fromEntries(POSTSTRAT_STRATA.map((k, i) => [k, (i + 1) / 351])),
-        medianTarget26: null, medianTargetReason: 'thin', limits: null, totalGameVolume: 1, totalPlayers: 1,
+        medianTarget26: null, medianTargetReason: 'thin', limits: null, ...totals,
       } as unknown as LadderPopulation,
       rankSources: {
         sampleStratum: new Map(order.map((g, i) => [g.id, { stratum: ['IRON_IV', ...POSTSTRAT_STRATA.slice(1, -1), 'MASTER'][i % 26]!, regime: 'forward_stratified' }])),
@@ -885,6 +885,18 @@ test('windows reuse cache skips unchanged periods and rejects tampered or partia
     await buildSet(fresh, input, storePath, patchScope, swapped)
     assert.deepEqual(await tierRows(outputDir), await tierRows(fresh.outputDir))
     assert.notDeepEqual(await tierRows(outputDir), beforeSwap)
+
+    // All regions weighs each region by these totals, so a change in either must reach the published index
+    const published = async (dir: string) =>
+      (JSON.parse(await readFile(join(dir, 'EUW1/16.24/index.json'), 'utf8')) as { meta: { weighting: { ladderGameVolume: number; ladderPlayers: number } } }).meta.weighting
+    for (const totals of [{ totalGameVolume: 2000, totalPlayers: 500 }, { totalGameVolume: 2000, totalPlayers: 800 }]) {
+      await buildSet(options, input, storePath, patchScope, weigh(games, totals))
+      await buildSet(fresh, input, storePath, patchScope, weigh(games, totals))
+      const warm = await published(outputDir)
+      assert.deepEqual(warm, await published(fresh.outputDir))
+      assert.deepEqual([warm.ladderGameVolume, warm.ladderPlayers], [totals.totalGameVolume, totals.totalPlayers])
+      assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games, totals))).reused, true)
+    }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
