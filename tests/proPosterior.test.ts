@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { describe, it } from 'node:test'
 import {
   posteriorLeagues,
   posteriorOdds,
   posteriorStandings,
   projectWalkForwardPredictions,
+  parseProPublication,
+  proRulesVersion,
   type ProPublication,
 } from '../src/domains/rankings/internal/projections/proPosterior'
 import { summarizePredictions } from '../src/domains/rankings/internal/projections/predictionModel'
@@ -302,4 +305,13 @@ describe('proPosterior history and checkpoints', () => {
     assert.ok(same.uncertaintyBand.teamASeriesWinProbability.lower < same.series)
     assert.ok(same.series < same.uncertaintyBand.teamASeriesWinProbability.upper)
   })
+})
+
+it('refuses a Pro file built under other rules, and knows the same version as the pipeline', async () => {
+  const file = (rulesVersion?: number) => JSON.stringify({ ...samplePro, rulesVersion })
+  assert.equal(parseProPublication(file(proRulesVersion)).rulesVersion, proRulesVersion)
+  assert.throws(() => parseProPublication(file()), /rules none/)
+  assert.throws(() => parseProPublication(file(proRulesVersion - 1)), /Rebuild it/)
+  const pipeline = await readFile(new URL('../tools/ml/rift_ml/lake/pro.py', import.meta.url), 'utf8')
+  assert.match(pipeline, new RegExp(`^RULES_VERSION = ${proRulesVersion}$`, 'm'))
 })

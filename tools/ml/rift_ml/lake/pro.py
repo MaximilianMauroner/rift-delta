@@ -353,6 +353,21 @@ def enrich(games, rounds, schedules, calendar):
     return extra, list(series.values())
 
 
+# Raise this when the same archive gives other Pro tables, forecasts or scores than before.
+# Readers refuse files of another version, so old and new rules never mix.
+RULES_KEY = b"rift.proRules"
+RULES_VERSION = 2
+
+
+def check_rules(path):
+    found = (pq.read_schema(path).metadata or {}).get(RULES_KEY, b"none").decode()
+    if found != str(RULES_VERSION):
+        raise ValueError(
+            f"{path} was built with Pro rules {found}, this code needs {RULES_VERSION}. "
+            "Rebuild it with `pipeline --pro`"
+        )
+
+
 def build(data_dir, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     games = read_games(data_dir)
@@ -366,6 +381,7 @@ def build(data_dir, out_dir):
         "pro_series": pa.Table.from_pylist(series, schema=PRO_SERIES_SCHEMA),
     }
     for k, t in tables.items():
+        t = t.replace_schema_metadata({RULES_KEY: str(RULES_VERSION)})
         pq.write_table(t, out_dir / (k + ".parquet"), compression="zstd")
     return {k: len(t) for k, t in tables.items()}
 

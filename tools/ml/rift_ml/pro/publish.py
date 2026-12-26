@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 from rift_ml.contracts.manifest import verify_manifest, write_manifest
+from rift_ml.lake.pro import RULES_VERSION
 from threadpoolctl import threadpool_limits
 
 from . import draft_and_style, rapm, state_space
@@ -237,6 +238,7 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "asOfMs": when,
             "throughMs": cutoff,
             "modelVersion": "p1-state-space-v1",
+            "rulesVersion": RULES_VERSION,
             "modelConfigHash": p1["model.json"],
             "uncertaintyLevel": "1sigma-68",
             "priorDefault": prior_default(model),
