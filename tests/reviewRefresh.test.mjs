@@ -86,7 +86,13 @@ test('review validation is private, preserves in-flight answers, supports pinned
   const next = await publish('next')
   // Await the actual notification, which includes persisting the activation
   // receipt. Polling capabilities with a shorter deadline races directory sync.
-  assert.equal((await notification).body.reviewGeneration, next)
+  // A request answers "no change" after 20 s, and on a busy disk the receipt can
+  // take longer. Ask again as the browser does, up to three times.
+  let { reviewGeneration } = (await notification).body
+  for (let i = 0; i < 3 && reviewGeneration === initial; i++) {
+    reviewGeneration = (await updates(initial)).body.reviewGeneration
+  }
+  assert.equal(reviewGeneration, next)
   assert.equal(supervisor.capabilitiesPayload().reviewGeneration, next)
   assert.equal((await updates(initial)).body.reviewGeneration, next)
   assert.equal((await reviewReceipt(root)).previous, initial)

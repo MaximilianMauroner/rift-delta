@@ -7,8 +7,11 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const classifier = fileURLToPath(new URL('../tools/dev/ci-affected-paths.mjs', import.meta.url))
-const gitAt = (cwd, ...args) => execFileSync('git', args, {
-  cwd, encoding: 'utf8', timeout: 10_000, maxBuffer: 1024 * 1024,
+// These repositories are thrown away, so Git need not wait for the disk. A clone
+// that did took over 10 s on a busy machine. The timeout only stops a hang.
+const timeout = 60_000
+const gitAt = (cwd, ...args) => execFileSync('git', ['-c', 'core.fsync=none', ...args], {
+  cwd, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
 }).trim()
 
 function fixture(t) {
@@ -26,7 +29,7 @@ function fixture(t) {
     return git('rev-parse', 'HEAD')
   }
   const classify = (env = {}, checkout = cwd) => execFileSync(process.execPath, [classifier], {
-    cwd: checkout, encoding: 'utf8', timeout: 10_000, maxBuffer: 1024 * 1024,
+    cwd: checkout, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: {
       ...process.env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/130/merge',
