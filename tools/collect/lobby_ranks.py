@@ -29,6 +29,10 @@ QUEUE_TYPE = "RANKED_SOLO_5x5"
 APEX_TIERS = ("MASTER", "GRANDMASTER", "CHALLENGER")
 
 
+class RequestLimitReached(Exception):
+    """Stop lookups without dropping the pending player."""
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -232,6 +236,8 @@ class LobbyRanks:
             return False
         try:
             result = get(self.lookup_url(platform_host, puuid))
+        except RequestLimitReached:
+            return False
         except Exception as err:  # noqa: BLE001 - key expiry must still stop the collector
             if type(err).__name__ == "KeyExpiredError":
                 raise

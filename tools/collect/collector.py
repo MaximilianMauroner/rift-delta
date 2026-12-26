@@ -45,7 +45,7 @@ except ImportError:
 
 import refresh
 import sampling  # noqa: E402
-from lobby_ranks import LobbyRanks  # noqa: E402
+from lobby_ranks import LobbyRanks, RequestLimitReached  # noqa: E402
 from sampling import STRATA, STRATA_BY_KEY, Stratum, Window  # noqa: E402
 
 MATCH_SCHEMA = "riot-match-timeline-v1"
@@ -368,6 +368,7 @@ class RiotClient:
         self.rate_limited: collections.Counter[str] = collections.Counter()
         self.forbidden: set[str] = set()
         self.metrics: refresh.Metrics | None = None
+        self.reserve_request: Callable[[], None] | None = None
         self.on_quota_wait: Callable[[], None] | None = None
 
     def _observe(self, host: str, headers: dict[str, str]) -> None:
@@ -427,6 +428,8 @@ class RiotClient:
                 history.popleft()
             wait = max(limiter_wait(history, now, limits), self.blocked_until.get(host, 0.0) - now)
             if wait <= 0:
+                if self.reserve_request:
+                    self.reserve_request()
                 history.append(now)
                 self.requests[host] += 1
                 return
@@ -444,6 +447,8 @@ class RiotClient:
                 pace["times"] = [t for t in pace["times"] if now - t < longest]
                 wait = max(limiter_wait(pace["times"], now, limits), pace["blockedUntil"] - now)
                 if wait <= 0:
+                    if self.reserve_request:
+                        self.reserve_request()
                     pace["times"].append(now)
                     self.requests[host] += 1
                     return
@@ -1015,6 +1020,17 @@ class Collector:
                 self.review.close()
             raise
 
+        # Initialize after recovery, which may restore later request counters.
+        self.request_lock = threading.Lock()
+        self.requests_left = config.max_requests - self.requests_total()
+        self.client.reserve_request = self._reserve_request if config.max_requests else None
+
+    def _reserve_request(self) -> None:
+        with self.request_lock:
+            if self.requests_left <= 0:
+                raise RequestLimitReached()
+            self.requests_left -= 1
+
     def _pending_index(self) -> dict[str, dict[str, Any]]:
         pending = self.state["pending"]
         if len(self.pending_by_id) != len(pending):
@@ -1096,7 +1112,8 @@ class Collector:
             return
         self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS, key_grace=KEY_ROLLOUT_GRACE_SEC)
         self.rank_client.metrics = self.client.metrics
-        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
+        self.rank_client.reserve_request = self.client.reserve_request
+        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: not self.budget_left())
 
     # -- bookkeeping
 
@@ -1125,14 +1142,16 @@ class Collector:
         self.last_save = now
 
     def requests_total(self) -> int:
-        return sum(int(v) for v in self.state.get("requestsByHost", {}).values()) + sum(self.client.requests.values())
+        return sum(int(v) for v in self.state.get("requestsByHost", {}).values()) + sum(
+            sum(client.requests.values()) for client in (self.client, self.rank_client) if client is not None
+        )
 
     def budget_left(self) -> bool:
         if STOP_REQUESTED:
             return False
         if self.config.max_matches and self.archived_this_run >= self.config.max_matches:
             return False
-        return not (self.config.max_requests and self.requests_total() >= self.config.max_requests)
+        return not (self.config.max_requests and self.requests_left <= 0)
 
     def finish_offload(self, wait: bool = True) -> None:
         if self.worker is None or (not wait and self.worker.is_alive()):
@@ -1551,6 +1570,8 @@ class Collector:
             self._review_tick()
             try:
                 worked = self.step()
+            except RequestLimitReached:
+                break
             except RiotHTTPError as err:
                 bump(self.state["errors"], f"http_{err.status}")
                 print(f"[WARN] {err}", file=sys.stderr, flush=True)
