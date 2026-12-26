@@ -92,6 +92,11 @@ function commitAddress(href: string, method: 'navigate' | 'push' | 'replace', mo
   window.dispatchEvent(new Event(method === 'navigate' ? 'routevisit' : 'addresschange'))
 }
 
+/** Keeps `note` with the current history entry, where it survives a reload. The address stays the same. */
+export function noteInHistory(note: Record<string, unknown>) {
+  window.history.replaceState({ ...window.history.state, ...note }, '')
+}
+
 export function finishLogin() {
   window.location.replace(loginDestination(currentSearch()))
 }

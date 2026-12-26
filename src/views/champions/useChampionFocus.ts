@@ -1,5 +1,6 @@
 import { useLayoutEffect, type RefObject } from 'react'
 import type { ChampionsRouteState } from '../../browser/champions/navigation'
+import { noteInHistory } from '../../browser/navigation'
 
 /**
  * How the control being used holds focus, as the options to hand that focus on
@@ -53,7 +54,7 @@ type Opener = { role: string; championId: number; name: string; held?: FocusOpti
 /** Notes the control that opens a champion in the list's own history entry, where it survives a reload. Call it before leaving the list. */
 export function noteOpener(role: string, championId: number) {
   const name = document.activeElement?.closest<HTMLElement>('[data-champion]')?.dataset.opener ?? ''
-  window.history.replaceState({ ...window.history.state, championOpener: { role, championId, name, held: heldFocus() } satisfies Opener }, '')
+  noteInHistory({ championOpener: { role, championId, name, held: heldFocus() } satisfies Opener })
 }
 
 function notedOpener(championId: number | null) {
