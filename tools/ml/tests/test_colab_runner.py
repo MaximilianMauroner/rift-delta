@@ -1,6 +1,7 @@
 """The Colab runner against a fake `colab` executable. No real session is ever started."""
 
 import ast
+import hashlib
 import importlib.util
 import inspect
 import json
@@ -47,6 +48,10 @@ if args[0] == "ssh":
         sys.stdout.buffer.write(whole[: len(whole) // 2])
         sys.exit(0)
     code = subprocess.run(["bash", "-c", line]).returncode
+    drop = Path(os.environ["FAKE_LOG"]).with_name("dropped")
+    if os.environ.get("FAKE_DROPS", "\0") in line and not drop.exists():
+        drop.touch()  # Once: the command ran, but the tunnel went down before the answer.
+        sys.exit(255)
     if "tar -xf -" in line and "FAKE_LOSES" in os.environ:
         (Path(os.environ["FAKE_REMOTE"]) / os.environ["FAKE_LOSES"]).unlink()
     sys.exit(code)
@@ -619,7 +624,7 @@ def test_a_failed_check_leaves_a_finished_stage_nobody_asked_for(env, bundle):
     assert "c2" in result.stderr and "lake/events.parquet" in result.stderr
 
 
-@pytest.mark.parametrize("fault", ["the launch fails", "the stage fails"])
+@pytest.mark.parametrize("fault", ["the launch fails", "the stage fails", "the launch is never sent"])
 def test_a_saved_stage_may_run_again_and_fail(env, fault):
     assert run(env, *QUIET, stages=[stage("c1")]).returncode == 0  # Finished and saved.
     before = (env["tmp"] / "out/c1.tar.gz").read_bytes()
@@ -627,10 +632,150 @@ def test_a_saved_stage_may_run_again_and_fail(env, fault):
     again = stage("c1", "rm -r models/c1; exit 3")
     if fault == "the launch fails":
         env["env"]["FAKE_BREAKS"] = "setsid nohup"
+    if fault == "the launch is never sent":  # The earlier result is still there and in --out.
+        env["env"]["FAKE_BREAKS"] = "rm -rf .runner"
     result = run(env, *QUIET, "--attach", stages=[again])
-    assert result.returncode == 1 and len(stops(env)) == 1, result.stderr
-    assert any("setsid nohup" in line for line in ssh_lines(env))
+    if fault == "the launch is never sent":
+        assert kept(env, result)
+    else:
+        assert result.returncode == 1 and len(stops(env)) == 1, result.stderr
+        assert any("setsid nohup" in line for line in ssh_lines(env))
     assert (env["tmp"] / "out/c1.tar.gz").read_bytes() == before
+
+
+@pytest.mark.parametrize("digest", ["", "zz", "\udcff"])
+@pytest.mark.parametrize("extra", [(), ("--resume",)])
+def test_a_broken_digest_never_costs_a_finished_stage(env, bundle, digest, extra):
+    weights = finished(env, bundle)
+    (env["tmp"] / "out").mkdir()
+    (env["tmp"] / "out/c2.tar.gz").write_bytes(b"old")
+    (env["tmp"] / "out/c2.tar.gz.sha256").write_bytes(digest.encode(errors="surrogateescape"))
+    result = attach(env, "--stages", "c2", *extra, bundle=bundle)
+    if extra:
+        assert result.returncode == 0 and weights.read_text() == "trained", result.stderr
+    else:
+        assert kept(env, result) and untouched(env)
+
+
+def test_a_lost_answer_does_not_launch_a_stage_twice(env):
+    """The stage starts, then the tunnel drops. An older copy of it is in --out."""
+    (env["tmp"] / "out").mkdir()
+    (env["tmp"] / "out/c1.tar.gz").write_bytes(b"old")
+    digest = hashlib.sha256(b"old").hexdigest()
+    (env["tmp"] / "out/c1.tar.gz.sha256").write_text(f"{digest}  c1.tar.gz\n")
+    env["env"]["FAKE_DROPS"] = "setsid nohup"
+    result = run(
+        env, *QUIET,
+        stages=[stage("c1", "echo x >> starts; sleep 0.3; mkdir -p models/c1; echo new > models/c1/done")],
+    )
+    assert result.returncode == 0 and len(stops(env)) == 1, result.stderr
+    assert (env["remote"] / "starts").read_text() == "x\n"
+    assert (env["tmp"] / "out/extracted/models/c1/done").read_text() == "new\n"
+
+
+# Whether a session may be stopped. Rows: launch by this runner, copy in --out, state of the VM.
+#   none: no copy. broken: an unreadable digest. old: a verified copy of an earlier result.
+#   verified: the copy of this result.
+#   "-" cannot happen:
+#   (1) A launch removes the old digest first, so only a later download can make a verified copy.
+#       It needs a launch that worked and a finished stage.
+#   (2) "failed" means the VM confirmed that nothing started. The exit file was removed just before,
+#       so nothing runs, finished or failed there.
+#   (*) A verified copy from an earlier run looks the same as one of this result. Only a check of
+#       the inputs could tell them apart, which this runner does not have.
+DECISIONS = """
+launch     copy      running  finished  failed  absent  no-answer
+not-tried  none      stop     keep      stop    stop    keep
+not-tried  broken    stop     keep      stop    stop    keep
+not-tried  old       stop     stop*     stop    stop    keep
+not-tried  verified  stop     stop      stop    stop    keep
+failed     none      -2       -2        -2      stop    keep
+failed     broken    -2       -2        -2      stop    keep
+failed     old       -2       -2        -2      stop    keep
+failed     verified  -1       -1        -1      -1      -1
+lost       none      stop     keep      stop    stop    keep
+lost       broken    stop     keep      stop    stop    keep
+lost       old       stop     keep      stop    stop    keep
+lost       verified  -1       stop      -1      -1      keep
+"""
+
+
+def decisions():
+    head, *rows = [line.split() for line in DECISIONS.strip().splitlines()]
+    for launch, copy, *cells in rows:
+        for vm, cell in zip(head[2:], cells, strict=True):
+            marks = [pytest.mark.skip(reason=f"cannot happen, note {cell[1]}")] if cell[0] == "-" else []
+            yield pytest.param(launch, copy, vm, cell.strip("*"), marks=marks, id=f"{launch}-{copy}-{vm}")
+
+
+@pytest.mark.parametrize(("launch", "copy", "vm", "expected"), list(decisions()))
+def test_when_a_session_may_be_stopped(tmp_path, launch, copy, vm, expected):
+    """The decision itself, on an attached session, with the VM's answers given."""
+    module = load_runner()
+    out = tmp_path / "out"
+    out.mkdir()
+    path = plan(tmp_path, [stage("c1")])
+    args = module.parse(
+        ["--out", str(out), "--attach", "--session", "s", "--poll-s", "0.001", "--plan", str(path)]
+    )
+    runner = module.Runner(args, module.load_plan(path))
+    runner.start_session()
+
+    def save():
+        (out / "c1.tar.gz").write_bytes(b"archive")
+        (out / "c1.tar.gz.sha256").write_text(f"{hashlib.sha256(b'archive').hexdigest()}  c1.tar.gz")
+
+    if copy != "none":
+        save()
+    if copy == "broken":
+        (out / "c1.tar.gz.sha256").write_text("")
+    answers = {"running": "RUNNING", "finished": "EXIT 0", "failed": "EXIT 3", "absent": "ABSENT"}
+    now, launches, stopped = "ABSENT", [], []
+
+    def call(argv, **_):
+        nonlocal now
+        line = argv[-1]
+        code, text = 0, ""
+        if argv[1] == "stop":
+            stopped.append(argv)
+        elif "setsid" in line:
+            launches.append(line)
+            code = 1 if launch == "failed" else 255
+            now = "ABSENT" if launch == "failed" else "RUNNING"
+        elif "echo RUNNING" in line:
+            code, text = (1, "") if now is None else (0, now + "\n")
+        return subprocess.CompletedProcess(argv, code, text, "")
+
+    runner.call = call
+    if launch == "failed":
+        with pytest.raises(module.StageFailed, match="could not be launched"):
+            runner.launch(runner.stages[0])
+    elif launch == "lost":
+        runner.launch(runner.stages[0])
+        assert len(launches) == 1
+    if launch == "lost" and copy == "verified":
+        save()  # Downloaded after it finished.
+    now = answers.get(vm)
+    runner.stop_session()
+    assert ("stop" if stopped else "keep") == expected
+    assert runner.ending == "session stopped" if stopped else "colab stop -s s" in runner.ending
+
+
+@pytest.mark.parametrize("fault", ["states", "downloaded"])
+def test_an_error_in_the_check_itself_keeps_the_session(tmp_path, fault):
+    module = load_runner()
+    path = plan(tmp_path, [stage("c1")])
+    args = module.parse(["--out", str(tmp_path), "--attach", "--plan", str(path)])
+    runner = module.Runner(args, module.load_plan(path))
+    runner.start_session()
+    runner.states = lambda names: {"c1": ("exit", 0)}
+
+    def broken(*_):
+        raise RuntimeError("anything")
+
+    setattr(runner, fault, broken)
+    runner.call = lambda argv, **_: pytest.fail("stopped")
+    runner.stop_session()
 
 
 def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env):
