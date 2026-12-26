@@ -1,11 +1,12 @@
 //! Streaming C3 decision extractor: a parity port of `rift_ml.choices.extract.extract`.
 //!
-//! `rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]`
+//! `rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR [--run-id ID]] [--oof FILE] [--threads N] [--chunk N]`
 //!
 //! `--catalog` is a `rift_ml.lake.catalog_export` directory. Frames and events are
 //! streamed as contiguous match groups. Reading, extraction and shard encoding overlap
 //! on one pool, and rows are written in `matches.parquet` order. `--out` writes one file
-//! with every decision and `--shards-dir` one file per (role, kind, slot).
+//! with every decision and `--shards-dir` one file per (role, kind, slot). Those files
+//! carry `--run-id` and their group in their metadata, so files of different runs cannot be mixed.
 
 mod c3_fit;
 mod catalog;
@@ -41,13 +42,14 @@ struct Args {
     catalog: PathBuf,
     out: Option<PathBuf>,
     shards_dir: Option<PathBuf>,
+    run_id: Option<String>,
     oof: Option<PathBuf>,
     threads: usize,
     chunk: usize,
 }
 
 fn usage() -> String {
-    "usage: rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]".to_string()
+    "usage: rift-ml-choices --lake DIR --catalog DIR [--out FILE] [--shards-dir DIR [--run-id ID]] [--oof FILE] [--threads N] [--chunk N]".to_string()
 }
 
 fn parse_args() -> Result<Args> {
@@ -55,6 +57,7 @@ fn parse_args() -> Result<Args> {
     let mut catalog = None;
     let mut out = None;
     let mut shards_dir = None;
+    let mut run_id = None;
     let mut oof = None;
     let mut threads = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -74,6 +77,7 @@ fn parse_args() -> Result<Args> {
             "--catalog" => catalog = Some(PathBuf::from(value)),
             "--out" => out = Some(PathBuf::from(value)),
             "--shards-dir" => shards_dir = Some(PathBuf::from(value)),
+            "--run-id" => run_id = Some(value),
             "--oof" => oof = Some(PathBuf::from(value)),
             "--threads" => threads = value.parse().context("--threads")?,
             "--chunk" => chunk = value.parse().context("--chunk")?,
@@ -88,6 +92,7 @@ fn parse_args() -> Result<Args> {
         catalog: catalog.ok_or_else(|| anyhow!("--catalog is required\n{}", usage()))?,
         out,
         shards_dir,
+        run_id,
         oof,
         threads: threads.max(1),
         chunk: chunk.max(1),
@@ -367,7 +372,7 @@ fn main() -> Result<()> {
         Some(path) => {
             let (tx, rx) = sync_channel::<Vec<RecordBatch>>(2);
             let writer = std::thread::spawn(move || -> Result<usize> {
-                let mut w = output::Writer::create(&path)?;
+                let mut w = output::Writer::create(&path, None)?;
                 for batches in rx {
                     let t = Instant::now();
                     for b in &batches {
@@ -382,7 +387,7 @@ fn main() -> Result<()> {
         None => (None, None),
     };
     let mut shards = match &args.shards_dir {
-        Some(dir) => Some(ShardSet::create(dir, pool.clone())?),
+        Some(dir) => Some(ShardSet::create(dir, pool.clone(), args.run_id.clone())?),
         None => None,
     };
 

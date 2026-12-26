@@ -7,6 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 from rift_ml.choices.extract import (
     DecisionFilesError,
+    SHARD_LABEL,
     _seal_shards,
     decision_count,
     read_shards,
@@ -20,14 +21,16 @@ def _write(path, counts, *, total=None, meta=True, seal=True):
     entries = []
     for k, (key, rows) in enumerate(counts.items()):
         name = f"part-{k}.parquet"
-        pq.write_table(pa.table({"slot": [key[2]] * rows}), root / name)
+        label = "|".join(map(str, ("run1", *key)))
+        table = pa.table({"slot": [key[2]] * rows}).replace_schema_metadata({SHARD_LABEL: label})
+        pq.write_table(table, root / name)
         entries.append(dict(zip(("role", "kind", "slot"), key)) | {"file": name, "rows": rows})
     (root / "manifest.json").write_text(json.dumps(entries))
     if meta:
         total = sum(counts.values()) if total is None else total
         (root / "meta.json").write_text(json.dumps({"sourceRows": total}))
     if seal:
-        _seal_shards(root)
+        _seal_shards(root, "run1")
     return root
 
 

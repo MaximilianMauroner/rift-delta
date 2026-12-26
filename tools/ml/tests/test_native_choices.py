@@ -79,8 +79,9 @@ def test_smoke_lake_parity(tmp_path):
     assert any(r.history for r in rows)
 
 
-def test_shards_hold_the_combined_rows_in_order(tmp_path):
+def test_shards_hold_the_combined_rows_in_order(tmp_path, monkeypatch):
     _need(SMOKE, DDRAGON)
+    monkeypatch.setattr(c3.uuid, "uuid4", lambda: SimpleNamespace(hex="run1"))
     out = tmp_path / "c3_decisions.parquet"
     combined = pq.read_table(c3.extract_native(SMOKE, DDRAGON, out=out, threads=3))
     # A sharded run replaces the combined file, and thread count does not change any byte.
@@ -167,6 +168,27 @@ def test_wave_fixture_parity_with_offsets(tmp_path):
     )
     rows = assert_parity(lake, oof, tmp_path)
     assert any(r.z0 for r in rows)
+
+
+def test_shard_of_another_extraction_is_refused(tmp_path):
+    """Two runs of the real extractor over one match write the same bytes but for the run ID."""
+    _need(SMOKE, DDRAGON)
+    mid = next(pq.ParquetFile(SMOKE / "matches.parquet").iter_batches(1)).to_pylist()[0]["match_id"]
+    lake = tmp_path / "lake"
+    _slice(SMOKE, lake, [mid])
+    first, second = (
+        c3.extract_native(lake, DDRAGON, out=tmp_path / name, threads=1, sharded=True)
+        for name in ("a.parquet", "b.parquet")
+    )
+    shards, others = c3.read_shards(first), c3.read_shards(second)
+    assert shards.keys() == others.keys() and len(shards) > 1
+    key = next(iter(shards))
+    own, foreign = shards[key][0], others[key][0]
+    assert pq.read_table(own).equals(pq.read_table(foreign))
+    assert own.stat().st_size == foreign.stat().st_size
+    own.write_bytes(foreign.read_bytes())
+    with pytest.raises(c3.DecisionFilesError, match="not the file"):
+        c3.read_shards(first)
 
 
 def test_invalid_probability_fails_like_python(tmp_path):

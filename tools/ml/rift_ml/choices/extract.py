@@ -4,7 +4,6 @@ from bisect import bisect_left
 from collections import defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, fields, replace
-import hashlib
 from itertools import groupby, pairwise, repeat
 from math import log
 import os
@@ -12,6 +11,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import uuid
 
 import numpy as np
 import orjson
@@ -711,6 +711,8 @@ def load_decisions(path, filters=None, *, include_history=True):
 
 # Of `manifest.json` in a shards folder. The extractor binary writes a plain list there first.
 SHARDS_VERSION = 2
+# Parquet metadata of every shard: run, role, kind and slot, joined by "|". See shards.rs.
+SHARD_LABEL = b"rift.shard"
 
 
 def shards_dir(path):
@@ -723,31 +725,21 @@ class DecisionFilesError(FileNotFoundError):
     """The decision shards are incomplete, damaged or from different runs."""
 
 
-def _footer_digest(file):
-    """SHA-256 of a Parquet footer. It holds every column's offsets, sizes and value ranges, so it
-    tells files with equal row counts apart without reading their data."""
-    with open(file, "rb") as stream:
-        size = stream.seek(0, os.SEEK_END)
-        stream.seek(max(0, size - 8))
-        tail = stream.read()
-        length = int.from_bytes(tail[:4], "little") + 8
-        if tail[4:] != b"PAR1" or length > size:
-            raise ValueError(f"{Path(file).name} is cut off")
-        stream.seek(size - length)
-        return size, hashlib.sha256(stream.read()).hexdigest()
+def _seal_shards(root, run):
+    """Turn the extractor's own two lists into the one manifest that readers accept.
 
-
-def _seal_shards(root):
-    """Turn the extractor's own two lists into the one manifest that readers accept."""
-    total = orjson.loads((root / "meta.json").read_bytes())["sourceRows"]
-    files = []
-    for entry in orjson.loads((root / "manifest.json").read_bytes()):
-        size, footer = _footer_digest(root / entry["file"])
-        files.append(dict(entry, bytes=size, footerSha256=footer))
+    ``run`` is the ID the extractor got. It stored it in every file together with the group."""
+    doc = {
+        "version": SHARDS_VERSION,
+        "run": run,
+        "sourceRows": orjson.loads((root / "meta.json").read_bytes())["sourceRows"],
+        "files": [
+            dict(entry, bytes=(root / entry["file"]).stat().st_size)
+            for entry in orjson.loads((root / "manifest.json").read_bytes())
+        ],
+    }
     manifest = root / "manifest.json.partial"
-    manifest.write_bytes(orjson.dumps(
-        {"version": SHARDS_VERSION, "sourceRows": total, "files": files}, option=orjson.OPT_INDENT_2
-    ))
+    manifest.write_bytes(orjson.dumps(doc, option=orjson.OPT_INDENT_2))
     manifest.replace(root / "manifest.json")
     (root / "meta.json").unlink()
     _check_shards(root)
@@ -758,16 +750,22 @@ def _check_shards(root):
         doc = orjson.loads((root / "manifest.json").read_bytes())
         if not isinstance(doc, dict) or doc["version"] != SHARDS_VERSION:
             raise ValueError("the manifest has an older format")
-        shards = {}
-        names = set()
+        shards, names = {}, set()
         for entry in doc["files"]:
-            key, name, rows = (entry["role"], entry["kind"], int(entry["slot"])), entry["file"], int(entry["rows"])
+            key = entry["role"], entry["kind"], int(entry["slot"])
+            name, rows = entry["file"], int(entry["rows"])
             if key in shards or name in names or Path(name).name != name:
                 raise ValueError(f"{name} or its group is listed twice")
             file = root / name
+            try:
+                footer = pq.read_metadata(file)
+            except pa.ArrowInvalid as exc:
+                raise ValueError(f"{name} is damaged ({exc})") from exc
+            label = "|".join(map(str, (doc["run"], *key))).encode()
             if (
-                _footer_digest(file) != (entry["bytes"], entry["footerSha256"])
-                or pq.read_metadata(file).num_rows != rows
+                (footer.metadata or {}).get(SHARD_LABEL) != label
+                or footer.num_rows != rows
+                or file.stat().st_size != entry["bytes"]
             ):
                 raise ValueError(f"{name} is not the file this extraction wrote")
             names.add(name)
@@ -840,6 +838,7 @@ def extract_native(
     partial = out.with_name(out.name + ".partial")
     shards = shards_dir(out)
     staging = shards.with_name(shards.name + ".partial")
+    run = uuid.uuid4().hex
     # Output left by an earlier run would describe other decisions, and readers prefer shards.
     out.unlink(missing_ok=True)
     (shards / "manifest.json").unlink(missing_ok=True)
@@ -851,7 +850,7 @@ def extract_native(
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
         args = [exe, "--lake", lake, "--catalog", catalog]
         if sharded:
-            args += ["--shards-dir", staging]
+            args += ["--shards-dir", staging, "--run-id", run]
         else:
             args += ["--out", partial]
         if oof_c2:
@@ -861,7 +860,7 @@ def extract_native(
         try:
             subprocess.run([str(a) for a in args], check=True)
             if sharded:
-                _seal_shards(staging)
+                _seal_shards(staging, run)
                 staging.rename(shards)
             else:
                 partial.replace(out)

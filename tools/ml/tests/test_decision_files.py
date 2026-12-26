@@ -11,13 +11,22 @@ import pytest
 from rift_ml.choices import extract as c3
 
 
-def _extractor_output(root, first=0, slots=(1, 2), rows=3):
-    """What `rift-ml-choices --shards-dir` leaves behind."""
+def _extractor_output(root, run="run0", first=0, slots=(1, 2), rows=3):
+    """What `rift-ml-choices --shards-dir` leaves behind, written with the same options.
+
+    It turns statistics off, so a footer says nothing about the values in the file."""
     root.mkdir()
     entries = []
     for k, slot in enumerate(slots):
         values = list(range(first + 10 * k, first + 10 * k + rows))
-        pq.write_table(pa.table({"x": values}), root / f"part-{k}.parquet")
+        label = {c3.SHARD_LABEL: f"{run}|TOP|shop|{slot}"} if run else None
+        pq.write_table(
+            pa.table({"x": values}).replace_schema_metadata(label),
+            root / f"part-{k}.parquet",
+            compression="snappy",
+            row_group_size=262144,
+            write_statistics=False,
+        )
         entries.append(
             {"role": "TOP", "kind": "shop", "slot": slot, "file": f"part-{k}.parquet", "rows": rows}
         )
@@ -35,7 +44,8 @@ def extract(tmp_path, monkeypatch):
         def binary(args, check):
             # Nothing older is readable while the extractor runs, and its own files are not yet.
             assert not out.exists() and not c3.shards_dir(out).exists()
-            work(Path(args[args.index("--shards-dir" if sharded else "--out") + 1]))
+            folder = Path(args[args.index("--shards-dir" if sharded else "--out") + 1])
+            work(folder, *([args[args.index("--run-id") + 1]] if sharded else []))
 
         monkeypatch.setattr(c3.subprocess, "run", binary)
         return c3.extract_native("lake", "ddragon", out=out, catalog=tmp_path, sharded=sharded)
@@ -64,10 +74,10 @@ def test_complete_set_is_readable(extract):
 def test_failed_sharded_run_leaves_nothing(extract, tmp_path, stage):
     extract(_extractor_output)
 
-    def failing(root):
+    def failing(root, run):
         if stage == "start":
             raise subprocess.CalledProcessError(1, "rift-ml-choices")
-        _extractor_output(root, first=100)
+        _extractor_output(root, run, first=100)
         if stage == "middle":
             (root / "manifest.json").unlink()
             (root / "meta.json").unlink()
@@ -110,13 +120,23 @@ def test_doubled_shard_is_rejected(extract):
 
 def test_shard_from_another_run_is_rejected(extract, tmp_path):
     out = extract(_extractor_output)
+    own = c3.shards_dir(out) / "part-1.parquet"
     other = tmp_path / "other"
-    _extractor_output(other, first=1)
-    foreign, own = other / "part-1.parquet", c3.shards_dir(out) / "part-1.parquet"
-    # Same name, rows and size: neither the count nor the length gives it away.
+    _extractor_output(other, run="f" * 32, first=1)
+    foreign = other / "part-1.parquet"
+    # Same group, rows, size and footer, apart from the run: only the values differ.
     assert foreign.stat().st_size == own.stat().st_size
+    mine, theirs = pq.read_metadata(own), pq.read_metadata(foreign)
+    assert mine.num_rows == theirs.num_rows and not mine.row_group(0).column(0).is_stats_set
+    assert pq.read_table(own) != pq.read_table(foreign)
     shutil.copyfile(foreign, own)
     _rejected(out, "part-1.parquet is not the file")
+
+
+def test_extractor_that_does_not_name_the_run_is_refused(extract, tmp_path):
+    with pytest.raises(c3.DecisionFilesError, match="not the file"):
+        extract(lambda root, run: _extractor_output(root, run=None))
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_damaged_or_older_shards_are_rejected(extract):

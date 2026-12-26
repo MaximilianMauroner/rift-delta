@@ -16,6 +16,7 @@ use arrow::buffer::OffsetBuffer;
 use arrow::datatypes::{DataType, Field, Fields, Schema, SchemaRef};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::Compression;
+use parquet::file::metadata::KeyValue;
 use parquet::file::properties::{EnabledStatistics, WriterProperties};
 
 use crate::replay::Decision;
@@ -163,7 +164,8 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn create(path: &Path) -> Result<Writer> {
+    /// `label` is a name and value stored in the file's own metadata.
+    pub fn create(path: &Path, label: Option<(&str, String)>) -> Result<Writer> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)?;
         }
@@ -172,6 +174,7 @@ impl Writer {
             .set_dictionary_enabled(true)
             .set_statistics_enabled(EnabledStatistics::None)
             .set_max_row_group_size(262144)
+            .set_key_value_metadata(label.map(|(k, v)| vec![KeyValue::new(k.to_string(), v)]))
             .build();
         Ok(Writer {
             inner: ArrowWriter::try_new(File::create(path)?, schema(), Some(props))?,

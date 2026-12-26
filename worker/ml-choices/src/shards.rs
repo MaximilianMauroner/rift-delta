@@ -18,6 +18,9 @@ use crate::replay::Decision;
 
 pub type Key = (Arc<str>, &'static str, i64);
 
+/// Names the run and group in a shard's Parquet metadata. `rift_ml.choices.extract` compares it.
+const LABEL: &str = "rift.shard";
+
 /// A shard is encoded once it holds this many rows at the end of a match chunk.
 const FLUSH_ROWS: usize = 16384;
 /// Rows that may wait for encoding before extraction pauses.
@@ -129,6 +132,7 @@ struct Shard {
 
 pub struct ShardSet {
     dir: PathBuf,
+    run_id: Option<String>,
     pool: Arc<rayon::ThreadPool>,
     index: HashMap<Key, usize>,
     shards: Vec<Shard>,
@@ -136,13 +140,19 @@ pub struct ShardSet {
 }
 
 impl ShardSet {
-    pub fn create(dir: &Path, pool: Arc<rayon::ThreadPool>) -> Result<ShardSet> {
+    /// Every file carries `run_id` and its group, unless there is no `run_id`.
+    pub fn create(
+        dir: &Path,
+        pool: Arc<rayon::ThreadPool>,
+        run_id: Option<String>,
+    ) -> Result<ShardSet> {
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
         }
         std::fs::create_dir_all(dir)?;
         Ok(ShardSet {
             dir: dir.to_path_buf(),
+            run_id,
             pool,
             index: HashMap::new(),
             shards: Vec::new(),
@@ -157,7 +167,11 @@ impl ShardSet {
                 None => {
                     let k = self.shards.len();
                     let file_name = format!("part-{k}.parquet");
-                    let writer = Writer::create(&self.dir.join(&file_name))?;
+                    let label = self
+                        .run_id
+                        .as_ref()
+                        .map(|run| (LABEL, format!("{run}|{}|{}|{}", key.0, key.1, key.2)));
+                    let writer = Writer::create(&self.dir.join(&file_name), label)?;
                     self.shards.push(Shard {
                         key: key.clone(),
                         file_name,
@@ -273,6 +287,14 @@ mod tests {
             .collect()
     }
 
+    fn label(path: &Path) -> String {
+        let file = std::fs::File::open(path).unwrap();
+        let reader = ParquetRecordBatchReaderBuilder::try_new(file).unwrap();
+        let pairs = reader.metadata().file_metadata().key_value_metadata();
+        let pair = pairs.unwrap().iter().find(|p| p.key == LABEL).unwrap();
+        pair.value.clone().unwrap()
+    }
+
     #[test]
     fn route_keeps_first_seen_keys_and_row_order() {
         let routed = route(vec![
@@ -289,7 +311,7 @@ mod tests {
     #[test]
     fn concurrent_lanes_keep_every_row_in_order() {
         let dir = std::env::temp_dir().join(format!("c3-shards-{}", std::process::id()));
-        let mut set = ShardSet::create(&dir, pool()).unwrap();
+        let mut set = ShardSet::create(&dir, pool(), Some("run1".into())).unwrap();
         let chunks = 5;
         let per = FLUSH_ROWS as i64 + 7;
         for c in 0..chunks {
@@ -312,6 +334,8 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest[0]["kind"], "boot");
         assert_eq!(manifest[1]["rows"], chunks * per);
+        assert_eq!(label(&dir.join("part-0.parquet")), "run1|TOP|shop|0");
+        assert_eq!(label(&dir.join("part-1.parquet")), "run1|TOP|boot|0");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -321,10 +345,10 @@ mod tests {
         let mut nested = row("legendary", 1);
         nested.history = vec![row("component", 0)];
         nested.history[0].history = vec![row("component", 0)];
-        let mut set = ShardSet::create(&dir, pool()).unwrap();
+        let mut set = ShardSet::create(&dir, pool(), None).unwrap();
         set.push(route(vec![vec![nested]])).unwrap();
         assert!(set.finish(1).is_err());
-        let mut set = ShardSet::create(&dir, pool()).unwrap();
+        let mut set = ShardSet::create(&dir, pool(), None).unwrap();
         set.push(route(vec![vec![row("shop", 1)]])).unwrap();
         assert!(set.finish(2).is_err());
         assert!(!dir.join("meta.json").exists());
