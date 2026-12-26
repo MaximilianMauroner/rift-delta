@@ -63,8 +63,9 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
           return <div key={side}><p>{side} gold leads converted into objectives</p>
             <strong className="coach-value">{team.leads ? percent(team.objectives / team.leads) : 'No leads'}</strong> · {team.objectives} of {counted(team.leads, 'lead')}</div>
         })}
-        <div><p>Average change in gold lead after duo kills</p>
-          <strong className="coach-value">{c.followUpGold === null ? 'No duo kills' : signed(c.followUpGold) + ' gold'}</strong> · {counted(c.duoKills, 'duo kill')}</div>
+        {/* Without a chosen duo the service also reports 0 duo kills. */}
+        {c.followUpGold !== null && <div><p>Average change in gold lead after duo kills</p>
+          <strong className="coach-value">{signed(c.followUpGold)} gold</strong> · {counted(c.duoKills, 'duo kill')}</div>}
       </div>
     </Panel>
   </>
