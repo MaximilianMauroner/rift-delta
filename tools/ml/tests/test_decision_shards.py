@@ -5,10 +5,16 @@ import json
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from rift_ml.choices.extract import decision_count, read_shards, shards_dir
+from rift_ml.choices.extract import (
+    DecisionFilesError,
+    _seal_shards,
+    decision_count,
+    read_shards,
+    shards_dir,
+)
 
 
-def _write(path, counts, *, total=None, meta=True):
+def _write(path, counts, *, total=None, meta=True, seal=True):
     root = shards_dir(path)
     root.mkdir()
     entries = []
@@ -20,6 +26,8 @@ def _write(path, counts, *, total=None, meta=True):
     if meta:
         total = sum(counts.values()) if total is None else total
         (root / "meta.json").write_text(json.dumps({"sourceRows": total}))
+    if seal:
+        _seal_shards(root)
     return root
 
 
@@ -36,15 +44,19 @@ def test_shards_alone_provide_files_and_count(tmp_path):
 
 
 def test_incomplete_shards_are_rejected(tmp_path):
-    for name, options in {"noMeta": {"meta": False}, "short": {"total": 8}}.items():
+    # Files the extractor wrote but nobody sealed, including every set from before the manifest.
+    for name, options in {"noMeta": {"meta": False}, "old": {}}.items():
         path = tmp_path / name
-        _write(path, COUNTS, **options)
-        assert read_shards(path) is None
-        with pytest.raises(FileNotFoundError):
-            decision_count(path)
+        _write(path, COUNTS, seal=False, **options)
+        for read in (read_shards, decision_count):
+            with pytest.raises(DecisionFilesError, match="Extract the decisions again"):
+                read(path)
+    with pytest.raises(DecisionFilesError, match="rows are missing"):
+        _write(tmp_path / "short", COUNTS, total=8)
     path = tmp_path / "lost"
     (_write(path, COUNTS) / "part-1.parquet").unlink()
-    assert read_shards(path) is None
+    with pytest.raises(DecisionFilesError, match="part-1"):
+        read_shards(path)
 
 
 def test_combined_file_still_counts_without_shards(tmp_path):

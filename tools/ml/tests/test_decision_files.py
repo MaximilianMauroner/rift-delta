@@ -1,6 +1,7 @@
 """Decision files stay trustworthy after damage, reruns and failures. No extractor build needed."""
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -10,49 +11,145 @@ import pytest
 from rift_ml.choices import extract as c3
 
 
-def _write_shards(out, rows=3):
-    root = c3.shards_dir(out)
+def _extractor_output(root, first=0, slots=(1, 2), rows=3):
+    """What `rift-ml-choices --shards-dir` leaves behind."""
     root.mkdir()
-    pq.write_table(pa.table({"x": list(range(rows))}), root / "part-0.parquet")
-    entry = {"role": 0, "kind": "shop", "slot": 0, "file": "part-0.parquet", "rows": rows}
-    (root / "manifest.json").write_text(json.dumps([entry]))
-    (root / "meta.json").write_text(json.dumps({"sourceRows": rows}))
-    return root / "part-0.parquet"
+    entries = []
+    for k, slot in enumerate(slots):
+        values = list(range(first + 10 * k, first + 10 * k + rows))
+        pq.write_table(pa.table({"x": values}), root / f"part-{k}.parquet")
+        entries.append(
+            {"role": "TOP", "kind": "shop", "slot": slot, "file": f"part-{k}.parquet", "rows": rows}
+        )
+    (root / "manifest.json").write_text(json.dumps(entries))
+    (root / "meta.json").write_text(json.dumps({"sourceRows": rows * len(slots)}))
 
 
-def test_damaged_shards_are_rejected(tmp_path):
+@pytest.fixture
+def extract(tmp_path, monkeypatch):
+    """Run `extract_native` with a stand-in for the extractor binary."""
+    monkeypatch.setattr(c3.native, "binary", lambda name: "rift-ml-choices")
     out = tmp_path / "c3_decisions.parquet"
-    part = _write_shards(out)
-    assert c3.decision_count(out) == 3
-    whole = part.read_bytes()
-    part.write_bytes(whole[: len(whole) // 2])
+
+    def run(work, *, sharded=True):
+        def binary(args, check):
+            # Nothing older is readable while the extractor runs, and its own files are not yet.
+            assert not out.exists() and not c3.shards_dir(out).exists()
+            work(Path(args[args.index("--shards-dir" if sharded else "--out") + 1]))
+
+        monkeypatch.setattr(c3.subprocess, "run", binary)
+        return c3.extract_native("lake", "ddragon", out=out, catalog=tmp_path, sharded=sharded)
+
+    return run
+
+
+def _rejected(out, match):
+    for read in (c3.read_shards, c3.decision_count):
+        with pytest.raises(c3.DecisionFilesError, match=match):
+            read(out)
+
+
+def test_complete_set_is_readable(extract):
+    out = extract(_extractor_output)
+    root = c3.shards_dir(out)
+    assert c3.read_shards(out) == {
+        ("TOP", "shop", 1): (root / "part-0.parquet", 3),
+        ("TOP", "shop", 2): (root / "part-1.parquet", 3),
+    }
+    assert c3.decision_count(out) == 6
+    assert {p.name for p in root.iterdir()} == {"manifest.json", "part-0.parquet", "part-1.parquet"}
+
+
+@pytest.mark.parametrize("stage", ["start", "middle", "afterLists", "badLists"])
+def test_failed_sharded_run_leaves_nothing(extract, tmp_path, stage):
+    extract(_extractor_output)
+
+    def failing(root):
+        if stage == "start":
+            raise subprocess.CalledProcessError(1, "rift-ml-choices")
+        _extractor_output(root, first=100)
+        if stage == "middle":
+            (root / "manifest.json").unlink()
+            (root / "meta.json").unlink()
+        if stage == "badLists":
+            (root / "meta.json").write_text(json.dumps({"sourceRows": 7}))
+            return
+        raise subprocess.CalledProcessError(1, "rift-ml-choices")
+
+    with pytest.raises((subprocess.CalledProcessError, c3.DecisionFilesError)):
+        extract(failing)
+    assert list(tmp_path.iterdir()) == []
+    out = tmp_path / "c3_decisions.parquet"
     assert c3.read_shards(out) is None
-    pq.write_table(pa.table({"x": [1]}), part)
-    assert c3.read_shards(out) is None
-    part.unlink()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match="missing"):
         c3.decision_count(out)
 
 
-@pytest.mark.parametrize("sharded", [False, True])
-@pytest.mark.parametrize("fails", [False, True])
-def test_extraction_never_leaves_older_or_partial_output(tmp_path, monkeypatch, sharded, fails):
+def test_killed_run_is_not_readable_and_the_next_one_replaces_it(extract, tmp_path):
     out = tmp_path / "c3_decisions.parquet"
-    out.write_bytes(b"older")
-    _write_shards(out)
-    monkeypatch.setattr(c3.native, "binary", lambda name: "rift-ml-choices")
+    _extractor_output(tmp_path / (c3.shards_dir(out).name + ".partial"), first=100)
+    assert c3.read_shards(out) is None
+    extract(_extractor_output)
+    assert c3.decision_count(out) == 6 and list(tmp_path.iterdir()) == [c3.shards_dir(out)]
 
-    def run(args, check):
-        assert not out.exists() and not c3.shards_dir(out).exists()
-        if not sharded:
-            Path(args[args.index("--out") + 1]).write_bytes(b"new")
+
+def test_doubled_shard_is_rejected(extract):
+    out = extract(_extractor_output)
+    root = c3.shards_dir(out)
+    shutil.copyfile(root / "part-0.parquet", root / "part-1.parquet")
+    _rejected(out, "part-1.parquet is not the file")
+
+    extract(_extractor_output)
+    manifest = root / "manifest.json"
+    whole = json.loads(manifest.read_text())
+    first, second = whole["files"]
+    for files in ([first, dict(first, slot=2)], [first, dict(second, slot=1)], [first, first]):
+        manifest.write_text(json.dumps(dict(whole, files=files)))
+        _rejected(out, "listed twice")
+
+
+def test_shard_from_another_run_is_rejected(extract, tmp_path):
+    out = extract(_extractor_output)
+    other = tmp_path / "other"
+    _extractor_output(other, first=1)
+    foreign, own = other / "part-1.parquet", c3.shards_dir(out) / "part-1.parquet"
+    # Same name, rows and size: neither the count nor the length gives it away.
+    assert foreign.stat().st_size == own.stat().st_size
+    shutil.copyfile(foreign, own)
+    _rejected(out, "part-1.parquet is not the file")
+
+
+def test_damaged_or_older_shards_are_rejected(extract):
+    out = extract(_extractor_output)
+    root = c3.shards_dir(out)
+    part = root / "part-0.parquet"
+    whole = part.read_bytes()
+    for damaged in (whole[: len(whole) // 2], whole[:3], b""):
+        part.write_bytes(damaged)
+        _rejected(out, "part-0")
+    part.unlink()
+    _rejected(out, "part-0")
+    part.write_bytes(whole)
+    assert c3.decision_count(out) == 6
+    (root / "manifest.json").unlink()
+    _rejected(out, "manifest.json")
+    shutil.rmtree(root)
+    _extractor_output(root)
+    _rejected(out, "older format")
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_combined_run_replaces_shards_and_publishes_only_on_success(extract, tmp_path, fails):
+    extract(_extractor_output)
+
+    def combined(partial):
+        partial.write_bytes(b"new")
         if fails:
-            raise subprocess.CalledProcessError(1, args)
+            raise subprocess.CalledProcessError(1, "rift-ml-choices")
 
-    monkeypatch.setattr(c3.subprocess, "run", run)
     if fails:
         with pytest.raises(subprocess.CalledProcessError):
-            c3.extract_native("lake", "ddragon", out=out, catalog=tmp_path, sharded=sharded)
+            extract(combined, sharded=False)
     else:
-        c3.extract_native("lake", "ddragon", out=out, catalog=tmp_path, sharded=sharded)
-    assert [p.read_bytes() for p in tmp_path.iterdir()] == ([] if sharded or fails else [b"new"])
+        extract(combined, sharded=False)
+    assert [p.read_bytes() for p in tmp_path.iterdir()] == ([] if fails else [b"new"])

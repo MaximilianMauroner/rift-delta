@@ -4,6 +4,7 @@ from bisect import bisect_left
 from collections import defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, fields, replace
+import hashlib
 from itertools import groupby, pairwise, repeat
 from math import log
 import os
@@ -708,30 +709,84 @@ def load_decisions(path, filters=None, *, include_history=True):
     return rows
 
 
+# Of `manifest.json` in a shards folder. The extractor binary writes a plain list there first.
+SHARDS_VERSION = 2
+
+
 def shards_dir(path):
     """Where the per (role, kind, slot) files for a decisions path live."""
     path = Path(path)
     return path.with_name(path.name + ".shards")
 
 
-def read_shards(path):
-    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None without a complete set.
+class DecisionFilesError(FileNotFoundError):
+    """The decision shards are incomplete, damaged or from different runs."""
 
-    The extractor writes both metadata files last, so an interrupted run has neither. Each
-    footer is read too, because a truncated copy still exists under the right name.
+
+def _footer_digest(file):
+    """SHA-256 of a Parquet footer. It holds every column's offsets, sizes and value ranges, so it
+    tells files with equal row counts apart without reading their data."""
+    with open(file, "rb") as stream:
+        size = stream.seek(0, os.SEEK_END)
+        stream.seek(max(0, size - 8))
+        tail = stream.read()
+        length = int.from_bytes(tail[:4], "little") + 8
+        if tail[4:] != b"PAR1" or length > size:
+            raise ValueError(f"{Path(file).name} is cut off")
+        stream.seek(size - length)
+        return size, hashlib.sha256(stream.read()).hexdigest()
+
+
+def _seal_shards(root):
+    """Turn the extractor's own two lists into the one manifest that readers accept."""
+    total = orjson.loads((root / "meta.json").read_bytes())["sourceRows"]
+    files = []
+    for entry in orjson.loads((root / "manifest.json").read_bytes()):
+        size, footer = _footer_digest(root / entry["file"])
+        files.append(dict(entry, bytes=size, footerSha256=footer))
+    manifest = root / "manifest.json.partial"
+    manifest.write_bytes(orjson.dumps(
+        {"version": SHARDS_VERSION, "sourceRows": total, "files": files}, option=orjson.OPT_INDENT_2
+    ))
+    manifest.replace(root / "manifest.json")
+    (root / "meta.json").unlink()
+    _check_shards(root)
+
+
+def _check_shards(root):
+    try:
+        doc = orjson.loads((root / "manifest.json").read_bytes())
+        if not isinstance(doc, dict) or doc["version"] != SHARDS_VERSION:
+            raise ValueError("the manifest has an older format")
+        shards = {}
+        names = set()
+        for entry in doc["files"]:
+            key, name, rows = (entry["role"], entry["kind"], int(entry["slot"])), entry["file"], int(entry["rows"])
+            if key in shards or name in names or Path(name).name != name:
+                raise ValueError(f"{name} or its group is listed twice")
+            file = root / name
+            if (
+                _footer_digest(file) != (entry["bytes"], entry["footerSha256"])
+                or pq.read_metadata(file).num_rows != rows
+            ):
+                raise ValueError(f"{name} is not the file this extraction wrote")
+            names.add(name)
+            shards[key] = file, rows
+        if sum(rows for _, rows in shards.values()) != doc["sourceRows"]:
+            raise ValueError("rows are missing")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise DecisionFilesError(f"Cannot use {root}: {exc}. Extract the decisions again.") from exc
+    return shards
+
+
+def read_shards(path):
+    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None if it has no shards.
+
+    Raises `DecisionFilesError` unless every file is the one its manifest describes. A new
+    extraction replaces the folder, so do not extract to a path that is still being read.
     """
     root = shards_dir(path)
-    try:
-        total = orjson.loads((root / "meta.json").read_bytes())["sourceRows"]
-        shards = {
-            (e["role"], e["kind"], int(e["slot"])): (root / e["file"], int(e["rows"]))
-            for e in orjson.loads((root / "manifest.json").read_bytes())
-        }
-        if any(pq.read_metadata(file).num_rows != rows for file, rows in shards.values()):
-            return None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    return shards if sum(rows for _, rows in shards.values()) == total else None
+    return _check_shards(root) if root.exists() else None
 
 
 def decision_count(path):
@@ -740,7 +795,7 @@ def decision_count(path):
         return pq.ParquetFile(path).metadata.num_rows
     shards = read_shards(path)
     if shards is None:
-        raise FileNotFoundError(f"{path} and its shards are missing or incomplete. Extract again.")
+        raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
     return sum(rows for _, rows in shards.values())
 
 
@@ -783,16 +838,20 @@ def extract_native(
         raise FileNotFoundError("rift-ml-choices is not built")
     out = Path(out)
     partial = out.with_name(out.name + ".partial")
+    shards = shards_dir(out)
+    staging = shards.with_name(shards.name + ".partial")
     # Output left by an earlier run would describe other decisions, and readers prefer shards.
     out.unlink(missing_ok=True)
-    if shards_dir(out).exists():
-        shutil.rmtree(shards_dir(out))
+    (shards / "manifest.json").unlink(missing_ok=True)
+    for folder in (shards, staging):
+        if folder.exists():
+            shutil.rmtree(folder)
     with tempfile.TemporaryDirectory(prefix="c3-catalog-") as tmp:
         if catalog is None:
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
         args = [exe, "--lake", lake, "--catalog", catalog]
         if sharded:
-            args += ["--shards-dir", shards_dir(out)]
+            args += ["--shards-dir", staging]
         else:
             args += ["--out", partial]
         if oof_c2:
@@ -801,10 +860,14 @@ def extract_native(
             args += ["--threads", threads]
         try:
             subprocess.run([str(a) for a in args], check=True)
-            if not sharded:
+            if sharded:
+                _seal_shards(staging)
+                staging.rename(shards)
+            else:
                 partial.replace(out)
         finally:
             partial.unlink(missing_ok=True)
+            shutil.rmtree(staging, ignore_errors=True)
     return out
 
 
