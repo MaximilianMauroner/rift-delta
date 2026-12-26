@@ -10,7 +10,6 @@ import {
 import type { PublicMatchHistoryEntry, PublicRegionHistorySeries, PublicTeamStanding } from '../../domains/rankings/types'
 import type { MatchHistoryState, RegionHistoryScopeState } from '../../browser/rankings/usePublicArtifacts'
 import { currentQuery, queryEnum, queryParam, subscribeToVisits, useQuerySync } from '../../browser/navigation'
-import { focusIfLost } from '../../browser/focus'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
 import {
   formatDate,
@@ -682,6 +681,13 @@ function RegionMatchHistory({
   onRequestPages: (pages: number[]) => void
 }) {
   const [page, setPage] = useState(1)
+  const heading = useRef<HTMLHeadingElement>(null)
+  /** The list shrinks while a page loads and then pushes the pager away, so a new page is read from its top. */
+  function showPage(next: number) {
+    setPage(next)
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }
   const teamNames = useMemo(() => new Set(teams.map((team) => team.team)), [teams])
   const refs = useMemo(
     () => state.status === 'ready' ? state.data.catalog.series.filter((match) => teamNames.has(match.teamA.name) || teamNames.has(match.teamB.name)) : [],
@@ -714,7 +720,7 @@ function RegionMatchHistory({
   return (
     <section className="overflow-hidden rounded-lg border border-line bg-surface" aria-label={`${region.region} match and score history`}>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 max-sm:p-3">
-        <h3 className="group-title">Matches</h3>
+        <h3 ref={heading} tabIndex={-1} className="group-title scroll-mt-4">Matches</h3>
       </div>
 
       {state.status === 'idle' ? (
@@ -747,15 +753,9 @@ function RegionMatchHistory({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-sm:px-3" aria-label={`${region.region} match history pagination`}>
               <span>{formatNumber(pageStart + 1)}–{formatNumber(pageStart + visibleRefs.length)} of {formatNumber(refs.length)}</span>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" size="icon" onClick={() => {
-                  setPage(Math.max(1, currentPage - 1))
-                  focusIfLost(`[aria-label="Next ${region.region} match history page"]`)
-                }} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>
+                <Button type="button" variant="outline" size="icon" onClick={() => showPage(Math.max(1, currentPage - 1))} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>
                 <span className="min-w-20 text-center font-semibold text-text">Page {currentPage} of {pageCount}</span>
-                <Button type="button" variant="outline" size="icon" onClick={() => {
-                  setPage(Math.min(pageCount, currentPage + 1))
-                  focusIfLost(`[aria-label="Previous ${region.region} match history page"]`)
-                }} disabled={currentPage === pageCount} aria-label={`Next ${region.region} match history page`}><ChevronRight /></Button>
+                <Button type="button" variant="outline" size="icon" onClick={() => showPage(Math.min(pageCount, currentPage + 1))} disabled={currentPage === pageCount} aria-label={`Next ${region.region} match history page`}><ChevronRight /></Button>
               </div>
             </div>
           ) : null}
