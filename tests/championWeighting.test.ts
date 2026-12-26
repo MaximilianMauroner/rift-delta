@@ -724,6 +724,34 @@ test('loadMatchRankSources excludes unfinished active seeds from forwardAppearan
   }
 })
 
+test('the weights fingerprint changes when two games swap weights but every stratum total stays the same', () => {
+  const seedTarget26 = Object.fromEntries(POSTSTRAT_STRATA.map((k, i) => [k, (i + 1) / 351]))
+  const population = {
+    platform: 'EUW1', seedTarget26, medianTarget26: null, medianTargetReason: 'thin', limits: null, totalGameVolume: 1, totalPlayers: 1,
+  } as unknown as LadderPopulation
+  const games = POSTSTRAT_STRATA.flatMap((_, s) => [0, 1].map(i => ({ id: `G${s}_${i}`, design: 'rank-stratified' as const, start: 0 })))
+  const weigh = (swap: boolean) => {
+    const sampleStratum = new Map(games.map(({ id }) => {
+      const s = Number(id.slice(1).split('_')[0])
+      const from = !swap ? s : id === 'G5_0' ? 11 : id === 'G11_0' ? 5 : s
+      return [id, { stratum: POSTSTRAT_STRATA[from] === 'IRON' ? 'IRON_IV' : POSTSTRAT_STRATA[from] === 'APEX' ? 'MASTER' : POSTSTRAT_STRATA[from]!, regime: 'forward_stratified' }]
+    }))
+    const rankSources: MatchRankSources = {
+      sampleStratum, lobbyStratum: new Map(), forwardAppearances: new Map(), excludedActiveSeedAppearances: 0,
+      transitionCounts: new Map(), transitionRowTotals: new Map(),
+    }
+    return computePeriodWeights({ games, population, rankSources, minStratumGames: 2 })
+  }
+  const before = weigh(false)
+  const after = weigh(true)
+  assert.equal(before.weighted, true)
+  assert.deepEqual(after.summary, before.summary)
+  assert.equal(after.weightsByMatchId!.get('G5_0'), before.weightsByMatchId!.get('G11_0'))
+  assert.notEqual(after.weightsByMatchId!.get('G5_0'), before.weightsByMatchId!.get('G5_0'))
+  assert.notEqual(after.weightsHash, before.weightsHash)
+  assert.equal(weigh(false).weightsHash, before.weightsHash)
+})
+
 test('windows reuse cache skips unchanged periods and rejects tampered or partial cache entries', async () => {
   const work = await mkdtemp(join(tmpdir(), 'champ-reuse-test-'))
   try {
@@ -831,6 +859,44 @@ test('windows reuse cache skips unchanged periods and rejects tampered or partia
     await writeFile(join(setsDir, keyDir, 'index.json'), '{"corrupt":true}\n', 'utf8')
     const fourth = await buildSet(options, input, storePath, patchScope)
     assert.equal(fourth.reused, false, 'corrupted cached file must never be reused')
+
+    // A win and a loss that swap weights change the rates, so the saved set must not be reused
+    const weigh = (order: Game[], totals = { totalGameVolume: 1000, totalPlayers: 500 }) => computePeriodWeights({
+      games,
+      population: {
+        platform: 'EUW1', seedTarget26: Object.fromEntries(POSTSTRAT_STRATA.map((k, i) => [k, (i + 1) / 351])),
+        medianTarget26: null, medianTargetReason: 'thin', limits: null, ...totals,
+      } as unknown as LadderPopulation,
+      rankSources: {
+        sampleStratum: new Map(order.map((g, i) => [g.id, { stratum: ['IRON_IV', ...POSTSTRAT_STRATA.slice(1, -1), 'MASTER'][i % 26]!, regime: 'forward_stratified' }])),
+        lobbyStratum: new Map(), forwardAppearances: new Map(), excludedActiveSeedAppearances: 0,
+        transitionCounts: new Map(), transitionRowTotals: new Map(),
+      },
+      minStratumGames: 2,
+    })
+    const tierRows = async (dir: string) =>
+      (JSON.parse(await readFile(join(dir, 'EUW1/16.24/index.json'), 'utf8')) as { tierRows: unknown }).tierRows
+    const swapped = weigh([games[1]!, games[0]!, ...games.slice(2)])
+    assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games))).reused, false)
+    assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games))).reused, true)
+    const beforeSwap = await tierRows(outputDir)
+    assert.equal((await buildSet(options, input, storePath, patchScope, swapped)).reused, false)
+    const fresh = { ...options, reuseCache: false, outputDir: join(work, 'fresh') }
+    await buildSet(fresh, input, storePath, patchScope, swapped)
+    assert.deepEqual(await tierRows(outputDir), await tierRows(fresh.outputDir))
+    assert.notDeepEqual(await tierRows(outputDir), beforeSwap)
+
+    // All regions weighs each region by these totals, so a change in either must reach the published index
+    const published = async (dir: string) =>
+      (JSON.parse(await readFile(join(dir, 'EUW1/16.24/index.json'), 'utf8')) as { meta: { weighting: { ladderGameVolume: number; ladderPlayers: number } } }).meta.weighting
+    for (const totals of [{ totalGameVolume: 2000, totalPlayers: 500 }, { totalGameVolume: 2000, totalPlayers: 800 }]) {
+      await buildSet(options, input, storePath, patchScope, weigh(games, totals))
+      await buildSet(fresh, input, storePath, patchScope, weigh(games, totals))
+      const warm = await published(outputDir)
+      assert.deepEqual(warm, await published(fresh.outputDir))
+      assert.deepEqual([warm.ladderGameVolume, warm.ladderPlayers], [totals.totalGameVolume, totals.totalPlayers])
+      assert.equal((await buildSet(options, input, storePath, patchScope, weigh(games, totals))).reused, true)
+    }
   } finally {
     await rm(work, { recursive: true, force: true })
   }
