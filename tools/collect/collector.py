@@ -616,6 +616,7 @@ class Archive:
         self.state_path = self.root / "state.json"
         self.transfer_files: list[pathlib.Path] | None = None
         self.store = StateStore(self.root / "state.sqlite3")
+        self.intent_path = self.root / "archive-intent.json"
         self.seen_path = self.root / "seen_matches.txt"
         for path in (self.matches, self.polls, self.static, self.samples):
             path.mkdir(parents=True, exist_ok=True)
@@ -680,10 +681,33 @@ class Archive:
             handle.write(match_id + "\n")
         self.local_bytes += len(data)
 
+    def sample_path(self, row: dict[str, Any]) -> pathlib.Path:
+        day = row.get("archivedAt", utc_iso())[:10].replace("-", "")
+        return self.samples / f"samples-{self.config.platform}-{day}.jsonl"
+
+    def begin_archive(self, sample: dict[str, Any], data: bytes, progress: dict[str, Any]) -> None:
+        # The default collector has a single synchronous writer. Record both
+        # append positions so a restart can complete even a partial line.
+        path = self.sample_path(sample)
+        intent = dict(sample=sample, sha256=hashlib.sha256(data).hexdigest(), progress=progress,
+                      seenOffset=self.seen_path.stat().st_size if self.seen_path.exists() else 0,
+                      sampleOffset=path.stat().st_size if path.exists() else 0)
+        atomic_write_bytes(self.intent_path, encoded_json(intent))
+
+    @staticmethod
+    def complete_line(path: pathlib.Path, offset: int, line: bytes) -> None:
+        with path.open("a+b") as handle:
+            if handle.tell() < offset:
+                raise ValueError("Archive index shortened since intent")
+            handle.seek(offset)
+            tail = handle.read(len(line) + 1)
+            if not line.startswith(tail):
+                raise ValueError("Archive index disagrees with intent")
+            handle.write(line[len(tail):])
+
     def append_sample(self, row: dict[str, Any]) -> None:
-        day = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
         line = refresh.sample_line(row)
-        with (self.samples / f"samples-{self.config.platform}-{day}.jsonl").open("ab") as handle:
+        with self.sample_path(row).open("ab") as handle:
             handle.write(line)
         self.local_bytes += len(line)
 
@@ -1007,8 +1031,19 @@ class Collector:
         }
         # load_seen can repair the index. Take both writer locks first.
         try:
+            intent = self._repair_archive() if archive.intent_path.exists() else None
             self.known = archive.load_seen(self.review)
             self.state["matchesArchived"] = len(self.known)
+            if intent:
+                sample, progress, raw = intent
+                self._restore_progress(sample, progress, raw)
+                if raw is None:
+                    self._restore_discovery(sample)
+                else:
+                    self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] != sample["matchId"]]
+                    self.pending_by_id.pop(sample["matchId"], None)
+                    self.save(force=True)
+                archive.intent_path.unlink()
             if self.review:
                 self.review.recover(self.archive.append_sample, self._restore_discovery, self.known, self._restore_progress)
                 self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] not in self.known]
@@ -1048,6 +1083,22 @@ class Collector:
                     totals.update(getattr(client, attr).copy())
             progress[key] = dict(totals)
         return progress
+
+    def _repair_archive(self):
+        archive = self.archive
+        intent = json.loads(archive.intent_path.read_bytes())
+        sample = intent["sample"]
+        mid = sample["matchId"]
+        path = archive.matches / f"{mid}.json.gz"
+        if not path.exists():
+            return sample, intent["progress"], None
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != intent["sha256"]:
+            raise ValueError("Archive digest disagrees with intent")
+        raw, _ = refresh.checked_envelope(mid, data, sample)
+        archive.complete_line(archive.seen_path, intent["seenOffset"], (mid + "\n").encode())
+        archive.complete_line(archive.sample_path(sample), intent["sampleOffset"], refresh.sample_line(sample))
+        return sample, intent["progress"], raw
 
     def _restore_progress(self, sample: dict[str, Any], progress: dict[str, Any], raw: bytes | None) -> None:
         # Recovery checks the journal digest and the envelope identity before
@@ -1494,17 +1545,22 @@ class Collector:
             **primary, "alsoDiscoveredBy": others,
         }
         with refresh.timed(metrics, "localWrite.archive"):
+            progress = self._archive_progress(sample)
             if self.review:
-                progress = self._archive_progress(sample)
                 archive_sha = self.review.outbox.intent(sample, data, progress)
+            else:
+                self.archive.begin_archive(sample, data, progress)
             self.archive.write_match(match_id, data, self.offload)
             if self.lobby is not None:
                 self.lobby.on_match(match[0])
-            started = sample["archivedAt"]
-            sample["archivedAt"] = utc_iso()
-            if self.review and sample["archivedAt"] != started:
-                self.review.outbox.stamp_intent(sample, progress)
+            if self.review:
+                started = sample["archivedAt"]
+                sample["archivedAt"] = utc_iso()
+                if sample["archivedAt"] != started:
+                    self.review.outbox.stamp_intent(sample, progress)
             self.archive.append_sample(sample)
+            if not self.review:
+                self.archive.intent_path.unlink()
         pending.pop(index)
         self.pending_by_id.pop(match_id, None)
         self.known.add(match_id)
