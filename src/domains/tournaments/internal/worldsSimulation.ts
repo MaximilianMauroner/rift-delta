@@ -257,11 +257,12 @@ function zeroFinishes(): Record<WorldFinish, number> {
 }
 function finishReport(report: WorldsReport, started: number): WorldsSimulationResult {
   report.elapsedMs = performance.now() - started
-  const swissOver = ['Knockout draw pending', 'Knockout', 'Completed'].includes(report.currentStage)
+  const { swiss, knockout } = report.pinnedState
+  const swissDrawn = Boolean(knockout) || Boolean(swiss?.rounds.some((round) => round.round === 5))
   report.assumptions = report.assumptions.filter((assumption) =>
     assumption === MODEL_ASSUMPTION ? report.model !== null
       : assumption === SAMPLING_ASSUMPTION ? report.trials > 0
-        : !swissOver || !assumption.startsWith('Future Swiss'))
+        : !swissDrawn || !assumption.startsWith('Future Swiss'))
   return { status: 'supported', report }
 }
 

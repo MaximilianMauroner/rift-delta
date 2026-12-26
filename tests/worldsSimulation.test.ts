@@ -99,6 +99,7 @@ test('final observed Swiss draw composes with random knockout and fixed bracket;
   assert.equal(first.method, 'seeded-monte-carlo'); assert.equal(first.trials, 10_000); assert.equal(first.unavailable.length, 0)
   assert.equal(first.model?.snapshotId, basis.snapshotId)
   assert.equal(progress.at(-1), options.trials)
+  assert.doesNotMatch(first.assumptions.join(' '), /Future Swiss/, 'The last Swiss round is drawn')
   conservation(first)
   // Independently: three fair 2–2 matches yield P(knockout)=1/2 for each team.
   // Hoeffding + union bound: chance of any of six deviations > .025 is < 4.5e-5.

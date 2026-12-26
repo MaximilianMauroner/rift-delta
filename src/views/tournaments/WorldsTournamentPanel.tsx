@@ -157,7 +157,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
       <div className="mt-2 grid gap-2">{currentMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div>
       {!currentMatches.length ? <p className="mt-2 text-muted">No observed draw is available for this stage.</p> : null}
       {report.pinnedState.knockout ? <p className="mt-2 text-muted">QF 1–2 → SF 1 · QF 3–4 → SF 2</p> : null}
-      {report.currentStage === 'Knockout draw pending' || report.method === 'seeded-monte-carlo' ? <p className="mt-2 text-muted">Simulated knockout draw · §4.3.4</p> : null}
+      {report.method === 'seeded-monte-carlo' ? <p className="mt-2 text-muted">Simulated knockout draw · §4.3.4</p> : null}
     </details>
     {earlierMatches.length ? <details className="text-sm"><SectionSummary>Previous draws and results</SectionSummary><div className="mt-2 grid gap-2">{earlierMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div></details> : null}
     <details className="min-w-0 text-sm"><SectionSummary>Simulation basis and precision</SectionSummary>

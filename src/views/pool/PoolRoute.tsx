@@ -55,13 +55,13 @@ export function PoolRoute() {
   // The lookup finds the region, which is part of the account the pool is saved for.
   // A failed lookup leaves the saved games untouched, so the reader can go back to them.
   const [formKey, setFormKey] = useState(0)
-  function readAccount() {
-    setAccount(readDraft())
+  function showAccount(next?: PoolDraft) {
+    setAccount(next)
     setFormKey(key => key + 1)
   }
   function backToSaved() {
     cancel()
-    readAccount()
+    showAccount(readDraft())
   }
 
   return (
@@ -75,7 +75,9 @@ export function PoolRoute() {
                 </div>}
                 <span>Switch</span>
               </summary>
-              <LookupForm key={formKey} onAccount={setAccount} state={state} onSubmit={input => void lookup(input, readAccount)} />
+              <LookupForm key={formKey} account={account} onAccount={setAccount} state={state} onSubmit={input => void lookup(input, ({ account: found, queue }) => showAccount({
+                ...input, queue: queue ?? input.queue, riotId: formatRiotId(found), platform: found.platform,
+              }))} />
               {state.status === 'ready' && <Button variant="ghost" onClick={forget}>Clear saved games</Button>}
             </details>
             <LookupStatus state={state} />
@@ -145,13 +147,13 @@ function linkedSummoners() {
   return rows
 }
 
-function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDraft) => void; state: LookupState; onSubmit: (input: PoolDraft) => void }) {
+function LookupForm({ state, onSubmit, account, onAccount }: { account?: PoolDraft; onAccount: (input: PoolDraft) => void; state: LookupState; onSubmit: (input: PoolDraft) => void }) {
   const running = state.status === 'running'
   const needsRegion = state.status === 'error' && state.needsRegion
   const [summoners, setSummoners] = useState(savedSummoners)
   const [linked, setLinked] = useState(() => linkedSummoners())
   const additions = linked.filter(item => !summoners.some(row => sameSummoner(row, item)))
-  const [draft, setDraft] = useState<PoolDraft>(() => readDraft() ?? {
+  const [draft, setDraft] = useState<PoolDraft>(() => account ?? {
     riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100, queue: 'Solo',
   })
   const { riotId, platform, games, queue } = draft

@@ -67,7 +67,8 @@ export function useChampionFocus(
     if (!ready || (from.championId === championId && !from.filter && !from.roleTab)) return
     // Going back remounts the list in the same turn, so wait for the frame that shows the final rows.
     const frame = requestAnimationFrame(() => {
-      previous.current = { role, championId, nth: from.nth }
+      // Changing the role on the champion's page keeps the row it was opened from.
+      previous.current = { role: from.championId === championId ? from.role : role, championId, nth: from.nth }
       const { held } = from
       if (!held) return
       if (document.activeElement && !document.activeElement.matches('body, #main-content')) return
@@ -81,7 +82,8 @@ export function useChampionFocus(
         target?.focus({ preventScroll: true })
       } else {
         const rows = from.championId === null ? [] : championRows(championFocusKey(from.role, from.championId))
-        ;(rows[from.nth ?? 0] ?? rows[0] ?? listHeading.current)?.focus(held)
+        const listed = from.championId === null ? undefined : championRows(championFocusKey(role, from.championId))[0]
+        ;(rows[from.nth ?? 0] ?? rows[0] ?? listed ?? listHeading.current)?.focus(held)
       }
     })
     return () => cancelAnimationFrame(frame)
