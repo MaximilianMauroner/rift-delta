@@ -1,8 +1,7 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { link, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { dirname, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createProviderFetchTelemetry, fetchWithRetry } from './provider-fetch-retry.mjs'
 import { competitionForLeague, conflictingLeagueIdentity, isTournamentFeed, normalizeTournamentFeed } from '../src/domains/tournaments/read.ts'
@@ -203,83 +202,91 @@ export async function publishTournamentFeed(output: string, prior: ReturnType<ty
 export async function acquireCollectorLock(lock: string) {
   const token = randomUUID()
   const recovery = `${lock}.recovering`
-  await claimRecovery(recovery, token)
+  await claimFolder(recovery, token, `Tournament collector lock recovery is in progress: ${recovery}`)
   try {
-    try {
-      await mkdir(lock)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      const lockInfo = await stat(lock)
-      if (!await isDeadLocalOwner(lock, lockInfo)) {
-        throw new Error(`Tournament collector lock is held: ${lock}`, { cause: error })
-      }
-      const moved = `${lock}.stale-${token}`
-      await rename(lock, moved)
-      const movedInfo = await stat(moved)
-      if (movedInfo.ino !== lockInfo.ino) {
-        await rename(moved, lock).catch(() => undefined)
-        throw new Error(`Tournament collector lock changed during stale recovery; preserved ${moved}`, { cause: error })
-      }
-      await rm(moved, { recursive: true, force: true })
-      for (let attempt = 0; attempt < 10; attempt += 1) {
-        try { await mkdir(lock); break }
-        catch (mkdirError) {
-          if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST' || attempt === 9) throw mkdirError
-          await delay(10)
-        }
-      }
-    }
-    await writeLockOwner(lock, token)
+    await claimFolder(lock, token, `Tournament collector lock is held: ${lock}`)
   } finally {
     await removeOwnedLock(recovery, token)
   }
   return () => removeOwnedLock(lock, token)
 }
 
-async function claimRecovery(recovery: string, token: string) {
+/**
+ * Takes the folder with its owner file already inside: renaming onto a folder that has files fails,
+ * so a claim is never visible without its owner and never replaces another one.
+ */
+async function claimFolder(path: string, token: string, busy: string) {
+  const claim = `${path}.claim-${token}`
+  await mkdir(claim)
   try {
-    await mkdir(recovery)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const oldInfo = await stat(recovery)
-    if (!await isDeadLocalOwner(recovery, oldInfo)) throw new Error(`Tournament collector lock recovery is in progress: ${recovery}`, { cause: error })
-    const moved = `${recovery}.stale-${token}`
-    await rename(recovery, moved)
-    const movedInfo = await stat(moved)
-    if (movedInfo.ino !== oldInfo.ino) {
-      await rename(moved, recovery).catch(() => undefined)
-      throw new Error(`Tournament collector recovery claim changed; preserved ${moved}`, { cause: error })
-    }
-    await rm(moved, { recursive: true, force: true })
-    try { await mkdir(recovery) }
-    catch (claimError) {
-      if ((claimError as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Tournament collector lock recovery is in progress: ${recovery}`, { cause: claimError })
-      throw claimError
-    }
+    await writeFile(`${claim}/owner.json`, JSON.stringify({ host: hostname(), pid: process.pid, token, startedAt: new Date().toISOString() }))
+    await clearDeadClaim(path, `${claim}/owner.json`, token, busy)
+    await rename(claim, path).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === 'ENOTEMPTY' || error.code === 'EEXIST' ? new Error(busy, { cause: error }) : error
+    })
+  } finally {
+    await rm(claim, { recursive: true, force: true })
   }
-  await writeLockOwner(recovery, token)
 }
 
-async function writeLockOwner(path: string, token: string) {
-  const pending = `${path}/owner-${token}.tmp`
-  await writeFile(pending, JSON.stringify({ host: hostname(), pid: process.pid, token, startedAt: new Date().toISOString() }))
-  await rename(pending, `${path}/owner.json`)
-}
-
-async function isDeadLocalOwner(path: string, info: Awaited<ReturnType<typeof stat>>) {
-  const raw = await readFile(`${path}/owner.json`, 'utf8').catch((error: NodeJS.ErrnoException) => {
+/**
+ * Only the process that creates the marker for a dead owner may move that owner's folder. The marker
+ * is created inside the folder and names the owner, so one that lands in a newer claim has no effect.
+ * If the process holding the marker dies too, the next one needs a marker for that process.
+ */
+async function clearDeadClaim(path: string, ownFile: string, token: string, busy: string) {
+  const owner = await readOwner(`${path}/owner.json`)
+  const info = await stat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null
     throw error
   })
+  if (!info) return
+  if (!isDeadLocalOwner(owner, Number(info.mtimeMs))) throw new Error(busy)
+  let marker = markerFor(path, owner)
+  for (let holder = await readOwner(marker); holder !== null; holder = await readOwner(marker)) {
+    if (!isDeadLocalOwner(holder, 0)) throw new Error(busy)
+    marker = markerFor(path, holder)
+  }
+  await link(ownFile, marker).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === 'EEXIST' || error.code === 'ENOENT' ? new Error(busy, { cause: error }) : error
+  })
+  // Read the owner before the marker: finding both proves that this folder was here all along.
+  const unchanged = await readOwner(`${path}/owner.json`) === owner
+  if (!unchanged || await readOwner(marker) === null) {
+    await rm(marker, { force: true })
+    throw new Error(busy)
+  }
+  await removeFolder(path, token)
+}
+
+function markerFor(path: string, owner: string | null) {
+  return `${path}/reclaim-${owner === null ? 'orphan' : createHash('sha256').update(owner).digest('hex').slice(0, 32)}.json`
+}
+
+async function readOwner(file: string) {
+  return readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+}
+
+function isDeadLocalOwner(raw: string | null, folderTime: number) {
   const owner = raw === null ? null : JSON.parse(raw) as { host?: string; pid?: number; startedAt?: string }
-  const ageMs = Date.now() - (owner?.startedAt ? Date.parse(owner.startedAt) : Number(info.mtimeMs))
+  const ageMs = Date.now() - (owner?.startedAt ? Date.parse(owner.startedAt) : folderTime)
   return Number.isFinite(ageMs) && ageMs >= 60_000
     && (!owner || owner.host === hostname() && Number.isInteger(owner.pid) && !processAlive(owner.pid!))
 }
 
+/** Moves the folder away first, so nobody sees it half deleted. */
+async function removeFolder(path: string, token: string) {
+  const moved = `${path}.stale-${token}`
+  await rename(path, moved)
+  await rm(moved, { recursive: true, force: true, maxRetries: 3 })
+}
+
 async function removeOwnedLock(path: string, token: string) {
   const owner = await readFile(`${path}/owner.json`, 'utf8').then((raw) => JSON.parse(raw) as { token?: string }).catch(() => null)
-  if (owner?.token === token) await rm(path, { recursive: true, force: true })
+  if (owner?.token === token) await removeFolder(path, token)
 }
 
 function processAlive(pid: number) {
