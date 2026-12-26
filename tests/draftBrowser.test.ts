@@ -49,7 +49,8 @@ test('advice for an earlier board cannot be used while the new advice loads', { 
     assert.equal((await table.boundingBox())!.height, height, `the page does not jump at ${width}px`)
     assert.ok(await table.evaluate(node => !!node.closest('[inert]') && !!node.closest('[aria-busy="true"]')), `the old ranking is out of use at ${width}px`)
     assert.match(await summary.innerText(), /Updating…/)
-    assert.equal(await page.getByRole('button', { name: /^Lock/ }).count(), 0)
+    const locks = await page.locator('button').filter({ hasText: /^Lock/ }).evaluateAll(nodes => nodes.map(node => !!node.closest('[inert]')))
+    assert.ok(locks.length && locks.every(Boolean), 'no Lock button works for the old advice')
     // The heading of the ranking still opens and closes it.
     await summary.press('Enter')
     assert.ok(await table.isHidden())
