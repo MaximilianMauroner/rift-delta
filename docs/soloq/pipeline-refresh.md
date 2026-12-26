@@ -93,7 +93,7 @@ export RIFT_REVIEW_INDEX="$INDEX/$RECEIPT.json"
 HOST=127.0.0.1 PORT=3000 node scripts/railway-server.mjs
 ```
 
-The [index](../../worker/ml-serve/src/lake/indexed.rs) stores row spans, ten pregame player forms per game and available out-of-fold probabilities. Preparation checks every reloaded span, form and probability against the original reader. A digest-pinned receipt binds the index to the reader and form code, model manifests, kit catalog and source files. Startup checks the index, evaluation data and original file identities. Reads authenticate 256 KiB blocks on demand. Changed source metadata invalidates reuse even on a cached answer. After replacing or moving data, changing dependencies or updating weights, prepare a new index. Unset `RIFT_REVIEW_INDEX` to return to the ordinary flat reader.
+The [index](../../worker/ml-serve/src/lake/indexed.rs) stores row spans, ten pregame player forms per game and available out-of-fold probabilities. Preparation checks every reloaded span, form and probability against the original reader. A digest-pinned receipt binds the index to the reader and form code, model manifests, kit catalog and source files. Startup checks the index, evaluation data and original file identities. The receipt lists a SHA-256 digest for every 256 KiB block of the four tables, and reads authenticate those blocks on demand. Receipts from before version 2 also held a whole-table digest that nothing compared; the worker refuses them, so prepare a new index. Changed source metadata invalidates reuse even on a cached answer. After replacing or moving data, changing dependencies or updating weights, prepare a new index. Unset `RIFT_REVIEW_INDEX` to return to the ordinary flat reader.
 
 ## What the measurements include
 

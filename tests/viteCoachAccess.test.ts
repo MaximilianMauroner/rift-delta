@@ -49,7 +49,7 @@ for (const mode of ['development', 'production']) {
     assert.ok(address && typeof address !== 'string')
     const get = (path: string) => fetch(`http://127.0.0.1:${address.port}${path}`, { redirect: 'manual' })
 
-    for (const path of [...Object.values(routes).filter(isCoachPath), '/coach/pool/', '/coach/champions?role=TOP&champion=799']) {
+    for (const path of [...Object.values(routes).filter(isCoachPath), '/coach/pool/', '/%63oach/champions', '/coach/champions?role=TOP&champion=799']) {
       const response = await get(path)
       if (mode === 'development') {
         assert.equal(response.status, 200)

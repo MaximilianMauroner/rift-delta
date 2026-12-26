@@ -227,6 +227,41 @@ test('Railway server prefers refreshed bucket data over its bundled snapshot', a
   }
 })
 
+test('scheduler status shares one bucket read between requests and retries after a failed read', async () => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'lol-ranking-server-'))
+  let reads = 0
+  let failing = true
+  const bucket = createServer((request, response) => {
+    if (!request.url?.includes('refresh-trigger-state.json')) { response.statusCode = 404; response.end(); return }
+    reads += 1
+    if (failing) { response.statusCode = 403; response.end(); return }
+    setTimeout(() => response.end(JSON.stringify({ pending: {}, checkedAt: '2026-01-01T00:00:00.000Z' })), 50)
+  })
+  await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
+  const server = await startRailwayServer(tempDir, tempDir, {
+    RANKING_BUCKET_NAME: 'test-bucket',
+    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
+    RANKING_BUCKET_ACCESS_KEY_ID: 'test', RANKING_BUCKET_SECRET_ACCESS_KEY: 'test', RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+  })
+  try {
+    assert.equal((await httpRequest(server.port, '/api/scheduler')).statusCode, 500)
+    failing = false
+    reads = 0
+    const together = await Promise.all(Array.from({ length: 10 }, () => httpRequest(server.port, '/api/scheduler')))
+    const later = await httpRequest(server.port, '/api/scheduler')
+    for (const result of [...together, later]) {
+      assert.equal(result.statusCode, 200)
+      assert.equal(JSON.parse(result.body).checkedAt, '2026-01-01T00:00:00.000Z')
+    }
+    assert.equal(reads, 1)
+  } finally {
+    await server.close()
+    bucket.closeAllConnections()
+    await new Promise((resolve) => bucket.close(resolve))
+    await rm(tempDir, { recursive: true, force: true })
+  }
+})
+
 test('Railway HEAD releases a bucket response that stalls after headers', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'lol-ranking-server-head-'))
   const distDir = join(tempDir, 'dist')

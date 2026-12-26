@@ -1,5 +1,5 @@
-import { isCoachPath, loginDestination } from './src/shared/routes'
-import { handleDpsRequest, isPrivateDataPath, requestHasSession } from './scripts/dps/http'
+import { loginDestination } from './src/shared/routes'
+import { handleDpsRequest, isPrivateDataPath, isPrivatePagePath, requestHasSession } from './scripts/dps/http'
 import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -296,7 +296,7 @@ function dpsApiPlugin(): Plugin {
             response.end()
             return
           }
-          if (isCoachPath(page) || isPrivateDataPath(url.pathname)) {
+          if (isPrivatePagePath(page) || isPrivateDataPath(url.pathname)) {
             response.setHeader('cache-control', 'private, no-store')
             return next()
           }

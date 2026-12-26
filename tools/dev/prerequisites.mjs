@@ -28,7 +28,7 @@ function nodeProblems(root, { nodeVersion, env, run }) {
   const problems = []
   if (!satisfies(nodeVersion, engines.node)) {
     const major = /\d+/.exec(engines.node)[0]
-    problems.push(`Node ${nodeVersion} does not satisfy "${engines.node}" from package.json. Fix: pnpm runtime set node ${major} --global`)
+    problems.push(`Node ${nodeVersion} does not satisfy "${engines.node}" from package.json. Fix: prefix the command with npx -y -p node@${major} --`)
   }
 
   const [, wantedPnpm] = /^pnpm@([\d.]+)/.exec(packageManager)

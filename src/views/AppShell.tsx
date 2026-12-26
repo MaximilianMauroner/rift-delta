@@ -23,6 +23,7 @@ import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } f
 import { LG_UP_QUERY } from '../shared/breakpoints'
 import { useScalingKnownEmpty } from '../browser/game-state/availability'
 import { useEscape } from '../browser/useEscape'
+import { sheetIsOpen } from '../browser/openSheet'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
   return (
@@ -258,7 +259,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || sheetIsOpen()) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()

@@ -449,6 +449,67 @@ test('three and four picks stay readable and Pro search stays available at each 
   }
 })
 
+test('the search shortcut waits until an open sheet is closed', { timeout: 120_000 }, async t => {
+  const data = createStaticRankingData({
+    matches: [...regions.flatMap(roundRobin), msi], teams, rosters: {},
+    generatedAt: '2026-07-01T00:00:00.000Z', dataMode: 'seeded-sample',
+  })
+  const server = await startRankingFixture(data)
+  t.after(() => server.close())
+  const address = server.httpServer?.address()
+  assert.ok(address && typeof address !== 'string')
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ baseURL: `http://127.0.0.1:${address.port}` })
+  const sheet = page.getByRole('dialog')
+  const close = sheet.getByRole('button', { name: 'Close', exact: true })
+  const overlay = page.locator('.app-search-overlay')
+
+  // Rankings pages: the narrow search field covers the page, the wide one sits in the rail.
+  await page.goto('/pro/regions?scope=all')
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  const picks = page.locator('.regions-col-compare input[type="checkbox"]')
+  await picks.nth(0).check()
+  await picks.nth(1).check()
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.getByRole('button', { name: 'Open comparison', exact: true }).click()
+    await close.focus()
+    await page.keyboard.press('/')
+    await page.waitForTimeout(100)
+    assert.ok(await close.evaluate(node => node === document.activeElement), `Close keeps focus at ${width}px`)
+    assert.equal(await overlay.count(), 0, `no search opens over the sheet at ${width}px`)
+    await close.press('Enter')
+    await sheet.waitFor({ state: 'detached' })
+    await page.keyboard.press('/')
+    await page.waitForFunction(() => document.activeElement?.matches('input[type="search"]'))
+    if (width < 1024) {
+      // Should a sheet ever open over an open search, the sheet is on top.
+      const layer = await overlay.evaluate(node => Number(getComputedStyle(node).zIndex))
+      assert.ok(layer < 50, `the search field at ${layer} stays under sheets at 50`)
+      await page.keyboard.press('Escape')
+      await overlay.waitFor({ state: 'detached' })
+    }
+  }
+
+  // Solo queue pages have their own champion search with the same shortcut.
+  await page.goto('/coach/draft')
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.getByRole('button', { name: /^Blue ban 1/ }).click()
+    await close.focus()
+    await page.keyboard.press('/')
+    await page.waitForTimeout(100)
+    assert.ok(await close.evaluate(node => node === document.activeElement), `Close keeps focus in the champion picker at ${width}px`)
+    assert.equal(await page.locator('.champion-find-control[data-open]').count(), 0)
+    await close.press('Enter')
+    await sheet.waitFor({ state: 'detached' })
+    await page.keyboard.press('/')
+    await page.waitForFunction(() => document.activeElement?.closest('.champion-find-control'))
+    await page.keyboard.press('Escape')
+  }
+})
+
 for (const seeded of [false, true]) {
   test(seeded ? 'sample ranking provenance survives a reload' : 'an empty local ranking payload shows no sample teams or official ranking claim', { timeout: 120_000 }, async () => {
     const data = createStaticRankingData({
