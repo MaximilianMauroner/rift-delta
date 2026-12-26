@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { replaceDirectory } from './replace-directory.ts'
-import { retainTournamentReportInput, tournamentReportFamily, type TournamentReportInput, createStaticRankingData } from '../src/domains/rankings/build.ts'
+import { retainTournamentReportInput, tournamentReportFamily, type TournamentReportInput, createStaticRankingData, parseProPublication } from '../src/domains/rankings/build.ts'
 import type { PlayerLifecycleEvent, PlayerLifecycleReleaseEvent } from '../src/domains/rankings/types.ts'
 import type { RankingModelOutput } from '../src/domains/rankings/build.ts'
 import type { MatchRecord } from '../src/domains/rankings/types.ts'
@@ -69,6 +69,11 @@ const output = resolve(options.output ?? 'data/derived/ranking-snapshot.full.jso
 const publicDataTargetDir = resolve(options.publicDataDir ?? 'public/data')
 const reconciliationOutput = options.reconciliationOutput ? resolve(options.reconciliationOutput) : undefined
 const publicDataDir = `${publicDataTargetDir}.next-${process.pid}-${Date.now()}`
+// Refuse an unusable Pro file before importing or writing anything.
+let pro = options.pro
+if (!pro && options.proJsonPath) {
+  pro = parseProPublication(await readFile(resolve(options.proJsonPath), 'utf8'))
+}
 const sourceData = options.sourceData ?? await importRankingSourceData({
   manifestPath: options.manifestPath,
   oracleCsvPaths: options.oracleCsvPaths,
@@ -85,10 +90,6 @@ if (reconciliationOutput) await writeReconciliationOutput({ reconciliationOutput
 if (options.releaseImportAuditBeforeSnapshot) {
   if (importedMatches !== matches) importedMatches.length = 0
   sourceData.mergedTeams = {}
-}
-let pro = options.pro
-if (!pro && options.proJsonPath) {
-  pro = JSON.parse(await readFile(resolve(options.proJsonPath), 'utf8'))
 }
 if (pro) {
   for (const [name, posterior] of Object.entries(pro.teams)) {

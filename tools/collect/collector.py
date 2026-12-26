@@ -971,7 +971,11 @@ def scan_pending(
     pending: list[dict[str, Any]],
     strata: dict[str, Any],
 ) -> tuple[dict[str, int | None], dict[str, int]]:
-    """Single-pass scan of pending matches returning (best_index_by_regime, count_by_regime)."""
+    """Single-pass scan of pending matches returning (best_index_by_regime, load_by_regime).
+
+    The load is what counts toward a queue target. A match that waits after a failure weighs a
+    tenth: games that keep failing must not stop new players, and an outage must not queue without end.
+    """
     best: dict[str, tuple[int, int] | None] = {
         sampling.FORWARD: None,
         sampling.HISTORY_BACKFILL: None,
@@ -987,19 +991,21 @@ def scan_pending(
         sampling.HISTORY_BACKFILL: 0,
         sampling.RETROSPECTIVE: 0,
     }
+    waiting = dict.fromkeys(counts, 0)
     now_ms = int(time.time() * 1000)
     for index, item in enumerate(pending):
         regime = item_regime(item)
-        counts[regime] += 1
         if item.get("retryAtMs", 0) > now_ms:
+            waiting[regime] += 1
             continue
+        counts[regime] += 1
         stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
         key = (int(strata[stratum]["archived"].get(regime, 0)), index)
         cur = best[regime]
         if cur is None or key < cur:
             best[regime] = key
             best_index[regime] = index
-    return best_index, counts
+    return best_index, {regime: counts[regime] + waiting[regime] // 10 for regime in counts}
 
 
 def next_pending_index(pending: list[dict[str, Any]], strata: dict[str, Any], regime: str) -> int | None:

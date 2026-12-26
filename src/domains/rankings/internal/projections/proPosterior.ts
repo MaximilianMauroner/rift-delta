@@ -16,6 +16,8 @@ export type ProPosterior = {
 type StyleLoss = { games: number; baselineLogLoss: number; styleLogLoss: number }
 export type ProPublication = {
   modelVersion: 'p1-state-space-v1'
+  /** See proRulesVersion. Files before version 2 have none. */
+  rulesVersion?: number
   modelConfigHash: string
   throughMs: number
   asOfMs: number
@@ -39,6 +41,18 @@ export type ProPublication = {
     heldOut: StyleLoss
     rows: { scope: string; teamId: string; style: string; games: number; wins: number; expectedWins: number; heldOut: StyleLoss }[]
   }
+}
+
+/** Same number as RULES_VERSION in tools/ml/rift_ml/lake/pro.py. */
+export const proRulesVersion = 2
+
+/** Reads pro.json. A file built under other rules would mix old and new scores, so it is refused. */
+export function parseProPublication(text: string): ProPublication {
+  const pro = JSON.parse(text) as ProPublication
+  if (pro.rulesVersion !== proRulesVersion) {
+    throw new Error(`This Pro file was built with rules ${pro.rulesVersion ?? 'none'}, this code needs ${proRulesVersion}. Rebuild it with \`pipeline --pro\`.`)
+  }
+  return pro
 }
 
 function lookupDateRating(series: Record<string, number> | undefined, date: string): number | undefined {
