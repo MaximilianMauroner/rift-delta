@@ -591,11 +591,99 @@ def kept(env, result):
     return True
 
 
-def test_without_resume_a_failed_check_leaves_a_finished_stage_reachable(env, bundle):
+def untouched(env):
+    """Nothing was uploaded, installed or launched, and the VM still has the finished stage."""
+    lines = ssh_lines(env)
+    assert not any(x in line for line in lines for x in ("tar -x", "pip install", "setsid nohup"))
+    assert (env["remote"] / "models/c2_world/weights").read_text() == "trained"
+    assert (env["remote"] / ".runner/c2.exit").read_text() == "0"
+    return True
+
+
+@pytest.mark.parametrize("local", ["bundle", "no bundle"])
+def test_without_resume_a_finished_stage_is_never_run_again_unsaved(env, bundle, local):
+    """Its launch would delete the only copy."""
     finished(env, bundle)
-    result = attach(env)
-    assert kept(env, result) and "c2" in result.stderr
-    assert "lake/events.parquet" in result.stderr
+    shutil.copy(bundle / "lake/events.parquet", env["remote"] / "lake")
+    env["env"]["FAKE_BREAKS"] = "setsid nohup"
+    result = attach(env, "--stages", "c2", bundle=bundle if local == "bundle" else None)
+    assert kept(env, result) and untouched(env), result.stderr
+    assert "c2" in result.stderr and "--resume" in result.stderr
+    assert "new session or another --remote-root" in result.stderr
+
+
+def test_a_failed_check_leaves_a_finished_stage_nobody_asked_for(env, bundle):
+    finished(env, bundle)
+    result = attach(env, "--stages", "c3")
+    assert kept(env, result) and untouched(env)
+    assert "c2" in result.stderr and "lake/events.parquet" in result.stderr
+
+
+@pytest.mark.parametrize("fault", ["the launch fails", "the stage fails"])
+def test_a_saved_stage_may_run_again_and_fail(env, fault):
+    assert run(env, *QUIET, stages=[stage("c1")]).returncode == 0  # Finished and saved.
+    before = (env["tmp"] / "out/c1.tar.gz").read_bytes()
+    (env["tmp"] / "colab.log").unlink()
+    again = stage("c1", "rm -r models/c1; exit 3")
+    if fault == "the launch fails":
+        env["env"]["FAKE_BREAKS"] = "setsid nohup"
+    result = run(env, *QUIET, "--attach", stages=[again])
+    assert result.returncode == 1 and len(stops(env)) == 1, result.stderr
+    assert any("setsid nohup" in line for line in ssh_lines(env))
+    assert (env["tmp"] / "out/c1.tar.gz").read_bytes() == before
+
+
+def test_an_older_local_copy_does_not_stand_for_the_result_of_a_rerun(env):
+    assert run(env, *QUIET, stages=[stage("c1")]).returncode == 0
+    (env["tmp"] / "colab.log").unlink()
+    again = stage("c1", "echo new > models/c1/done")
+    env["env"]["FAKE_BREAKS"] = "tar -czf"
+    assert kept(env, run(env, *QUIET, "--attach", stages=[again]))
+    del env["env"]["FAKE_BREAKS"]
+    result = run(env, *QUIET, "--attach", "--resume", stages=[again])
+    assert result.returncode == 0, result.stderr
+    assert (env["tmp"] / "out/extracted/models/c1/done").read_text() == "new\n"
+
+
+def test_a_failed_vm_check_after_the_rescue_loses_nothing(env, bundle):
+    weights = finished(env, bundle)
+    env["env"]["FAKE_LOSES"] = "rift_ml/specialists.py"  # The upload seems to work.
+    result = attach(env, "--resume", bundle=bundle)
+    assert result.returncode == 1 and "rift_ml/specialists.py" in result.stderr, result.stderr
+    assert weights.read_text() == "trained" and len(stops(env)) == 1
+
+
+@pytest.mark.parametrize("extra", [(), ("--resume",)])
+def test_a_stage_that_finishes_just_before_a_signal_is_kept(env, extra):
+    """The last poll still said "running"."""
+    waits = (*QUIET, "--poll-s", "30")
+    if extra:  # Awaited on an attached VM instead of launched.
+        (env["remote"] / ".runner").mkdir(parents=True)
+        sleeper = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        (env["remote"] / ".runner/c1.pid").write_text(str(sleeper.pid))
+        waits += ("--attach", *extra)
+    process = subprocess.Popen(
+        argv(env, *waits, stages=[stage("c1")]), env=env["env"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    deadline = time.time() + 60
+    if extra:
+        while not any("c1.exit" in line for line in ssh_lines(env)):
+            assert time.time() < deadline and process.poll() is None
+            time.sleep(0.05)
+        time.sleep(0.5)
+        (env["remote"] / ".runner/c1.exit").write_text("0")
+        sleeper.kill()
+        sleeper.wait()
+    else:
+        while not (env["remote"] / ".runner/c1.exit").exists():
+            assert time.time() < deadline and process.poll() is None
+            time.sleep(0.05)
+        time.sleep(0.2)
+    process.send_signal(signal.SIGTERM)
+    _, err = process.communicate(timeout=60)
+    assert process.returncode == 128 + signal.SIGTERM, err
+    assert stops(env) == [] and "colab stop -s test-session" in err
 
 
 def test_without_resume_a_stage_still_at_work_is_not_started_twice(env, bundle):
