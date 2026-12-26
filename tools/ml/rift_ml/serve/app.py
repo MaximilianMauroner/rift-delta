@@ -83,27 +83,35 @@ def create_app(root=None, lake=None, ddragon=None):
     ddragon = Path(ddragon or os.getenv("RIFT_DDRAGON", "data/raw/ddragon"))
     manifests = {}
 
-    def signature(slot):
-        directory = root / slot
-        return {p.name: p.lstat().st_ctime_ns for p in directory.iterdir()}
+    def signature(directory):
+        stat = directory.stat()
+        return stat.st_dev, stat.st_ino, {p.name: p.lstat().st_ctime_ns for p in directory.iterdir()}
 
     stamps = {}
     for slot in MODEL_SLOTS:
         if not (root / slot / "manifest.json").is_file():
             continue
         try:
-            manifest = verify_manifest(root / slot, slot)
-            model = load_slot(root / slot, slot, manifest["sha256"])
+            directory = (root / slot).resolve(strict=True)
+            stamp = signature(directory)
+            manifest = verify_manifest(directory, slot)
+            model = load_slot(directory, slot, manifest["sha256"])
             if slot == "c2_world":
-                metadata = json.loads((root / slot / "metadata.json").read_text())
+                metadata = json.loads((directory / "metadata.json").read_text())
                 if metadata["entities"] != manifests.get("c1_entities"):
                     raise ValueError("Mismatched C1 and C2 checkpoints")
-            replay_path = root / slot / "replays.json"
+            replay_path = directory / "replays.json"
             if slot == "c5_ratings" and replay_path.exists():
-                replays = json.loads(replay_path.read_text())
-                if not isinstance(replays, dict):
+                model_replays = json.loads(replay_path.read_text())
+                if not isinstance(model_replays, dict):
                     raise ValueError("Invalid replay data")
-            stamps[slot] = signature(slot)
+            else:
+                model_replays = None
+            if stamp != signature(root / slot):
+                raise ValueError("Checkpoint changed during startup")
+            if model_replays is not None:
+                replays = model_replays
+            stamps[slot] = stamp
             manifests[slot] = manifest
             models[slot] = model
         except Exception:
@@ -113,8 +121,8 @@ def create_app(root=None, lake=None, ddragon=None):
         if slot not in models:
             return False
         try:
-            if signature(slot) != stamps[slot]:
-                current = signature(slot)
+            current = signature(root / slot)
+            if current != stamps[slot]:
                 if verify_manifest(root / slot, slot) != manifests[slot]:
                     return False
                 stamps[slot] = current

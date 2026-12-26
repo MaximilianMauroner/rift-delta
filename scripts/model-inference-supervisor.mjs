@@ -585,6 +585,9 @@ export function createModelInferenceSupervisor({
 
       const origin = `http://${bindHost}:${listeningPort}`
       const readyPayload = await waitForReadiness(origin, proc, deadlineMs, () => stderrTail)
+      if (generation?.reviewEnabled && readyPayload?.reviewGraphReady !== true) {
+        throw new Error('Review requires the C2 branches graph')
+      }
       return { proc, origin, readyPayload }
     } catch (error) {
       await terminateChildProcess(proc, label === 'validate' ? 'validation-startup-failure' : 'startup-failure')

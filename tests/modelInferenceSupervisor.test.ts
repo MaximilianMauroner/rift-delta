@@ -22,7 +22,7 @@ async function writeFakeInferenceScript(dir: string, { readyDelayMs = 20, failSt
   const scriptPath = join(dir, 'fake-ml-serve.mjs')
   await writeFile(scriptPath, `
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 const args = process.argv.slice(2)
 // A staged release may declare which patch its catalog covers; other patches get a Rust-style 422.
@@ -43,7 +43,7 @@ setTimeout(() => { ready = true }, ${readyDelayMs})
 const server = createServer(async (req, res) => {
   if (req.url === '/api/models/ready') {
     res.writeHead(ready ? 200 : 503, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ ok: ready, ready, pid: process.pid }))
+    res.end(JSON.stringify({ ok: ready, ready, pid: process.pid, reviewGraphReady: existsSync(join(process.env.RIFT_MODELS ?? '.', 'branches.onnx')) }))
     return
   }
   const chunks = []
@@ -792,4 +792,25 @@ test('railway-server drains an open inference response on SIGTERM before it exit
   assert.equal(await exited, 0)
   // An idle keep-alive socket must not hold the exit for the 5s keep-alive timeout.
   assert.ok(Date.now() - respondedAt < 2_500, `exited ${Date.now() - respondedAt}ms after the response`)
+})
+
+
+test('review activation requires the loaded C2 branches graph', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'rift-ml-review-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const script = await writeFakeInferenceScript(dir)
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [script, '--host', '127.0.0.1', '--port', '0'],
+    logger: captureLogger().logger,
+  })
+  t.after(() => supervisor.shutdown())
+  const candidate = { ...fakeGeneration('review'), modelsDir: dir, lakeDir: dir, reviewEnabled: true }
+  assert.equal((await supervisor.validateGeneration({ ...candidate, reviewEnabled: false })).ok, true)
+  const incomplete = await supervisor.validateGeneration(candidate)
+  assert.equal(incomplete.ok, false)
+  assert.match(incomplete.reason ?? '', /branches/)
+  await writeFile(join(dir, 'branches.onnx'), 'fixture')
+  assert.equal((await supervisor.validateGeneration(candidate)).ok, true)
 })
