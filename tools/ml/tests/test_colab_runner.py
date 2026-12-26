@@ -1893,12 +1893,38 @@ def test_nohup_protects_the_run(env, ignored):
     assert process.returncode == (0 if ignored else 128 + signal.SIGHUP) and live(env) == {}, err
 
 
-def test_a_new_session_without_a_name_is_reported_as_unknown(env, drive):
-    code, err = drive(script=[{"match": "new -s", "adds": "m-lost", "exit": 0}])
-    assert code == 3, err
-    assert "the state of test-session is unknown" in err and "colab stop -s m-lost" in err and "no longer listed" not in err
-    assert not any("setsid nohup" in line for line in ssh_lines(env))
+@pytest.mark.parametrize("extra", [(), ("--keep-session",)])
+def test_a_new_session_without_a_name_ends_the_run_at_once(env, drive, extra):
+    never_for_long(drive)
+    code, err = drive(*extra, script=[{"match": "new -s", "adds": "m-lost", "exit": 0}])
+    assert code == 3 and drive.time.slept == 0, err
+    last = err[err.index("] failed: ") :]
+    assert last.startswith("] failed: still open and costs money: ")
+    assert "`colab sessions`" in last and "`colab stop -s m-lost`" in last
+    assert "--keep-session:" not in err and "no longer listed" not in err
+    assert [c["argv"][0] for c in calls(env)] == ["new"]
     assert live(env) == {"m-lost": "?"}  # It may be a notebook tab, so it is not stopped unasked.
+
+
+def test_a_session_that_turns_out_nameless_later_is_not_held(env, drive):
+    """The list was unreadable right after `colab new`, so the run went on."""
+    never_for_long(drive)
+
+    def prepare(module, runner):
+        real, asked = runner.sessions, []
+
+        def sessions():
+            asked.append(1)
+            return None if len(asked) == 2 else real()
+
+        runner.sessions = sessions
+
+    # The commands work by name, but the list shows none.
+    code, err = drive(
+        "--keep-session", prepare=prepare, script=[{"match": "setsid nohup", "adds": "m-lost"}]
+    )
+    assert code == 3 and "--keep-session:" not in err and "colab stop -s m-lost" in err, err
+    assert (env["tmp"] / "out/c1.tar.gz").exists()
 
 
 def test_a_notebook_opened_during_the_run_raises_no_alarm(env, drive):
@@ -2077,10 +2103,28 @@ def test_a_missing_switch_off_time_is_mentioned_once(env, drive):
     assert said not in drive("--total-limit-h", "0.5")[1]
 
 
-def test_a_nameless_session_shows_its_stop_command_before_it_is_held(env, drive):
-    code, err = drive(
-        "--keep-session", "--total-limit-h", "0.2", "--poll-s", "60",
-        script=[{"match": "new -s", "adds": "m-lost", "exit": 0}],
-    )
-    assert code == 3, err
-    assert "colab stop -s m-lost" in err[: err.index("--keep-session:")]
+@pytest.mark.parametrize("extra", [(), ("--attach", "--keep-session")])
+@pytest.mark.parametrize("hours", ["24.1", "1e6"])
+def test_a_run_is_limited_to_a_day(env, drive, extra, hours):
+    never_for_long(drive)
+    code, err = drive("--total-limit-h", hours, *extra, live=OPEN if extra else None)
+    assert code == (3 if extra else 1) and "at most 24" in err and calls(env) == [], err[-600:]
+    assert ("still open and costs money" in err) == bool(extra)
+    code, err = drive("--total-limit-h", "24", *extra[:1], live=OPEN if extra else {})
+    assert code == 0, err
+
+
+def test_no_code_path_can_set_a_deadline_beyond_a_day(tmp_path):
+    module = load_runner()
+    runner = module.Runner(module.parse(["--out", str(tmp_path)]), module.load_plan(None))
+    runner.set_deadline(24 * 3600)
+    with pytest.raises(module.StageFailed, match="at most 24"):
+        runner.set_deadline(24 * 3600 + 1)
+
+
+@pytest.mark.parametrize("limit", ["NaN", "Infinity", "-Infinity", "1e308", "0", "-1", '"2"', "true", "null"])
+def test_a_plan_with_an_unusable_stage_limit_is_refused(tmp_path, limit):
+    path = tmp_path / "plan.json"
+    path.write_text('{"stages": [{"name": "c1", "command": "true", "outputs": ["o"], "limit_h": %s}]}' % limit)
+    with pytest.raises(SystemExit, match="c1.*limit_h"):
+        load_runner().load_plan(path)

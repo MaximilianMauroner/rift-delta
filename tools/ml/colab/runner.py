@@ -117,6 +117,7 @@ STAGE_LIMIT_H = 2
 # Whole run, from session start. Complete Coach fits outside this runner took 1,624-1,780 s. This
 # plan has no complete run; stretching its 8,192-game slice gives about 4.5 h.
 TOTAL_LIMIT_H = 8
+LONGEST_LIMIT_H = 24  # A longer limit is a typing error, or no limit at all.
 # Time the runner may spend between two calls (hashing, unpacking) before the heartbeat ends.
 GRACE = 30 * MINUTE
 STOP_WAITS = (0, 5, 15, 30, 60, 120)
@@ -540,6 +541,7 @@ class Runner:
         self.empty = set()  # Stages that finished without writing their outputs.
         self.stop_failed = False
         self.step_ends = clock() + GRACE
+        self.unnamed = []  # New sessions listed without a name, one of them probably ours.
         self.warned = False  # That no switch-off time is set.
         self.holding, self.held = 0, None
         names = [s["name"] for s in plan["stages"]]
@@ -697,10 +699,17 @@ class Runner:
 
     def set_deadline(self, seconds):
         """Before this, the deadlines are infinite. So it comes before `started`."""
-        if not math.isfinite(seconds):
-            raise StageFailed(f"the limit of the whole run is not a number of seconds: {seconds}")
+        self.check_limit(seconds)
         self.deadline = self.clock() + seconds
         self.save_deadline = max(self.clock(), self.deadline) + SAVE_LIMIT
+
+    @staticmethod
+    def check_limit(seconds):
+        if not (math.isfinite(seconds) and seconds <= LONGEST_LIMIT_H * HOUR):
+            raise StageFailed(
+                f"the limit of the whole run may be at most {LONGEST_LIMIT_H} hours, "
+                f"not {seconds / HOUR:g}"
+            )
 
     def check_whole_run(self):
         if self.clock() >= self.run_ends():
@@ -849,7 +858,14 @@ class Runner:
         )
 
     def left_open(self):
-        """What to say first when an --attach ends before it took over the session."""
+        """What to say first when the run ends beside a session that it cannot manage: a refused
+        --attach, or a new session without a name."""
+        if self.unnamed:
+            return (
+                "still open and costs money: a new session without a name. List the sessions with "
+                f"`{shlex.join([self.args.colab, 'sessions'])}` and stop this one with "
+                f"`{'; '.join(map(self.stop_command, self.unnamed))}`. Reason: "
+            )
         if self.started or self.dry or not self.args.attach:
             return ""
         return (
@@ -911,11 +927,12 @@ class Runner:
             self.endpoint = {name: endpoint for endpoint, name in live.items()}.get(self.session)
             saved = json.loads(self.session_path.read_text())
             self.session_path.write_text(json.dumps(saved | {"endpoint": self.endpoint}) + "\n")
-        unknown = self.nameless(live)
-        if unknown:
+        self.unnamed = self.nameless(live)
+        if self.unnamed:
             raise StageFailed(
-                f"`colab new` reported success, but {self.session} is not listed. It may be the one "
-                f"without a name: `{'; '.join(map(self.stop_command, unknown))}`"
+                f"`colab new` reported success, but the list shows no {self.session}, only a new "
+                "session without a name. It is not stopped automatically, because it could be a "
+                "notebook tab"
             )
 
     def nameless(self, live):
@@ -1359,6 +1376,8 @@ class Runner:
         if self.dry:
             self.show(self.stop_command(self.session))
             return
+        if self.unnamed:
+            return  # Nothing ran on it, and no command reaches it by name. `left_open` reports it.
         # No error in here may skip the remaining attempts, whatever it is.
         try:
             if self.in_use:
@@ -1400,7 +1419,8 @@ class Runner:
                         f"WARNING: the state of {self.session} is unknown. `colab new` reported "
                         "success, but the session never got its name. It MAY STILL BE RUNNING AND "
                         "BILLING without one, unless this is a notebook tab of yours: "
-                        f"`{'; '.join(map(self.stop_command, unknown))}`"
+                        f"`{'; '.join(map(self.stop_command, unknown))}`. List the sessions with "
+                        f"`{shlex.join([self.args.colab, 'sessions'])}`"
                     )
                     return
                 log(f"session {self.session} stopped; it is no longer listed")
@@ -1462,7 +1482,9 @@ class Runner:
         except LimitReached:
             raise
         except StageFailed as error:
-            if self.args.keep_session and self.created and self.started and not self.dry:
+            if self.args.keep_session and self.created and self.started and not (
+                self.dry or self.unnamed
+            ):
                 log(f"failed: {error}")
                 self.hold()
             raise
@@ -1478,6 +1500,8 @@ class Runner:
         if self.in_use:
             self.save_the_rest()
             self.saving = False
+        if not (self.args.attach or self.endpoint) and self.nameless(self.sessions() or {}):
+            return  # Its state is unclear, so it is stopped now and reported, not held.
         left = max(0, ends - self.clock())
         log(
             f"--keep-session: {self.session} stays open and billing for up to {left / HOUR:.1f} more "
@@ -1491,6 +1515,7 @@ class Runner:
         if not self.dry:
             self.out.mkdir(parents=True, exist_ok=True)
             OUTPUT.open_copy(self.out / "runner.log")
+        self.check_limit(self.args.total_limit_h * HOUR)
         todo = [s for s in self.stages if not (self.args.resume and self.downloaded(s))]
         if not self.args.attach:
             if not todo:
@@ -1530,6 +1555,10 @@ def load_plan(path):
     names = [s["name"] for s in plan["stages"]]
     if len(names) != len(set(names)) or not all(s.get("outputs") for s in plan["stages"]):
         raise SystemExit("Each stage needs a unique name and at least one output")
+    for stage in plan["stages"]:
+        limit = stage.get("limit_h", STAGE_LIMIT_H)  # JSON also allows NaN and Infinity here.
+        if type(limit) not in (int, float) or not (limit > 0 and math.isfinite(limit * HOUR)):
+            raise SystemExit(f"Stage {stage['name']}: limit_h must be a positive number, not {limit!r}")
     return plan
 
 
@@ -1590,7 +1619,7 @@ def parse(argv=None):
         "--total-limit-h",
         type=positive,
         default=TOTAL_LIMIT_H,
-        help="limit for the whole run from session start; saving finished stages may pass it by an hour",
+        help="limit for the whole run from session start, at most 24; saving finished stages may pass it by an hour",
     )
     p.add_argument(
         "--ignore-switch-off",
