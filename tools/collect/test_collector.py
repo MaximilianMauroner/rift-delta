@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import copy
 import gzip
 import json
 import pathlib
@@ -20,6 +21,86 @@ import sampling  # noqa: E402
 from sampling import FORWARD, RETROSPECTIVE, STRATA, Window  # noqa: E402
 
 HOUR = collector.HOUR_MS
+
+
+class ReferenceStore(collector.StateStore):
+    """Original flat checkpoint algorithm."""
+
+    def write(self, state):
+        meta = dict(state)
+        rows = {}
+        lobby = dict(meta.get("lobbyRanks") or {})
+        if lobby:
+            meta["lobbyRanks"] = lobby
+        for name, field in self.queues.items():
+            items = lobby.pop("waiting", []) if name == "waiting" else meta.pop(name, [])
+            # Monotone positions survive pops from anywhere in the queue.
+            # A normal pop/append never rewrites the remaining player IDs.
+            position = -1
+            for item in items:
+                key = item[field] if field else item[0]
+                if (name, key) in rows:
+                    raise ValueError(f"duplicate entry in {name}")
+                previous = self.previous.get((name, key))
+                position = max(position + 1, previous[0] if previous else 0)
+                rows[name, key] = [position, item]
+        rows.update({("seen", k): v for k, v in meta.pop("historyBackfilledPuuids", {}).items()})
+        rows.update({("meta", k): v for k, v in meta.items()})
+        removed = self.previous.keys() - rows.keys()
+        changed = {k: copy.deepcopy(v) for k, v in rows.items() if k not in self.previous or self.previous[k] != v}
+        if not changed and not removed:
+            return
+        db = self._connect()
+        with db:
+            db.executemany("DELETE FROM checkpoint WHERE section=? AND id=?", removed)
+            db.executemany("INSERT OR REPLACE INTO checkpoint VALUES (?,?,?)",
+                           ((section, key, json.dumps(v, separators=(",", ":"))) for (section, key), v in changed.items()))
+        for key in removed:
+            del self.previous[key]
+        self.previous.update(changed)
+
+
+class Checkpoint(unittest.TestCase):
+    def test_checkpoint_matches_flat_diff(self):
+        with tempfile.TemporaryDirectory() as root:
+            actual = collector.StateStore(pathlib.Path(root) / "actual")
+            reference = ReferenceStore(pathlib.Path(root) / "reference")
+            self.addCleanup(actual.close)
+            self.addCleanup(reference.close)
+            seeds = [{"puuid": str(i), "history": []} for i in range(10)]
+            state = {"seeds": seeds, "lobbyRanks": {"waiting": [["a", 1], ["b", 2]]},
+                     "historyBackfilledPuuids": {"a": 1}, "pending": [{"matchId": "x"}]}
+
+            def compare(duplicate=False):
+                for store in (reference, actual):
+                    if duplicate:
+                        with self.assertRaisesRegex(ValueError, "duplicate entry in seeds"):
+                            store.write(state)
+                    else:
+                        store.write(state)
+                sql = "SELECT * FROM checkpoint ORDER BY 1,2"
+                self.assertEqual(list(reference._connect().execute(sql)), list(actual._connect().execute(sql)))
+
+            compare()
+            actual.close()
+            self.assertEqual(actual.read()["seeds"], seeds)
+            for item in (seeds[0], {"puuid": "0", "history": [1]}, {"puuid": "new"}):
+                seeds[0:0] = [item, item]
+                compare(duplicate=True)
+                del seeds[:2]
+            seeds.append(seeds.pop(0))
+            compare()
+            state["lobbyRanks"]["waiting"].reverse()
+            state["historyBackfilledPuuids"].clear()
+            state.pop("pending")
+            rng = random.Random(42)
+            for i in range(40):
+                seeds.pop(rng.randrange(len(seeds)))
+                seeds.append({"puuid": str(10 + i), "history": []})
+                rng.choice(seeds)["history"].append(i)
+                if i % 5 == 0:
+                    rng.shuffle(seeds)
+                compare()
 
 
 class Allocation(unittest.TestCase):
