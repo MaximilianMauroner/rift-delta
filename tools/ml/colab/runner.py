@@ -45,7 +45,11 @@ Lessons encoded here:
 * Output: the log also goes to `<out>/runner.log`. A run ends the same way if nobody can read its
   output any more, because its log and its commands never depend on it.
 * Switch-off: on a machine that is switched off every night, `~/.config/rift-colab-runner-switch-off`
-  holds the time, such as 02:00 (Europe/Vienna). A run that could last longer is then refused.
+  holds the time, such as 01:15 (Europe/Vienna). A run that could last longer is then refused. Set it
+  45 minutes early: if every stop command hangs, stopping alone takes 30. Without the file, the
+  log warns that nothing is checked.
+* An --attach that is refused, or fails before it starts, leaves the session as it was. The message
+  says so first, and the exit code is 3.
 * --keep-session: the runner stays and holds the session after success or an error, until the limit
   of the whole run or a signal.
 * One run at a time: the runner holds a lock on this machine and refuses to start while the
@@ -536,6 +540,7 @@ class Runner:
         self.empty = set()  # Stages that finished without writing their outputs.
         self.stop_failed = False
         self.step_ends = clock() + GRACE
+        self.warned = False  # That no switch-off time is set.
         self.holding, self.held = 0, None
         names = [s["name"] for s in plan["stages"]]
         wanted = args.stages.split(",") if args.stages else names
@@ -691,6 +696,9 @@ class Runner:
         return self.save_deadline if self.saving else self.deadline
 
     def set_deadline(self, seconds):
+        """Before this, the deadlines are infinite. So it comes before `started`."""
+        if not math.isfinite(seconds):
+            raise StageFailed(f"the limit of the whole run is not a number of seconds: {seconds}")
         self.deadline = self.clock() + seconds
         self.save_deadline = max(self.clock(), self.deadline) + SAVE_LIMIT
 
@@ -807,26 +815,46 @@ class Runner:
             at = path.read_text().strip()
             left = until_switch_off(at, self.wall())
         except FileNotFoundError:
-            return  # This machine stays on.
+            if not self.warned:
+                self.warned = True
+                log(
+                    f"WARNING: no switch-off time is set in {path}. If this machine switches off "
+                    "during the run, nothing stops the session"
+                )
+            return
         except (OSError, ValueError, KeyError) as error:
             raise StageFailed(
-                f"{path} must hold the time at which this machine switches off, such as 02:00: {error}"
+                f"{path} must hold the time at which this machine switches off, such as 01:15: {error}"
             ) from None
         if self.args.total_limit_h * HOUR - ran + SAVE_LIMIT <= left:
             return
         longest = math.floor((left - SAVE_LIMIT + ran) / HOUR * 10) / 10
         fits = longest > 0 and longest * HOUR > ran
-        advice = (
-            f"The longest that fits now is --total-limit-h {longest:.1f}"
-            if fits
-            else "Now no limit fits; wait until the machine is back on"
-        )
-        still = f" {self.session} stays open and billing." if self.args.attach else ""
+        if self.args.attach:
+            advice = f"To go on, use --attach --total-limit-h {longest:.1f}. " if fits else ""
+            advice += (
+                "To save what is finished and then stop it, use "
+                "--attach --ignore-switch-off --total-limit-h 0.01"
+            )
+        else:
+            advice = (
+                f"The longest that fits now is --total-limit-h {longest:.1f}"
+                if fits
+                else "Now no limit fits"
+            ) + ". --ignore-switch-off starts anyway"
         raise StageFailed(
             f"this machine switches off at {at} Vienna time, in {left / HOUR:.1f} hours, and could not "
             f"stop the session after that. A limit of {self.args.total_limit_h:g} hours plus "
-            f"{SAVE_LIMIT / HOUR:g} for saving results goes past it. {advice}. --ignore-switch-off "
-            f"starts anyway.{still}"
+            f"{SAVE_LIMIT / HOUR:g} for saving results goes past it. {advice}"
+        )
+
+    def left_open(self):
+        """What to say first when an --attach ends before it took over the session."""
+        if self.started or self.dry or not self.args.attach:
+            return ""
+        return (
+            f"still open and costs money: {self.session}. Stop it now with "
+            f"`{self.stop_command(self.session)}`; results that are not saved are lost. Reason: "
         )
 
     def start_session(self):
@@ -844,8 +872,8 @@ class Runner:
             log(f"attaching to existing session {self.session}")
             if ran is None:
                 log("no record of when this session started; its whole-run limit starts now")
-            self.started = True
             self.set_deadline(total - (ran or 0))
+            self.started = True
             return
         extra = ["--high-mem"] if self.args.high_mem else []
         gpu = [] if self.args.gpu == "none" else ["--gpu", self.args.gpu]
@@ -872,8 +900,8 @@ class Runner:
         self.check_switch_off()
         # A signal has to wait for `colab new`. Cut short, it could leave a session nobody knows.
         with self.hold_signals():
-            self.started = True
             self.set_deadline(total)
+            self.started = True
             self.session_path.write_text(
                 json.dumps({"name": self.session, "endpoint": None, "started": self.wall()}) + "\n"
             )
@@ -883,8 +911,12 @@ class Runner:
             self.endpoint = {name: endpoint for endpoint, name in live.items()}.get(self.session)
             saved = json.loads(self.session_path.read_text())
             self.session_path.write_text(json.dumps(saved | {"endpoint": self.endpoint}) + "\n")
-        if self.nameless(live):
-            raise StageFailed(f"`colab new` reported success, but {self.session} is not listed")
+        unknown = self.nameless(live)
+        if unknown:
+            raise StageFailed(
+                f"`colab new` reported success, but {self.session} is not listed. It may be the one "
+                f"without a name: `{'; '.join(map(self.stop_command, unknown))}`"
+            )
 
     def nameless(self, live):
         """New sessions without a name, while the one of this run was never listed by its name. One
@@ -1430,7 +1462,7 @@ class Runner:
         except LimitReached:
             raise
         except StageFailed as error:
-            if self.args.keep_session and self.created and not self.dry:
+            if self.args.keep_session and self.created and self.started and not self.dry:
                 log(f"failed: {error}")
                 self.hold()
             raise
@@ -1440,16 +1472,19 @@ class Runner:
 
     def hold(self):
         """--keep-session: stay with the session, so that its limit still applies."""
+        ends = self.deadline
+        if ends is None or not math.isfinite(ends):
+            raise StageFailed(f"--keep-session: {self.session} has no limit, so it is not held")
         if self.in_use:
             self.save_the_rest()
             self.saving = False
-        left = max(0, self.deadline - self.clock())
+        left = max(0, ends - self.clock())
         log(
             f"--keep-session: {self.session} stays open and billing for up to {left / HOUR:.1f} more "
             "hours. End it earlier with Ctrl-C"
         )
-        while self.clock() < self.deadline:
-            self.nap(min(self.args.poll_s, self.deadline - self.clock()))
+        while self.clock() < ends:
+            self.nap(min(self.args.poll_s, ends - self.clock()))
         log("--keep-session: the whole run reached its limit")
 
     def run_stages(self):
@@ -1500,7 +1535,7 @@ def load_plan(path):
 
 def positive(text):
     value = float(text)
-    if not (math.isfinite(value) and value > 0):
+    if not (math.isfinite(value * HOUR) and value > 0):
         raise argparse.ArgumentTypeError("must be a positive number")
     return value
 
@@ -1587,17 +1622,17 @@ def execute(runner):
     try:
         code = runner.run()
     except Interrupted as error:
-        log(f"aborted: {error}")
+        log(f"aborted: {runner.left_open()}{error}")
         code = 128 + error.signum
     except (StageFailed, subprocess.SubprocessError, OSError) as error:
-        log(f"failed: {error}")
+        log(f"failed: {runner.left_open()}{error}")
         code = 1
     except Exception:  # A mistake in here must not hide that a session may still be open.
-        log("failed: " + traceback.format_exc())
+        log(f"failed: {runner.left_open()}{traceback.format_exc()}")
         code = 1
     finally:
         OUTPUT.close_copy()
-    return 3 if runner.stop_failed else code
+    return 3 if runner.stop_failed or runner.left_open() else code
 
 
 if __name__ == "__main__":

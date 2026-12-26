@@ -791,6 +791,7 @@ def test_how_a_session_ends(tmp_path, capfd, launch, copy, vm, expected):
     if launch == "lost" and copy == "verified":
         save()  # Downloaded after it finished.
     now = answers.get(vm)
+    capfd.readouterr()  # Only what the end of the session says counts.
     began = runner.clock()
     runner.stop_session()
     err = capfd.readouterr().err
@@ -1626,9 +1627,13 @@ def test_a_healthy_stage_survives_a_long_silence(env, drive):
 
 @pytest.mark.parametrize("poll_s", ["60", "600"])
 def test_silence_ends_the_run_after_half_an_hour(env, drive, poll_s):
+    began = drive.time.now()
     code, err = drive("--poll-s", poll_s, script=[{"match": POLL, "exit": 1, "times": 9999}])
     assert code == 1 and "lost contact: no answer for" in err and live(env) == {}, err
-    assert 1800 <= drive.time.slept < 3300  # Not another 30 minutes for the closing.
+    # The runner's own clock, because the real seconds of its calls count as silence too. The sleeps
+    # alone add up to a little less than 30 minutes, the more so on a busy machine.
+    assert drive.time.now() - began >= 1800
+    assert drive.time.slept < 3300  # Not another 30 minutes for the closing.
 
 
 def test_silence_is_counted_from_the_last_answer(env, drive):
@@ -1838,13 +1843,14 @@ def test_a_signal_ends_a_kept_session_while_it_saves(env, drive):
 @pytest.mark.parametrize("silent", [False, True])
 def test_no_wait_goes_past_a_limit(env, drive, option, silent):
     script = [{"match": "echo RUNNING", "exit": 1, "times": 99}] if silent else []
+    began = drive.time.now()
     code, err = drive(
         option, "0.2", "--poll-s", "3000", stages=[stage("c1", "exec sleep 600")], script=script
     )
     assert code == 1 and "limit" in err and live(env) == {}, err
-    spent = drive.time.slept  # A little less than the limit, because real time passes too.
+    assert drive.time.now() - began >= 720  # Its own clock: real time counts too.
     # A silent VM is asked for another 30 minutes in all before the session ends.
-    assert 700 <= spent < (1900 if silent else 760)
+    assert drive.time.slept < (1900 if silent else 760)
 
 
 @pytest.mark.parametrize("option", ["--poll-s", "--poll-timeout", "--heartbeat-s", "--heartbeat-timeout"])
@@ -1973,6 +1979,108 @@ def test_attaching_counts_the_time_the_session_already_ran(env, drive):
         json.dumps({"name": "test-session", "endpoint": "m-1", "started": at(now) - 3 * 3600})
     )
     code, err = drive("--attach", "--total-limit-h", "9.5", live=OPEN, prepare=clock_at(now))
-    assert code == 1 and "--total-limit-h 9.0" in err and stops(env) == [], err
-    assert "test-session stays open" in err  # Refusing must not pass for stopping.
+    assert code == 3 and "--attach --total-limit-h 9.0" in err and stops(env) == [], err
     assert drive("--attach", live=OPEN, prepare=clock_at(now))[0] == 0  # 8 h, of which 5 are left.
+
+
+def never_for_long(drive):
+    """Ends a test that would otherwise hold a session for ever."""
+
+    def check():
+        assert drive.time.slept < 900, "still holding"
+
+    drive.time.on_sleep = check
+
+
+@pytest.mark.parametrize("extra", [(), ("--keep-session",)])
+@pytest.mark.parametrize(
+    ("file", "now"),
+    [
+        ("01:15", "2026-12-26T18:00+00:00"),  # A shorter limit fits.
+        ("01:15", "2026-12-26T23:30+00:00"),  # None fits.
+        ("soon", "2026-12-26T18:00+00:00"),
+    ],
+)
+def test_a_refused_attach_says_first_that_the_session_costs_money(env, drive, extra, file, now):
+    never_for_long(drive)
+    switch_off(env, file)
+    code, err = drive("--attach", *extra, live=OPEN, prepare=clock_at(now))
+    assert code == 3 and drive.time.slept == 0 and calls(env) == [], err[-600:]
+    assert "] failed: still open and costs money: " in err and "`colab stop -s test-session`" in err
+    assert "back on" not in err and "--keep-session:" not in err
+
+
+def test_any_attach_that_fails_before_it_starts_says_so(env, drive):
+    (env["tmp"] / "out").write_text("a file where the folder should be")
+    code, err = drive("--attach", live=OPEN)
+    assert code == 3 and "failed: still open and costs money: " in err and live(env) == OPEN
+
+
+def test_the_advice_to_save_and_stop_late_at_night_works(env, drive):
+    assert drive(stages=[stage("c1")])[0] == 0
+    shutil.rmtree(env["tmp"] / "out")
+    switch_off(env, "01:15")
+    late = clock_at("2026-12-26T23:30+00:00")
+    stages = [stage("c1"), stage("c2")]
+    code, err = drive("--attach", live=OPEN, stages=stages, prepare=late)
+    advice = "--attach --ignore-switch-off --total-limit-h 0.01"
+    assert code == 3 and advice in err
+    code, err = drive(*advice.split(), live=OPEN, stages=stages, prepare=late)
+    assert code == 1 and live(env) == {} and (env["tmp"] / "out/c1.tar.gz").exists(), err
+
+
+@pytest.mark.parametrize("deadline", [float("inf"), float("nan"), None])
+def test_a_session_is_never_held_without_a_limit(env, drive, deadline):
+    never_for_long(drive)
+
+    def prepare(module, runner):
+        real = runner.hold
+
+        def hold():
+            runner.deadline = deadline
+            real()
+
+        runner.hold = hold
+
+    code, err = drive("--keep-session", prepare=prepare)
+    assert code == 1 and "has no limit" in err and drive.time.slept < 600 and live(env) == {}, err[-600:]
+
+
+@pytest.mark.parametrize("seconds", [float("inf"), float("nan"), float("-inf")])
+def test_a_limit_must_be_a_real_number_of_seconds(tmp_path, seconds):
+    module = load_runner()
+    runner = module.Runner(module.parse(["--out", str(tmp_path)]), module.load_plan(None))
+    with pytest.raises(module.StageFailed, match="limit"):
+        runner.set_deadline(seconds)
+    with pytest.raises(SystemExit):
+        module.parse(["--out", "o", "--total-limit-h", "1e306"])  # Infinite once it is in seconds.
+
+
+@pytest.mark.parametrize("extra", [(), ("--attach",)])
+def test_the_limit_is_set_before_the_session_counts_as_started(env, drive, extra):
+    seen = []
+
+    def prepare(module, runner):
+        real = runner.set_deadline
+        runner.set_deadline = lambda seconds: (seen.append(runner.started), real(seconds))
+
+    drive(*extra, live=OPEN if extra else None, prepare=prepare)
+    assert seen == [False]
+
+
+def test_a_missing_switch_off_time_is_mentioned_once(env, drive):
+    said = "no switch-off time is set"
+    assert drive()[1].count(said) == 1
+    assert drive("--attach", live=OPEN)[1].count(said) == 1
+    assert said not in drive("--ignore-switch-off")[1]
+    switch_off(env)
+    assert said not in drive("--total-limit-h", "0.5")[1]
+
+
+def test_a_nameless_session_shows_its_stop_command_before_it_is_held(env, drive):
+    code, err = drive(
+        "--keep-session", "--total-limit-h", "0.2", "--poll-s", "60",
+        script=[{"match": "new -s", "adds": "m-lost", "exit": 0}],
+    )
+    assert code == 3, err
+    assert "colab stop -s m-lost" in err[: err.index("--keep-session:")]
