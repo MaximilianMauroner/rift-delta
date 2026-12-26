@@ -140,11 +140,13 @@ impl App {
                 handles.push((
                     slot,
                     scope.spawn(move || -> Result<LoadedSlot> {
-                        let manifest = manifest::verify(&dir, Some(slot))?;
+                        let stamp = manifest::signature(&dir)?;
+                        let target = dir.canonicalize()?;
+                        let manifest = manifest::verify(&target, Some(slot))?;
                         let files = manifest["sha256"].as_object().cloned().unwrap_or_default();
-                        let model = load_slot(&dir, slot, &files)?;
+                        let model = load_slot(&target, slot, &files)?;
                         let mut loaded_replays = None;
-                        let replay_path = dir.join("replays.json");
+                        let replay_path = target.join("replays.json");
                         if slot == "c5_ratings" && replay_path.exists() {
                             let data: Value = serde_json::from_slice(&std::fs::read(&replay_path)?)
                                 .context("replays.json")?;
@@ -153,7 +155,11 @@ impl App {
                                 _ => bail!("Invalid replay data"),
                             }
                         }
-                        let stamp = manifest::signature(&dir).unwrap_or_default();
+                        ensure!(
+                            stamp == manifest::signature(&target)?
+                                && stamp == manifest::signature(&dir)?,
+                            "checkpoint changed during startup"
+                        );
                         Ok((model, manifest, loaded_replays, stamp))
                     }),
                 ));
@@ -299,6 +305,7 @@ impl App {
                 && !self.root.join("c5_ratings/replays.json").try_exists()?,
             "cannot reuse predictions with a different review generation"
         );
+        ensure!(self.review_graph_ready(), "missing C2 branches graph");
         self.catalog.seal()?;
         ensure!(self.ready().0, "missing model slots or catalog");
         let entities = self.entities()?;
@@ -425,6 +432,10 @@ impl App {
         json!({"slots": slots})
     }
 
+    fn review_graph_ready(&self) -> bool {
+        matches!(self.loaded("c2_world"), Some(Model::World(runtime)) if runtime.branches.is_some())
+    }
+
     /// Readiness: every slot a route requires is mounted and verified, and every catalog patch
     /// loads. Unlike `health`, this fails closed so a load balancer never routes to a partial
     /// server.
@@ -443,6 +454,7 @@ impl App {
             }
             Ok(patches)
         });
+        let graph_ready = self.review_graph_ready();
         let ok = missing.is_empty()
             && catalog.is_ok()
             && self
@@ -450,9 +462,10 @@ impl App {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .is_none_or(|index| index.intact());
+                .is_none_or(|index| graph_ready && index.intact());
         let body = json!({
             "ready": ok,
+            "reviewGraphReady": graph_ready,
             "missingSlots": missing,
             "catalogPatches": catalog.as_ref().map(|p| json!(p)).unwrap_or(json!([])),
             "catalogReady": catalog.is_ok(),

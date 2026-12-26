@@ -279,9 +279,9 @@ def enrich(games, rounds, schedules, calendar):
         lg = g["league"]
         teams = g["teamname"][-2:]
         while pending and pending[0][0] < start:
-            stamp, team, league, won = heappop(pending)
+            stamp, team, league, won, year = heappop(pending)
             if league == "WLDs":
-                swiss[team][1 - won] += 1
+                swiss[year, team][1 - won] += 1
             else:
                 homes[team] = (stamp, league)
         match_key = key(g["date"], teams)
@@ -307,7 +307,7 @@ def enrich(games, rounds, schedules, calendar):
                 g["playoffs"],
                 explicit,
                 stage=stage,
-                swiss_record=swiss[teams[0]] if lg == "WLDs" and "Main Event_Round" in stage else None,
+                swiss_record=swiss[g["year"], teams[0]] if lg == "WLDs" and "Main Event_Round" in stage else None,
             )
             series[sid] = {
                 "series_id": sid,
@@ -349,7 +349,7 @@ def enrich(games, rounds, schedules, calendar):
             # Only rounds one and two determine advancement stakes in round three.
             early_swiss = lg == "WLDs" and s["stage"].endswith(("Main Event_Round 1", "Main Event_Round 2"))
             if lg not in COMPETITION_ONLY_LEAGUES or early_swiss:
-                heappush(pending, (end, team, lg, won))
+                heappush(pending, (end, team, lg, won, g["year"]))
     return extra, list(series.values())
 
 

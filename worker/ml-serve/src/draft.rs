@@ -1600,13 +1600,24 @@ pub fn route(app: &App, body: &serde_json::Value) -> ApiResult<serde_json::Value
             Ok(out)
         };
         let enemy = if side == "blue" { "red" } else { "blue" };
-        let loadout = json!({
+        let mut loadout = json!({
             "patch": py::item(body, "patch")?,
             "role": py::item(body, "userRole")?,
             "champion": champion,
             "allyTeam": picks(&side)?,
             "enemyTeam": picks(enemy)?,
         });
+        let opponents: Vec<_> = py::array(py::item(body, enemy)?)?
+            .iter()
+            .filter(|pick| {
+                pick.get("roleOverride") == body.get("userRole")
+                    && !pick.get("hover").is_some_and(py::truthy)
+            })
+            .filter_map(|pick| pick.get("championId").filter(|id| py::truthy(id)))
+            .collect();
+        if let [opponent] = opponents.as_slice() {
+            loadout["laneOpponent"] = (*opponent).clone();
+        }
         let plan = post_lock(&champion, || crate::routes::builds(app, &loadout));
         result.insert("postLock".into(), plan.unwrap_or(serde_json::Value::Null));
     }

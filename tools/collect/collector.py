@@ -45,7 +45,7 @@ except ImportError:
 
 import refresh
 import sampling  # noqa: E402
-from lobby_ranks import LobbyRanks  # noqa: E402
+from lobby_ranks import LobbyRanks, RequestLimitReached  # noqa: E402
 from sampling import STRATA, STRATA_BY_KEY, Stratum, Window  # noqa: E402
 
 MATCH_SCHEMA = "riot-match-timeline-v1"
@@ -61,6 +61,8 @@ DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
 # 100 per 120 s key limit for the league pages the main loop fetches on the same host.
 LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
+# Longest wait taken from a provider. Longer ones are errors that would stop a host for good.
+MAX_RETRY_AFTER_SEC = 86_400.0
 FORBIDDEN_STREAK_LIMIT = 3
 # Riot's regional hosts can take minutes to accept a newly issued key. Retry HTTP 401 for this long after startup.
 KEY_ROLLOUT_GRACE_SEC = 300.0
@@ -82,6 +84,19 @@ class RiotHTTPError(Exception):
         detail = body.decode("utf-8", "replace").strip()[:200]
         super().__init__(f"HTTP {status} for {redact_url(url)}" + (f": {detail}" if detail else ""))
         self.status = status
+
+
+class RetryExhausted(RiotHTTPError):
+    """Retryable resource failure after the immediate attempts ran out."""
+
+    def defer(self, queue: list[dict[str, Any]], index: int) -> None:
+        # Immediate retries may outlast another item's delay. Rotate failures
+        # behind ready discoveries and back off repeated outages up to one hour.
+        item = queue.pop(index)
+        delay = min(3_600_000, 2 * item.get("retryDelayMs", 30_000))
+        item["retryDelayMs"] = delay
+        item["retryAtMs"] = int(time.time() * 1000) + delay
+        queue.append(item)
 
 
 def redact_url(url: str) -> str:
@@ -256,8 +271,8 @@ def retry_delay(status: int, retry_after: str | None, attempt: int) -> float | N
             seconds = float(retry_after) if retry_after is not None else None
         except ValueError:
             seconds = None
-        if seconds is not None and seconds >= 0:
-            return seconds + 0.25
+        if seconds is not None and 0 <= seconds < float("inf"):
+            return min(seconds, MAX_RETRY_AFTER_SEC) + 0.25
         return min(60.0, 2.0 * 2**attempt)
     if status == 0 or status >= 500:
         return min(60.0, 1.5 * 2**attempt)
@@ -364,10 +379,12 @@ class RiotClient:
         self.host_limits: dict[str, tuple[tuple[int, float], ...]] = {}
         self.history: dict[str, collections.deque[float]] = collections.defaultdict(collections.deque)
         self.blocked_until: dict[str, float] = {}
+        self.retry_after: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
         self.forbidden: set[str] = set()
         self.metrics: refresh.Metrics | None = None
+        self.reserve_request: Callable[[], None] | None = None
         self.on_quota_wait: Callable[[], None] | None = None
 
     def _observe(self, host: str, headers: dict[str, str]) -> None:
@@ -427,6 +444,8 @@ class RiotClient:
                 history.popleft()
             wait = max(limiter_wait(history, now, limits), self.blocked_until.get(host, 0.0) - now)
             if wait <= 0:
+                if self.reserve_request:
+                    self.reserve_request()
                 history.append(now)
                 self.requests[host] += 1
                 return
@@ -444,10 +463,24 @@ class RiotClient:
                 pace["times"] = [t for t in pace["times"] if now - t < longest]
                 wait = max(limiter_wait(pace["times"], now, limits), pace["blockedUntil"] - now)
                 if wait <= 0:
+                    if self.reserve_request:
+                        self.reserve_request()
                     pace["times"].append(now)
                     self.requests[host] += 1
                     return
             self._wait_for_quota(wait)
+
+    def restore_retry_after(self, state: dict[str, Any]) -> None:
+        # Monotonic clocks do not survive a reboot. Only store epoch deadlines.
+        self.retry_after = state.setdefault("retryAfterByHost", {})
+        now = time.time()
+        for host, deadline in self.retry_after.copy().items():
+            # An infinite deadline was saved as null. A clock set back makes a normal one far away.
+            if not isinstance(deadline, (int, float)) or not now < deadline < float("inf"):
+                del self.retry_after[host]
+                continue
+            self.retry_after[host] = min(deadline, now + MAX_RETRY_AFTER_SEC)
+            self._block(host, self.retry_after[host] - now)
 
     def _block(self, host: str, delay: float) -> None:
         until = self.clock() + delay
@@ -515,11 +548,12 @@ class RiotClient:
                 self.metrics.count(f"retries.http{status}")
             if status == 429:
                 self.rate_limited[host] += 1
+                self.retry_after[host] = max(self.retry_after.get(host, 0), time.time() + delay)
                 self._block(host, delay)
             else:
                 with refresh.timed(self.metrics, "requests.backoff"):
                     self.sleep(delay)
-        raise RiotHTTPError(status, url)
+        raise RetryExhausted(status, url)
 
 
 # ---------------------------------------------------------------- archive storage
@@ -611,6 +645,7 @@ class Archive:
         self.state_path = self.root / "state.json"
         self.transfer_files: list[pathlib.Path] | None = None
         self.store = StateStore(self.root / "state.sqlite3")
+        self.intent_path = self.root / "archive-intent.json"
         self.seen_path = self.root / "seen_matches.txt"
         for path in (self.matches, self.polls, self.static, self.samples):
             path.mkdir(parents=True, exist_ok=True)
@@ -675,10 +710,33 @@ class Archive:
             handle.write(match_id + "\n")
         self.local_bytes += len(data)
 
+    def sample_path(self, row: dict[str, Any]) -> pathlib.Path:
+        day = row.get("archivedAt", utc_iso())[:10].replace("-", "")
+        return self.samples / f"samples-{self.config.platform}-{day}.jsonl"
+
+    def begin_archive(self, sample: dict[str, Any], data: bytes, progress: dict[str, Any]) -> None:
+        # The default collector has a single synchronous writer. Record both
+        # append positions so a restart can complete even a partial line.
+        path = self.sample_path(sample)
+        intent = dict(sample=sample, sha256=hashlib.sha256(data).hexdigest(), progress=progress,
+                      seenOffset=self.seen_path.stat().st_size if self.seen_path.exists() else 0,
+                      sampleOffset=path.stat().st_size if path.exists() else 0)
+        atomic_write_bytes(self.intent_path, encoded_json(intent))
+
+    @staticmethod
+    def complete_line(path: pathlib.Path, offset: int, line: bytes) -> None:
+        with path.open("a+b") as handle:
+            if handle.tell() < offset:
+                raise ValueError("Archive index shortened since intent")
+            handle.seek(offset)
+            tail = handle.read(len(line) + 1)
+            if not line.startswith(tail):
+                raise ValueError("Archive index disagrees with intent")
+            handle.write(line[len(tail):])
+
     def append_sample(self, row: dict[str, Any]) -> None:
-        day = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
         line = refresh.sample_line(row)
-        with (self.samples / f"samples-{self.config.platform}-{day}.jsonl").open("ab") as handle:
+        with self.sample_path(row).open("ab") as handle:
             handle.write(line)
         self.local_bytes += len(line)
 
@@ -929,9 +987,12 @@ def scan_pending(
         sampling.HISTORY_BACKFILL: 0,
         sampling.RETROSPECTIVE: 0,
     }
+    now_ms = int(time.time() * 1000)
     for index, item in enumerate(pending):
         regime = item_regime(item)
         counts[regime] += 1
+        if item.get("retryAtMs", 0) > now_ms:
+            continue
         stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
         key = (int(strata[stratum]["archived"].get(regime, 0)), index)
         cur = best[regime]
@@ -970,6 +1031,7 @@ class Collector:
         self.client = client
         self.archive = archive
         self.state = state
+        self.client.restore_retry_after(state)
         # The checkpoint list stays in enrollment order. Stable sequence numbers
         # break ties exactly like list indices, even after earlier seeds retire.
         self.seed_order = list(range(len(state["seeds"])))
@@ -1002,8 +1064,19 @@ class Collector:
         }
         # load_seen can repair the index. Take both writer locks first.
         try:
+            intent = self._repair_archive() if archive.intent_path.exists() else None
             self.known = archive.load_seen(self.review)
             self.state["matchesArchived"] = len(self.known)
+            if intent:
+                sample, progress, raw = intent
+                self._restore_progress(sample, progress, raw)
+                if raw is None:
+                    self._restore_discovery(sample)
+                else:
+                    self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] != sample["matchId"]]
+                    self.pending_by_id.pop(sample["matchId"], None)
+                    self.save(force=True)
+                archive.intent_path.unlink()
             if self.review:
                 self.review.recover(self.archive.append_sample, self._restore_discovery, self.known, self._restore_progress)
                 self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] not in self.known]
@@ -1014,6 +1087,17 @@ class Collector:
             if self.review:
                 self.review.close()
             raise
+
+        # Initialize after recovery, which may restore later request counters.
+        self.request_lock = threading.Lock()
+        self.requests_left = config.max_requests - self.requests_total()
+        self.client.reserve_request = self._reserve_request if config.max_requests else None
+
+    def _reserve_request(self) -> None:
+        with self.request_lock:
+            if self.requests_left <= 0:
+                raise RequestLimitReached()
+            self.requests_left -= 1
 
     def _pending_index(self) -> dict[str, dict[str, Any]]:
         pending = self.state["pending"]
@@ -1032,6 +1116,22 @@ class Collector:
                     totals.update(getattr(client, attr).copy())
             progress[key] = dict(totals)
         return progress
+
+    def _repair_archive(self):
+        archive = self.archive
+        intent = json.loads(archive.intent_path.read_bytes())
+        sample = intent["sample"]
+        mid = sample["matchId"]
+        path = archive.matches / f"{mid}.json.gz"
+        if not path.exists():
+            return sample, intent["progress"], None
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != intent["sha256"]:
+            raise ValueError("Archive digest disagrees with intent")
+        raw, _ = refresh.checked_envelope(mid, data, sample)
+        archive.complete_line(archive.seen_path, intent["seenOffset"], (mid + "\n").encode())
+        archive.complete_line(archive.sample_path(sample), intent["sampleOffset"], refresh.sample_line(sample))
+        return sample, intent["progress"], raw
 
     def _restore_progress(self, sample: dict[str, Any], progress: dict[str, Any], raw: bytes | None) -> None:
         # Recovery checks the journal digest and the envelope identity before
@@ -1095,8 +1195,10 @@ class Collector:
         if self.lobby is None:
             return
         self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS, key_grace=KEY_ROLLOUT_GRACE_SEC)
+        self.rank_client.restore_retry_after(self.state)
         self.rank_client.metrics = self.client.metrics
-        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
+        self.rank_client.reserve_request = self.client.reserve_request
+        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: not self.budget_left())
 
     # -- bookkeeping
 
@@ -1125,14 +1227,16 @@ class Collector:
         self.last_save = now
 
     def requests_total(self) -> int:
-        return sum(int(v) for v in self.state.get("requestsByHost", {}).values()) + sum(self.client.requests.values())
+        return sum(int(v) for v in self.state.get("requestsByHost", {}).values()) + sum(
+            sum(client.requests.values()) for client in (self.client, self.rank_client) if client is not None
+        )
 
     def budget_left(self) -> bool:
         if STOP_REQUESTED:
             return False
         if self.config.max_matches and self.archived_this_run >= self.config.max_matches:
             return False
-        return not (self.config.max_requests and self.requests_total() >= self.config.max_requests)
+        return not (self.config.max_requests and self.requests_left <= 0)
 
     def finish_offload(self, wait: bool = True) -> None:
         if self.worker is None or (not wait and self.worker.is_alive()):
@@ -1359,16 +1463,22 @@ class Collector:
         queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
         if not queue:
             return False
-        entry = queue[0]
         started = int(time.time() * 1000)
+        index = next((i for i, player in enumerate(queue) if player.get("retryAtMs", 0) <= started), None)
+        if index is None:
+            return False
+        entry = queue[index]
         window = sampling.history_backfill_window(int(entry["anchorMs"]), self.config.history_backfill_window_ms)
 
         def finish() -> None:
-            queue.pop(0)
+            queue.pop(index)
             self.state.setdefault("historyBackfilledPuuids", {})[entry["puuid"]] = started
 
         try:
             self.poll_seed(entry, window, self.config.history_backfill_per_player)
+        except RetryExhausted as err:
+            err.defer(queue, index)
+            raise
         except RiotHTTPError:
             # Drop a terminal resource error. A stop or expired key instead
             # leaves the player at the front for the next run.
@@ -1432,8 +1542,11 @@ class Collector:
         try:
             match = self.client.get(base)
             timeline = self.client.get(f"{base}/timeline") if match is not None else None
+        except RetryExhausted as err:
+            err.defer(pending, index)
+            raise
         except RiotHTTPError:
-            # The client has exhausted its retries or rejected this resource.
+            # The client rejected this resource.
             # The outer loop records the error and moves to the next game.
             # Stops and key expiry keep the item in place for a later run.
             pending.pop(index)
@@ -1475,17 +1588,22 @@ class Collector:
             **primary, "alsoDiscoveredBy": others,
         }
         with refresh.timed(metrics, "localWrite.archive"):
+            progress = self._archive_progress(sample)
             if self.review:
-                progress = self._archive_progress(sample)
                 archive_sha = self.review.outbox.intent(sample, data, progress)
+            else:
+                self.archive.begin_archive(sample, data, progress)
             self.archive.write_match(match_id, data, self.offload)
             if self.lobby is not None:
                 self.lobby.on_match(match[0])
-            started = sample["archivedAt"]
-            sample["archivedAt"] = utc_iso()
-            if self.review and sample["archivedAt"] != started:
-                self.review.outbox.stamp_intent(sample, progress)
+            if self.review:
+                started = sample["archivedAt"]
+                sample["archivedAt"] = utc_iso()
+                if sample["archivedAt"] != started:
+                    self.review.outbox.stamp_intent(sample, progress)
             self.archive.append_sample(sample)
+            if not self.review:
+                self.archive.intent_path.unlink()
         pending.pop(index)
         self.pending_by_id.pop(match_id, None)
         self.known.add(match_id)
@@ -1551,6 +1669,8 @@ class Collector:
             self._review_tick()
             try:
                 worked = self.step()
+            except RequestLimitReached:
+                break
             except RiotHTTPError as err:
                 bump(self.state["errors"], f"http_{err.status}")
                 print(f"[WARN] {err}", file=sys.stderr, flush=True)
