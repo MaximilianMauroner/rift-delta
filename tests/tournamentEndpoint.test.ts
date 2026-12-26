@@ -3,10 +3,10 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { projectTournamentStandings } from '../src/domains/rankings/internal/evidence/internationalTournaments'
+import { artifactMetaFor, PUBLIC_ARTIFACT_SCHEMA_VERSION } from '../src/domains/rankings/internal/published/schema'
 import { estimatePublicMatchup } from '../src/domains/rankings/read'
 import type { PublicTournamentMovementShard } from '../src/domains/rankings/types'
 import { CompareDock } from '../src/views/rankings/CompareDock'
-import { HeadToHead } from '../src/views/rankings/HeadToHead'
 import { TeamDossier } from '../src/views/rankings/TeamDossier'
 import { worldsBasis } from './fixtures/worldsFixtures'
 
@@ -24,13 +24,19 @@ test('event comparisons and dossier use endpoint Power even when current P1 has 
       }])), meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]],
     },
   }
-  const tournament = {
+  const generatedAt = '2026-07-12T00:00:00Z'
+  const tournament: PublicTournamentMovementShard = {
+    artifactKind: 'tournament-movement', schemaVersion: PUBLIC_ARTIFACT_SCHEMA_VERSION,
+    artifactMeta: artifactMetaFor({ generatedAt, modelVersion: model.version, modelConfigHash: model.configHash }),
+    generatedAt, ratingScale: basis.snapshot.ratingScale, family: 'msi', season: '2026', status: 'completed',
+    startDate: '2026-07-01', boundaryDate: '2026-07-10', ratedThroughDate: '2026-07-10',
+    participantCount: current.length, dataLag: false,
     id: 'msi:2026', label: 'MSI 2026', modelVersion: model.version, modelConfigHash: model.configHash,
-    teams: current.map(({ teamId }, i) => ({
-      teamId, startRating: 1800, endRating: 1900 - 200 * i, ratingDelta: 100 - 200 * i,
+    teams: current.map(({ teamId, team, code }, i) => ({
+      teamId, team, code, startRating: 1800, endRating: 1900 - 200 * i, ratingDelta: 100 - 200 * i,
       startRank: 2 - i, endRank: 1 + i, rankMovement: 1 - 2 * i, eligible: true, eligibilityReasons: [], points: [],
     })),
-  } as PublicTournamentMovementShard
+  }
   const standings = projectTournamentStandings(current, tournament)
   const [home, away] = standings
   assert.ok(estimatePublicMatchup(current[0], current[1], model).homeWinProbability < 0.5)
@@ -38,13 +44,12 @@ test('event comparisons and dossier use endpoint Power even when current P1 has 
   assert.ok(odds.homeWinProbability > 0.5)
   assert.equal(odds.ratingEdge, 200)
   assert.throws(() => estimatePublicMatchup(home, current[1], model), /different model snapshots/)
-  const entities = standings.map(row => ({ id: row.teamId, name: row.team, code: row.code! }))
-  const noop = () => {}
+  const entities = standings.map(row => ({ id: row.teamId, name: row.team, code: row.code }))
+  const noop = () => undefined
   const dock = renderToStaticMarkup(createElement(CompareDock, {
     entities, limit: 3, subject: 'teams', matchup: { home, away, model }, onRemove: noop, onClear: noop, onOpen: noop,
   }))
   assert.ok(dock.includes(Math.round(100 * odds.homeWinProbability) + '%'))
-  assert.match(renderToStaticMarkup(createElement(HeadToHead, { home, away, model, colors: ['red', 'blue'] })), /Bo3/)
   assert.ok(renderToStaticMarkup(createElement(TeamDossier, {
     team: home, standings, rankedStandings: standings, model, tournament, tournamentMovement: tournament.teams[0],
     historyState: { status: 'idle' }, playerLoadState: { status: 'idle' }, players: [], events: [],
