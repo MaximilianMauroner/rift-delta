@@ -361,6 +361,13 @@ class _ScoredLogits:
         )
 
 
+def _store_packed_ids(dest, values, kind):
+    # Check before narrowing: NumPy can wrap oversized float IDs into negative indices.
+    if not ((values >= 0) & (values <= np.iinfo(np.int16).max) & (values == np.trunc(values))).all():
+        raise ValueError(f"packed {kind} ID must be an integer in 0..32767")
+    dest[:] = values
+
+
 class _PackedGames:
     """Compact length-sorted tensor store that deduplicates static and team-level columns.
 
@@ -421,12 +428,12 @@ class _PackedGames:
             buf = np.concatenate([g.x for g in sub], axis=0)
             local_offs = c_offs - r0
             first = buf[local_offs]
-            champ[g0:g1] = first[:, :, 2]
+            _store_packed_ids(champ[g0:g1], first[:, :, 2], "champion")
             static_cont[g0:g1, :, :_N_ROLES] = first[:, :, _ROLE_START:_ROLE_STOP]
             static_cont[g0:g1, :, _N_ROLES:] = first[:, :, HISTORY:]
             if full_votes is not None:
                 full_votes[g0:g1] = first[:, :, SHARES]
-            items[r0:r1] = buf[:, :, 3:9]
+            _store_packed_ids(items[r0:r1], buf[:, :, 3:9], "item")
             player_dyn[r0:r1, :, :2] = buf[:, :, :2]
             player_dyn[r0:r1, :, 2:p_stat_end] = buf[:, :, IDX_TOTAL_GOLD:IDX_TURRET0]
             player_dyn[r0:r1, :, p_stat_end:] = buf[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM]
@@ -1456,7 +1463,8 @@ class _FastTreeEval:
         thresh = np.zeros((n_trees, max_nodes), dtype=np.float64)
         left = np.zeros((n_trees, max_nodes), dtype=np.int64)
         right = np.zeros((n_trees, max_nodes), dtype=np.int64)
-        default_left = np.zeros((n_trees, max_nodes), dtype=bool)
+        nan_left = np.zeros((n_trees, max_nodes), dtype=bool)
+        zero_missing = np.zeros_like(nan_left)
         leaf_val = np.zeros((n_trees, max_nodes), dtype=np.float64)
 
         for ti, t in enumerate(trees):
@@ -1472,7 +1480,12 @@ class _FastTreeEval:
                     return nid
                 feat_idx[ti, nid] = col_to_u[int(node["split_feature"])]
                 thresh[ti, nid] = float(node["threshold"])
-                default_left[ti, nid] = bool(node.get("default_left", True))
+                # LightGBM substitutes zero for NaN on a split with no missing bin.
+                missing = node["missing_type"]
+                if missing not in ("None", "NaN", "Zero"):
+                    raise ValueError(f"Unknown LightGBM missing type: {missing}")
+                nan_left[ti, nid] = thresh[ti, nid] >= 0 if missing == "None" else node["default_left"]
+                zero_missing[ti, nid] = missing == "Zero"
                 left[ti, nid] = _build(node["left_child"])
                 right[ti, nid] = _build(node["right_child"])
                 return nid
@@ -1492,7 +1505,9 @@ class _FastTreeEval:
         self.thresh = torch.as_tensor(thr32, dtype=torch.float32, device=self.device)
         self.left = torch.as_tensor(left, dtype=torch.long, device=self.device)
         self.right = torch.as_tensor(right, dtype=torch.long, device=self.device)
-        self.default_left = torch.as_tensor(default_left, dtype=torch.bool, device=self.device)
+        self.nan_left = torch.as_tensor(nan_left, device=self.device)
+        # Ordinary C2 trees have no Zero splits. Keep those evaluations on the original fast path.
+        self.zero_missing = torch.as_tensor(zero_missing, device=self.device) if zero_missing.any() else None
         self.leaf_val = torch.as_tensor(leaf_val, dtype=torch.float64, device=self.device)
         self.t_arange = torch.arange(n_trees, dtype=torch.long, device=self.device).unsqueeze(0)
 
@@ -1632,8 +1647,10 @@ class _FastTreeEval:
             fi = self.feat_idx[t_ar, nodes]
             vals = f_both.gather(1, fi)
             thr = self.thresh[t_ar, nodes]
-            dl = self.default_left[t_ar, nodes]
-            go_l = torch.where(torch.isnan(vals), dl, vals <= thr)
+            missing = torch.isnan(vals)
+            if self.zero_missing is not None:
+                missing |= self.zero_missing[t_ar, nodes] & (vals.abs() <= 1e-35)
+            go_l = torch.where(missing, self.nan_left[t_ar, nodes], vals <= thr)
             nodes = torch.where(go_l, self.left[t_ar, nodes], self.right[t_ar, nodes])
         preds = self.leaf_val[t_ar, nodes].sum(dim=1).cpu().numpy()
         return preds[:m], preds[m:]
