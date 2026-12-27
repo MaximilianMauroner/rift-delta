@@ -2269,6 +2269,8 @@ test('a slow object upload does not hold back the rest of a public publication',
   let othersFinishedWhileSlow = 0
   let releaseSlow!: () => void
   const bypassed = new Promise<void>((resolve) => { releaseSlow = resolve })
+  // Only for an uploader that waits on the held upload: without this it would hang, not fail.
+  let stalled: NodeJS.Timeout | undefined
   const client = {
     objects: backing.objects,
     async send(command: unknown) {
@@ -2278,6 +2280,7 @@ test('a slow object upload does not hold back the rest of a public publication',
       try {
         if (name === 'PutObjectCommand' && String(input.Key).startsWith('rankings/objects/sha256/') && !slowKey) {
           slowKey = String(input.Key)
+          stalled = setTimeout(releaseSlow, 30_000)
           await bypassed
           othersFinishedWhileSlow = completedPuts
         }
@@ -2304,6 +2307,7 @@ test('a slow object upload does not hold back the rest of a public publication',
     assert.equal(result.logicalArtifactCount, EXTRA_ARTIFACTS + 3)
     assert.equal(result.uploaded.some((entry) => entry.key === slowKey), true)
   } finally {
+    clearTimeout(stalled)
     await rm(root, { recursive: true, force: true })
   }
 })
