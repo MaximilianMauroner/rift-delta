@@ -361,6 +361,13 @@ class _ScoredLogits:
         )
 
 
+def _store_packed_ids(dest, values, kind):
+    # Check before narrowing: NumPy can wrap oversized float IDs into negative indices.
+    if not ((values >= 0) & (values <= np.iinfo(np.int16).max) & (values == np.trunc(values))).all():
+        raise ValueError(f"packed {kind} ID must be an integer in 0..32767")
+    dest[:] = values
+
+
 class _PackedGames:
     """Compact length-sorted tensor store that deduplicates static and team-level columns.
 
@@ -421,12 +428,12 @@ class _PackedGames:
             buf = np.concatenate([g.x for g in sub], axis=0)
             local_offs = c_offs - r0
             first = buf[local_offs]
-            champ[g0:g1] = first[:, :, 2]
+            _store_packed_ids(champ[g0:g1], first[:, :, 2], "champion")
             static_cont[g0:g1, :, :_N_ROLES] = first[:, :, _ROLE_START:_ROLE_STOP]
             static_cont[g0:g1, :, _N_ROLES:] = first[:, :, HISTORY:]
             if full_votes is not None:
                 full_votes[g0:g1] = first[:, :, SHARES]
-            items[r0:r1] = buf[:, :, 3:9]
+            _store_packed_ids(items[r0:r1], buf[:, :, 3:9], "item")
             player_dyn[r0:r1, :, :2] = buf[:, :, :2]
             player_dyn[r0:r1, :, 2:p_stat_end] = buf[:, :, IDX_TOTAL_GOLD:IDX_TURRET0]
             player_dyn[r0:r1, :, p_stat_end:] = buf[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM]

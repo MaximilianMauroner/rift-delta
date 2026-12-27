@@ -889,6 +889,16 @@ struct PackedScratch {
     sd_bytes: Vec<u8>,
 }
 
+fn packed_id(value: f32, kind: &str) -> Result<i16> {
+    let id = value as i16;
+    if id < 0 || f32::from(id) != value {
+        return Err(encode_err(EncodeError::value(format!(
+            "packed {kind} ID {value} must be an integer in 0..=32767"
+        ))));
+    }
+    Ok(id)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_packed_rows(
     items_file: &File,
@@ -899,7 +909,7 @@ fn write_packed_rows(
     row_mins: &[AtomicU32],
     row_golds: &[AtomicU32],
     scratch: &mut PackedScratch,
-) -> std::io::Result<()> {
+) -> Result<()> {
     let n_rows = rows.len() / ROW;
     scratch.items_bytes.resize(n_rows * PLAYERS * 6 * 2, 0);
     scratch
@@ -925,7 +935,7 @@ fn write_packed_rows(
             // items: cols 3..9 -> i16
             let ib = (r * PLAYERS + s) * 6 * 2;
             for k in 0..6 {
-                let v = rows[p + 3 + k] as i16;
+                let v = packed_id(rows[p + 3 + k], "item")?;
                 items_bytes[ib + k * 2..ib + k * 2 + 2].copy_from_slice(&v.to_le_bytes());
             }
             // player_dyn: 0..2, IDX_TOTAL_GOLD..IDX_TURRET0, IDX_LEGENDARIES..IDX_DERIVED_TEAM
@@ -1060,7 +1070,7 @@ fn run_packed(
                 let mut s_bytes = vec![0u8; PLAYERS * N_STATIC * 4];
                 for s in 0..PLAYERS {
                     let p = s * N_FIELDS;
-                    let cid = row[p + 2] as i16;
+                    let cid = packed_id(row[p + 2], "champion")?;
                     c_bytes[s * 2..s * 2 + 2].copy_from_slice(&cid.to_le_bytes());
                     let mut sb = s * N_STATIC * 4;
                     for &v in &row[p + ROLE0..p + ROLE0 + N_ROLES] {
