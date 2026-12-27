@@ -785,6 +785,18 @@ test('P1 reads only marked chances on the board, recent matches and history, pre
   match.chanceSource = 'p1-pregame'
   standing.rollingMovement.biggestUpsetWin!.chanceSource = 'p1-pregame'
   context.model.chanceSource = 'p1-pregame'
+  for (const gameNumber of [undefined, 4]) {
+    match.gameNumber = gameNumber
+    standing.rollingMovement.biggestUpsetWin!.gameNumber = gameNumber
+    context.gameNumber = gameNumber
+    const invalid = parsePublicRankingShard(board).standings[0]
+    assert.equal(invalid.rollingMovement?.biggestUpsetWin, undefined)
+    assert.equal(invalid.recentMatches[0].expectedWinProbability, undefined)
+    assert.equal(parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]?.model?.e, undefined)
+  }
+  match.gameNumber = 1
+  standing.rollingMovement.biggestUpsetWin!.gameNumber = 1
+  context.gameNumber = 1
   const verified = parsePublicRankingShard(board).standings[0]
   assert.equal(verified.rollingMovement?.biggestUpsetWin?.expectedWinProbability, 0.29)
   assert.equal(verified.recentMatches[0].expectedWinProbability, 0.29)

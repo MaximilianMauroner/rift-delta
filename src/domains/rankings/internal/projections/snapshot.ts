@@ -644,6 +644,7 @@ function compactTeamHistoryMatchPoint(group: TeamHistoryPublicMatchGroup, includ
       games: resultSummary.games,
       ...(typeof bestOf === 'number' ? { bestOf } : {}),
       ...sourceSummary,
+      ...(latest.recordedChanceSource ? { gameNumber: latest.source.gameNumber } : {}),
       ...(modelContext ? { model: modelContext } : {}),
     },
   ]
@@ -2678,7 +2679,7 @@ function rollingUpsetWin(
         event: latest.event,
         opponent: latest.opponent,
         expectedWinProbability,
-        ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource } : {}),
+        ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource, gameNumber: latest.source.gameNumber } : {}),
         ratingDelta: Math.round(group.entries.reduce((sum, point) => sum + point.delta, 0)),
       }]
     })

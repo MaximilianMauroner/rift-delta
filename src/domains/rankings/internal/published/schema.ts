@@ -311,7 +311,7 @@ function teamRecentMatch(group: TeamMatchGroup, result: 'W' | 'L' | 'T', previou
     delta: previous ? Math.round(latest.rating) - Math.round(previous.rating) : group.entries.reduce((total, entry) => total + Math.round(entry.delta), 0),
     matchImpact: sumTimelineRatingDeltas(group.entries),
     ...(expectedWinProbability !== undefined ? { expectedWinProbability } : {}),
-    ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource } : {}),
+    ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource, gameNumber: latest.source.gameNumber } : {}),
     wins,
     losses,
     games: group.entries.length,
@@ -403,8 +403,8 @@ export function parsePublicRankingManifest(value: unknown): PublicRankingManifes
   return value as PublicRankingManifest
 }
 
-function singleGameWin(match: Pick<PublicRecentMatch, 'bestOf' | 'games' | 'wins' | 'losses'>) {
-  return match.bestOf === 1 && match.games === 1 && ((match.wins === 1 && match.losses === 0) || (match.wins === 0 && match.losses === 1))
+function singleGameWin(match: Pick<PublicRecentMatch, 'bestOf' | 'gameNumber' | 'games' | 'wins' | 'losses'>) {
+  return match.bestOf === 1 && match.gameNumber === 1 && match.games === 1 && ((match.wins === 1 && match.losses === 0) || (match.wins === 0 && match.losses === 1))
 }
 
 export function parsePublicRankingShard(value: unknown): PublicRankingShard {
@@ -451,7 +451,7 @@ export function parsePublicRankingShard(value: unknown): PublicRankingShard {
     const upset = movement?.biggestUpsetWin
     return {
       ...standing,
-      ...(movement && upset && upset.chanceSource !== 'p1-pregame' ? { rollingMovement: { ...movement, biggestUpsetWin: undefined } } : {}),
+      ...(movement && upset && (upset.chanceSource !== 'p1-pregame' || upset.gameNumber !== 1) ? { rollingMovement: { ...movement, biggestUpsetWin: undefined } } : {}),
       recentMatches: standing.recentMatches.map(match => match.chanceSource === 'p1-pregame' && singleGameWin(match)
         ? match : { ...match, expectedWinProbability: undefined }),
     }
@@ -975,6 +975,7 @@ function assertPublicTeamRollingMovement(value: unknown, label: string): asserts
 
 function assertPublicRollingUpsetWin(value: unknown, label: string): asserts value is PublicRollingUpsetWin {
   assertObject(value, label)
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertDateString(value.date, `${label} date`)
   assertString(value.event, `${label} event`)
   assertString(value.opponent, `${label} opponent`)
@@ -1088,6 +1089,7 @@ function assertPublicTournamentAppearance(value: unknown, label: string): assert
 
 function assertPublicRecentMatch(value: unknown, label: string): asserts value is PublicRecentMatch {
   assertObject(value, label)
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertDateString(value.date, `${label} date`)
   assertString(value.event, `${label} event`)
   assertString(value.opponent, `${label} opponent`)
@@ -1340,6 +1342,7 @@ function assertHistoryPoint(
 }
 
 function assertTeamHistoryPointContext(value: Record<string, unknown>, label: string) {
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertOptionalEnum(value.kind, ['match', 'tournament-start', 'tournament-end', 'tournament-today', 'tournament-latest-data'], `${label} kind`)
   assertOptionalString(value.event, `${label} event`)
   assertOptionalString(value.opponent, `${label} opponent`)
