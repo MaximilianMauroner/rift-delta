@@ -93,3 +93,27 @@ def test_interrupted_replacement_is_not_readable(lake, tmp_path, packed):
     index.rmdir()
     games_io.materialize_games(lake, catalog(champ=12), out, threads=1, packed=packed)
     assert load(out)
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_optional_terminal_partial(lake, tmp_path, packed):
+    path = lake / "frames.parquet"
+    frame = pq.read_table(path)
+    data = catalog()
+    expected, = games_io.read_games_columnar(lake, data)
+    # A true flag still filters the final partial frame in pass one.
+    partial = frame.set_column(1, "frame_idx", pa.array([2], pa.int32()))
+    partial = partial.set_column(frame.schema.get_field_index("is_terminal_partial"),
+                                 "is_terminal_partial", pa.array([True]))
+    for name, frames in (("flagged", pa.concat_tables([frame, partial])),
+                         ("absent", frame.drop(["is_terminal_partial"]))):
+        pq.write_table(frames, path)
+        out = games_io.materialize_games(lake, data, tmp_path / name, threads=1, packed=packed)
+        if packed:
+            games, lengths, offsets, _ = games_io.load_packed_index(out)
+            actual = _PackedGames.from_packed_dir(out, games, lengths, offsets).reconstruct_game_x(0)
+        else:
+            games = games_io.load_games(out, read_only=True)
+            actual = games[0].x
+        assert games[0].frame_idx == expected.frame_idx == [1]
+        np.testing.assert_array_equal(actual.view(np.uint32), expected.x.view(np.uint32))

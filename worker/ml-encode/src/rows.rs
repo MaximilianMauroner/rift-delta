@@ -432,11 +432,10 @@ pub fn history_rows(batch: &RecordBatch) -> Result<Vec<(Option<String>, HistoryR
 }
 
 /// Frame columns the encoder reads besides the `<objective>_count` columns.
-pub const FRAME_COLUMNS: [&str; 28] = [
+pub const FRAME_COLUMNS: [&str; 27] = [
     "match_id",
     "frame_idx",
     "timestamp_ms",
-    "is_terminal_partial",
     "total_gold",
     "current_gold",
     "xp",
