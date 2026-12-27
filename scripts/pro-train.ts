@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { assertProPublication, parseProPublication } from '../src/domains/rankings/build.ts'
-import { canonicalTeamNameFor } from '../src/domains/rankings/internal/evidence/teamIdentity.ts'
+import { canonicalTeamNameFor } from '../src/domains/rankings/evidence.ts'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
 
 type ProPublication = ReturnType<typeof parseProPublication>
