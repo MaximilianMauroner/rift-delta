@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { seriesRatingChange } from '../src/views/matches/seriesOutcome.ts'
 import { compatibleMatchEvents, hasConsistentImpactDirection, matchEventFilterLabels, matchEventLabel } from '../src/domains/rankings/internal/queries/matchLedger.ts'
 import { impactReportUrl } from '../src/browser/rankings/impactReport'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../src/domains/rankings/internal/published/schema.ts'
@@ -62,4 +63,42 @@ test('old MSI impact remains rejected and reports the exact affected record and 
   assert.ok(body.includes(JSON.stringify(match.seriesId)))
   assert.ok(body.includes('fnv1a-169aeb58'))
   assert.equal(hasConsistentImpactDirection({ ...match, impact: { ...match.impact, teamA: NaN } }), false)
+})
+
+test('a close win or draw can cost the favourite Power across games', () => {
+  const match = {
+    teamA: { id: 'a' }, teamB: { id: 'b' }, winnerId: 'a',
+    seriesState: 'completed', bestOf: 3, seriesWinsA: 2, seriesWinsB: 1,
+    impact: { unit: 'series-applied', teamA: -4.2, teamB: 4.2, expectedTeamA: 0.92, expectedTeamB: 0.08 },
+  } as PublicMatchHistoryEntry
+  const change = seriesRatingChange(match)
+  assert.equal(change.kind, 'applied')
+  assert.deepEqual([change.teamA, change.teamB, change.chance], [-4.2, 4.2, 0.92])
+  const draw = seriesRatingChange({ ...match, bestOf: 2, seriesWinsA: 1 })
+  assert.equal(draw.kind, 'applied')
+  assert.equal(draw.upset, false)
+  assert.equal(draw.chance, 0.92)
+  assert.equal(seriesRatingChange({ ...match, seriesWinsB: 0 }).kind, 'missing')
+  for (const [teamA, teamB] of [[0, 0], [1, 2], [-1, -2], [Infinity, -2]]) {
+    assert.equal(seriesRatingChange({ ...match, impact: { ...match.impact, teamA, teamB } }).kind, 'missing')
+  }
+})
+
+test('P1 keeps valid impact but requires a matched pregame source before showing a chance or upset', () => {
+  const match = {
+    teamA: { id: 'a' }, teamB: { id: 'b' }, winnerId: 'a', seriesState: 'completed',
+    bestOf: 3, seriesWinsA: 2, seriesWinsB: 1,
+    impact: { unit: 'series-applied', teamA: -5, teamB: 5, expectedTeamA: 0.1, expectedTeamB: 0.9 },
+  } as PublicMatchHistoryEntry
+  const old = seriesRatingChange(match, true)
+  assert.equal(old.kind, 'applied')
+  assert.deepEqual([old.teamA, old.teamB, old.chance, old.upset], [-5, 5, undefined, false])
+  const single = { ...match, bestOf: 1 as const, seriesWinsA: 1, seriesWinsB: 0, impact: { ...match.impact, teamA: 5, teamB: -5 } }
+  const unmarked = seriesRatingChange(single, true)
+  assert.equal(unmarked.kind, 'applied')
+  assert.equal(unmarked.chance, undefined)
+  const marked = { ...single, impact: { ...single.impact, chanceSource: 'p1-pregame' as const } }
+  const verified = seriesRatingChange(marked, true)
+  assert.equal(verified.kind, 'applied')
+  assert.deepEqual([verified.chance, verified.upset], [0.1, true])
 })

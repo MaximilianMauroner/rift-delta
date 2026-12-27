@@ -324,6 +324,7 @@ export type MatchRecord = {
 export type TeamHistoryPoint = {
   predictiveRating?: number
   recordedSeriesWinProbability?: number
+  recordedChanceSource?: 'p1-pregame'
   date: string
   event: string
   opponent: string

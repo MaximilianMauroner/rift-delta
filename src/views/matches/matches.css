@@ -47,6 +47,9 @@
    column; the flags and the opened games indent by them so they line up
    under the team names. */
 .sl-event { --sl-mark: 1.5rem; --sl-date: 6.5rem; --sl-chance: 3rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
+.sl[data-chance="false"] .sl-event { --sl-chance: 0px; }
+.sl[data-chance="false"] .sl-team { grid-template-columns: var(--sl-mark) minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
+.sl[data-chance="false"] .sl-event-cols { grid-template-columns: minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
 .sl-event + .sl-event { border-top: 1px solid var(--line); }
 .sl-team {
   display: grid;
@@ -87,10 +90,11 @@
 .sl-teams { grid-area: teams; display: grid; gap: 4px; min-width: 0; }
 .sl-row > button { grid-area: chevron; justify-self: end; }
 .sl-aside { grid-area: flags; display: grid; gap: 4px; min-width: 0; }
-.sl-aside:not(:has(.sl-flags > *)) { display: none; }
+.sl-aside:not(:has(.sl-flags > *, .sl-power-note)) { display: none; }
 .sl-flags { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; padding-left: calc(var(--sl-mark) + 8px); }
 .sl-flags:empty { display: none; }
 .sl-flags > * { box-shadow: inset 0 0 0 1px var(--line); }
+.sl-power-note { color: var(--muted); font-size: var(--type-caption); line-height: 1.5; padding-left: calc(var(--sl-mark) + 8px); }
 .sl-meta { display: none; }
 .sl-team-name { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The name clips its overflow, link outline included, so the ring goes on the name. */
@@ -147,9 +151,9 @@
   .sl-event-name { grid-column: 1 / 3; max-width: calc(var(--sl-date) + 16px + 18rem - var(--sl-chance) - var(--sl-score) - var(--sl-delta) - 24px); }
   .sl-event-cols { grid-column: 2; }
   .sl-row { grid-template-areas: "date teams flags chevron"; }
-  .sl-aside, .sl-aside:not(:has(.sl-flags > *)) { display: grid; align-content: center; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .sl-aside, .sl-aside:not(:has(.sl-flags > *, .sl-power-note)) { display: grid; align-content: center; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
   .sl-date { align-self: start; padding: 4px 0 0; }
-  .sl-flags { padding: 0; }
+  .sl-flags, .sl-power-note { padding: 0; }
   .sl-meta { display: block; color: var(--muted); font-size: var(--type-caption); line-height: 1.5; }
   .sl-detail { padding-left: calc(16px + var(--sl-date) + 16px + var(--sl-mark) + 8px); padding-right: 16px; }
   .sl-games { max-width: 40rem; }

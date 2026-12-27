@@ -51,14 +51,16 @@ export function seriesFormat(bestOf: number, winsA: number, winsB: number) {
  * judged by. Series whose deltas do not reconcile report `missing`, and show no
  * chance or upset, because their inputs are not trustworthy.
  */
-export function seriesRatingChange(match: PublicMatchHistoryEntry): SeriesRatingChange {
+export function seriesRatingChange(match: PublicMatchHistoryEntry, stateSpace = false): SeriesRatingChange {
   if (match.impact.unit === 'held') return { kind: 'held' }
   const { teamA, teamB, expectedTeamA, expectedTeamB, eventWeight } = match.impact
   if (!hasConsistentImpactDirection(match) || typeof teamA !== 'number' || typeof teamB !== 'number') return { kind: 'missing' }
   const winner = seriesWinner(match)
   const chanceSide = winner ?? 'A'
   const expected = chanceSide === 'A' ? expectedTeamA : expectedTeamB
-  const chance = typeof expected === 'number' && Number.isFinite(expected) ? expected : undefined
+  // The model version alone cannot distinguish a replay chance in an older P1 file.
+  const verified = !stateSpace || (match.bestOf === 1 && 'chanceSource' in match.impact && match.impact.chanceSource === 'p1-pregame')
+  const chance = verified && typeof expected === 'number' && expected >= 0 && expected <= 1 ? expected : undefined
   return {
     kind: 'applied',
     teamA,

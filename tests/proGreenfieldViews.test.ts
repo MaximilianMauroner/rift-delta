@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { CompetitionEvidence } from '../src/views/tournaments/CompetitionEvidence'
+import { posteriorOdds } from '../src/domains/rankings/internal/projections/proPosterior.ts'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, pinPreMatchReceipt } from '../src/domains/tournaments/forecast'
@@ -12,7 +14,7 @@ import { TeamDependencies } from '../src/views/rankings/TeamDossier'
 import { laneVariation, targetedBanDepletion } from '../src/views/scouting/performance'
 import { forecastAccuracy, matchImportance, scheduleDifficulty } from '../src/views/tournaments/competitionEvidenceModel'
 import { swissOutlook } from '../src/views/tournaments/swissOutlookModel'
-import { worldsBasis, worldsFixture } from './fixtures/worldsFixtures'
+import { worldsBasis, worldsEvent, worldsFixture } from './fixtures/worldsFixtures'
 
 const source = 'lolesports-persisted-site-api'
 const now = Date.parse('2026-10-19T12:00:00Z')
@@ -149,6 +151,58 @@ test('accuracy counts only pinned pre-play receipts and retains missing months',
   assert.equal(scored.calibration, 0.5)
 })
 
+function ledgerRow(id: string, bestOf: number): DraftGame {
+  return {
+    id, seriesId: id, date: '2026-03-01', event: 'MSI 2026', league: 'MSI',
+    bestOf, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
+    teamA: { id: 'a', name: 'Alpha', code: 'A' }, teamB: { id: 'b', name: 'Beta', code: 'B' },
+    impact: { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4 }, source: { provider: 'seed' },
+  } as DraftGame
+}
+
+function renderLedger(...rows: DraftGame[]) {
+  return renderToStaticMarkup(createElement(SeriesList, {
+    series: rows.map(summary => ({ id: summary.id, summary, games: [summary] })),
+    stateSpace: true, expanded: new Set<string>(), onToggle() {}, publication: 'fixture',
+  }))
+}
+
+test('the visible list explains missing chances once and omits an empty Chance column', () => {
+  const single = ledgerRow('single', 1)
+  const multi = ledgerRow('multi', 3)
+  const stored = renderLedger(single, multi, ledgerRow('long', 5))
+  assert.equal(stored.match(/Pre-match chances are unavailable/g)?.length, 1)
+  assert.doesNotMatch(stored, />Chance<|sl-team-chance|data-upset|60%/)
+  assert.match(stored, />Power</)
+
+  single.impact = { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4, chanceSource: 'p1-pregame' }
+  const mixed = renderLedger(single, multi)
+  assert.match(mixed, />Chance</)
+  assert.match(mixed, /60%/)
+  assert.equal(mixed.match(/>Pre-match chances are unavailable for some series\.</g)?.length, 1)
+  assert.equal(mixed.match(/title="Pre-match chances are unavailable for some series\.">–/g)?.length, 2)
+  assert.doesNotMatch(mixed, /Pre-match chance unavailable/)
+  assert.doesNotMatch(renderLedger(single), /unavailable/)
+})
+
+test('Power explains a series win with a displayed loss on either side', () => {
+  const match = ledgerRow('split', 5)
+  const note = /Power counts every game\. A favourite can win the series and still lose Power\./
+  match.seriesWinsB = 2
+  assert.doesNotMatch(renderLedger(match), note)
+  match.impact = { unit: 'series-applied', teamA: -49, teamB: 48 }
+  assert.match(renderLedger(match), note)
+  match.impact = { unit: 'series-applied', teamA: -0.2, teamB: 0.2 }
+  assert.doesNotMatch(renderLedger(match), note)
+  match.seriesWinsA = 2
+  match.seriesWinsB = 3
+  match.winnerId = 'b'
+  match.impact = { unit: 'series-applied', teamA: 5, teamB: -6 }
+  assert.match(renderLedger(match), note)
+  match.seriesWinsB = 2
+  assert.doesNotMatch(renderLedger(match), note)
+})
+
 test('draft grading preserves sides and restrictions, excludes results and refuses mismatched turns', () => {
   const match: DraftGame = {
     id: 'g', date: '2026-01-01', event: 'event', phase: 'phase', league: 'LCK', region: 'LCK', patch: '26.1',
@@ -201,4 +255,41 @@ test('Swiss outlook refuses future ratings and unreviewed sources', () => {
   assert.throws(() => swissOutlook({ swiss, forecast: { basis, seriesSource: 'leaguepedia-cargo' } }), /unavailable/)
   basis.ratingPublishedAt = '2027-01-01'
   assert.throws(() => swissOutlook({ swiss, forecast: { basis, seriesSource: source } }), /cutoff/)
+})
+
+test('schedule difficulty uses the average predictive team independent of field order and league', () => {
+  const basis = worldsBasis()
+  const ratings = [1850, 1750, 1300]
+  const field = ['LCK1', 'LPL1', 'LCS1'].map((code, index) => ({
+    ...basis.snapshot.standings.find(row => row.code === code)!,
+    rating: ratings[index], predictiveRating: ratings[index], predictiveUncertainty: 60 + index * 10,
+  }))
+  basis.snapshot.standings = field
+  const series = [{ ...fixture(), bestOf: 1 }]
+  const difficulty = () => scheduleDifficulty(series, basis, source)!.find(row => row.name === 'LCK1')!.upcoming!
+  const teams = Object.fromEntries(field.map(row => [row.team, {
+    predictiveRating: row.predictiveRating, predictiveUncertainty: row.predictiveUncertainty,
+    league: row.code === 'LCS1' ? 'Other' : 'Shared', leagueVariance: 0.3, rawLogit: 0,
+  }]))
+  const params = { teams, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]] as [number, number][] }
+  basis.model = { ...basis.model, version: 'p1-state-space-v1', parameters: params }
+  const expected = posteriorOdds(teams[field[1].team], {
+    predictiveRating: 4900 / 3, predictiveUncertainty: 70, league: '', leagueVariance: 0, rawLogit: 0,
+  }, params, 1, 0).series
+  assert.ok(expected > 0.5)
+  assert.equal(difficulty(), expected)
+  basis.snapshot.standings = field.toReversed()
+  assert.equal(difficulty(), expected)
+  basis.model = worldsBasis().model
+  assert.ok(difficulty() > 0.5)
+  basis.snapshot.standings = field
+  assert.ok(difficulty() > 0.5)
+})
+
+test('schedule difficulty explains the opponent comparison in plain language', () => {
+  const html = renderToStaticMarkup(createElement(CompetitionEvidence, {
+    event: { ...worldsEvent(), series: [fixture()] }, source, now, timezone: 'UTC', forecasts: { basis: worldsBasis(), ledger: emptyForecastLedger },
+  }))
+  assert.match(html, /Schedule difficulty · Against the average team/)
+  assert.match(html, /opponents would beat a team of average strength/)
 })

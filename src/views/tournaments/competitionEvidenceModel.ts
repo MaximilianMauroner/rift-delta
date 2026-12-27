@@ -1,4 +1,4 @@
-import { estimatePublicMatchup } from '../../domains/rankings/read'
+import { fieldReferenceMatchup } from '../../domains/rankings/read'
 import { forecastSourceUnavailable, pinnedForecast, type ForecastBasis, type ForecastLedger } from '../../domains/tournaments/forecast'
 import { seriesWinner, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 
@@ -11,7 +11,7 @@ export function scheduleDifficulty(series: TournamentSeries[], basis: ForecastBa
   const field = basis.snapshot.standings.filter(row => Number.isFinite(row.rating) && Number.isFinite(row.uncertainty) && row.uncertainty >= 0)
   const ratings = new Map(field.map(row => [row.teamId, row]))
   if (!field.length || ratings.size !== field.length || mapped.size !== basis.identityMap.mappings.length) return null
-  const reference = { ...field[0], rating: mean(field.map(row => row.rating))!, uncertainty: mean(field.map(row => row.uncertainty))! }
+  const againstAverage = fieldReferenceMatchup(field, basis.model)
   const schedules = new Map<string, { name: string; completed: number[]; upcoming: number[]; missing: number }>()
   for (const match of series) {
     if (match.status !== 'completed' && match.status !== 'upcoming') continue
@@ -21,8 +21,7 @@ export function scheduleDifficulty(series: TournamentSeries[], basis: ForecastBa
       schedules.set(team.id, row)
       const opponent = ratings.get(mapped.get(match.teams[1 - i]?.id ?? '') ?? '')
       if (!opponent || ![1, 3, 5].includes(match.bestOf ?? 0)) { row.missing++; continue }
-      const odds = estimatePublicMatchup(opponent, reference, basis.model, { bestOf: match.bestOf!, sideAssumption: 'neutral' })
-      row[match.status].push(odds.homeSeriesWinProbability)
+      row[match.status].push(againstAverage(opponent, match.bestOf!))
     }
   }
   return [...schedules.values()].map(row => ({
