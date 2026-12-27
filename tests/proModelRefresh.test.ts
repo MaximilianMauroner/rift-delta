@@ -165,6 +165,7 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
       RANKING_TRIGGER_STATE: join(root, 'trigger-state.json'),
       RANKING_REFRESH_STATE: join(root, 'refresh-state.json'),
       RANKING_RECONCILIATION_OUTPUT: join(root, 'reconciliation.json'),
+      RANKING_REFRESH_METRICS_PATH: join(root, 'metrics.json'),
       RAILWAY_GIT_COMMIT_SHA: 'abc1234',
       RAILWAY_DEPLOYMENT_ID: 'dep-1',
       RAILWAY_ENVIRONMENT_ID: 'env-1',
@@ -200,7 +201,7 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
       childBehavior?: (input: Record<string, unknown>) => Promise<void>
     }) => {
       const leaseEtag = `"lease-${++etagSeq}"`
-      const fullEnv = { ...baseEnv, ...env }
+      const fullEnv: Record<string, string | undefined> = { ...baseEnv, ...env }
       for (const [k, v] of Object.entries(fullEnv)) if (v === undefined) delete fullEnv[k]
       return runRefreshOnce({
         env: fullEnv,

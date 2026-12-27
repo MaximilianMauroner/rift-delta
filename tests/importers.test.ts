@@ -1079,40 +1079,40 @@ test('community merge deduplicates Vivo Keyd Stars and Keyd Stars across sources
   const oracleMatches = [
     {
       id: 'oe-1', date: '2026-01-17', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
-      tier: 'domestic', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
       teamA: canonicalTeamNameFor('Vivo Keyd Stars'), teamB: 'LOUD', winner: canonicalTeamNameFor('Vivo Keyd Stars'),
       teamASide: 'blue', teamBSide: 'red', sourceProvider: 'oracles-elixir', sourceGameId: 'OE_1',
-      killsA: 15, killsB: 7, goldA: 64000, goldB: 59800,
+      teamAKills: 15, teamBKills: 7, teamAGold: 64000, teamBGold: 59800,
     },
     {
       id: 'oe-2', date: '2026-01-18', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
-      tier: 'domestic', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
       teamA: 'FURIA', teamB: canonicalTeamNameFor('Vivo Keyd Stars'), winner: 'FURIA',
       teamASide: 'blue', teamBSide: 'red', sourceProvider: 'oracles-elixir', sourceGameId: 'OE_2',
-      killsA: 18, killsB: 9, goldA: 66000, goldB: 60900,
+      teamAKills: 18, teamBKills: 9, teamAGold: 66000, teamBGold: 60900,
     },
   ] as Parameters<typeof mergeCommunityMatchSources>[0]['oracleMatches']
   const leaguepediaMatches = [
     {
       id: 'lp-1', date: '2026-01-17', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
-      tier: 'domestic', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
       teamA: canonicalTeamNameFor('Keyd Stars'), teamB: 'LOUD', winner: canonicalTeamNameFor('Keyd Stars'),
-      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia', sourceGameId: 'LP_1',
-      killsA: 15, killsB: 7, goldA: 64000, goldB: 59800,
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_1',
+      teamAKills: 15, teamBKills: 7, teamAGold: 64000, teamBGold: 59800,
     },
     {
       id: 'lp-2', date: '2026-01-18', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
-      tier: 'domestic', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
       teamA: 'FURIA', teamB: canonicalTeamNameFor('Keyd Stars'), winner: 'FURIA',
-      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia', sourceGameId: 'LP_2',
-      killsA: 18, killsB: 9, goldA: 66000, goldB: 60900,
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_2',
+      teamAKills: 18, teamBKills: 9, teamAGold: 66000, teamBGold: 60900,
     },
     {
       id: 'lp-3', date: '2026-01-24', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
-      tier: 'domestic', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
       teamA: canonicalTeamNameFor('Keyd Stars'), teamB: 'LØS', winner: canonicalTeamNameFor('Keyd Stars'),
-      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia', sourceGameId: 'LP_3',
-      killsA: 14, killsB: 5, goldA: 62000, goldB: 56000,
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_3',
+      teamAKills: 14, teamBKills: 5, teamAGold: 62000, teamBGold: 56000,
     },
   ] as Parameters<typeof mergeCommunityMatchSources>[0]['leaguepediaMatches']
   const merged = mergeCommunityMatchSources({ oracleMatches, leaguepediaMatches })

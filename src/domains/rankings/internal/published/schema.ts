@@ -409,6 +409,7 @@ function singleGameWin(match: Pick<PublicRecentMatch, 'bestOf' | 'gameNumber' | 
 
 function decisiveConfirmedSeries(match: Pick<PublicRecentMatch, 'bestOf' | 'games' | 'wins' | 'losses'>) {
   if (match.bestOf !== 3 && match.bestOf !== 5) return false
+  if (typeof match.wins !== 'number' || typeof match.losses !== 'number' || typeof match.games !== 'number') return false
   const target = Math.ceil(match.bestOf / 2)
   return Math.max(match.wins, match.losses) === target
     && match.wins !== match.losses
