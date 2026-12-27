@@ -116,6 +116,7 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
   const noDelta = change.kind === 'held' ? 'Power held until the series ends' : 'Power change not available'
   const flags = <>
     <UnresolvedTag match={match} />
+    {change.kind === 'applied' && !chances ? <Badge>Pre-match chance unavailable</Badge> : null}
     {change.kind === 'held' ? <Badge>Power held until the series ends</Badge> : null}
   </>
   return (
@@ -150,7 +151,7 @@ function TeamLine({ team, result, score, chance, delta, noDelta, upset = false }
           <Zap aria-hidden="true" /><span aria-hidden="true">{chance}</span>
         </span>
       ) : (
-        <span className="sl-team-chance">{chance === undefined ? null : <>{chance}<span className="sr-only"> pre-match chance,</span></>}</span>
+        <span className="sl-team-chance">{chance === undefined ? '–' : <>{chance}<span className="sr-only"> pre-match chance,</span></>}</span>
       )}
       <b className="sl-team-score"><span className="sr-only">Score </span>{score}</b>
       {delta === undefined ? <span className="sl-team-delta text-muted"><span aria-hidden="true">–</span><span className="sr-only">{noDelta}</span></span> : <RatingDelta delta={delta} />}

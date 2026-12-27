@@ -596,6 +596,7 @@ export type PublicMatchHistoryImpact = {
   teamB?: number
   expectedTeamA?: number
   expectedTeamB?: number
+  chanceSource?: 'p1-pregame'
   eventWeight?: number
 }
 

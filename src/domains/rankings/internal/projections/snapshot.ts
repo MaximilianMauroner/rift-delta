@@ -1680,7 +1680,7 @@ function matchImpactLookup(standings: TeamStanding[]) {
       const displayDelta = sumTimelineRatingDeltas(points)
       lookup.set(seriesImpactKey(canonicalTeamNameFor(standing.team), seriesId), {
         delta: Number(displayDelta.toFixed(1)),
-        ...(typeof expected === 'number' ? { expected: Number(expected.toFixed(3)) } : {}),
+        ...(typeof expected === 'number' ? { expected: Number(expected.toFixed(3)), chanceSource: points.at(-1)?.recordedChanceSource } : {}),
         ...(typeof update?.eventWeight === 'number' ? { eventWeight: Number(update.eventWeight.toFixed(3)) } : {}),
       })
     }
