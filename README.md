@@ -78,6 +78,16 @@ The bucket uses `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, and `E
 
 Production cadence, activation, provider collection, bucket changes, deployment and deletion require separate authorization. Merging to `main` can deploy to Railway. Retain Node refresh through native shadow/parity, cutover and a 30-day rollback period. Recovery begins with the previous complete generation. Forced replay from verified raw inputs requires separate recovery authorization. Retire a stored-format reader only after active, rollback, audit and recovery references to that format expire. A code-only rollback needs a compatible complete generation.
 
+### Choose the model behind the Pro pages
+
+The refresh builds the Pro pages with the Transparent Power Index unless `RANKING_PRO_MODEL_SHA256` names a trained P1 file in the ranking bucket. Each step below changes production and needs its own authorization.
+
+1. Upload the file with `pnpm exec tsx scripts/pro-model-release.ts upload <pro.json>`. The command stores the file under its SHA-256 digest and prints the variable to set. Nothing uses the file yet.
+2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service and run one refresh with `RANKING_FORCE_REFRESH=true`. Remove the force variable afterwards.
+3. To go back, remove `RANKING_PRO_MODEL_SHA256` and run one forced refresh again.
+
+A missing or damaged file stops the refresh before it downloads anything, and the current pages stay live. With P1, every refresh with new games rebuilds all pages. New games appear in the match list, but they change no team's Power until P1 is retrained and the new file is uploaded and selected.
+
 ## Run the native local data service
 
 With a populated local data directory:

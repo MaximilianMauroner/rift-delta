@@ -9,7 +9,7 @@ import { buildCausalContextIdentity, causalInputRow, CAUSAL_PREFIX_SCHEMA_VERSIO
 import { affectedPublicArtifacts, assertArtifactDependencyPlanMatchesSemanticChanges, type ArtifactScopeDependency, type PublicArtifactChange } from '../src/lib/incremental/artifactDependencies.ts'
 import { buildCanonicalMatchLedger, canonicalMatchLedgerKey, classifyRankingChange, parseCanonicalMatchLedger } from '../src/lib/incremental/changeClassifier.ts'
 import { buildExternalCausalBundle, reconcileExternalCausalBundle, REQUIRED_EXTERNAL_CAUSAL_SURFACES, type ExternalCausalBundle, type ExternalCausalSurfaceInput } from '../src/domains/rankings/build.ts'
-import { rankingSourceList, replayRankingState } from '../src/domains/rankings/build.ts'
+import { parseProPublication, rankingSourceList, replayRankingState } from '../src/domains/rankings/build.ts'
 import { compareSemanticArtifactMaps, type SemanticArtifactMap } from '../src/lib/incremental/semanticParity.ts'
 import { stableDigest, stableJson, type CanonicalMatchLedger, type RankingChangeClassification } from '../src/domains/rankings/build.ts'
 import { SCOUTING_INDEX_PATH, SCOUTING_SHARD_DIR } from '../src/domains/scouting/build.ts'
@@ -127,6 +127,15 @@ export type IncrementalStateBuild = {
       playerResume: Record<string, unknown>
     }
   }>
+}
+
+type ProPublication = ReturnType<typeof parseProPublication>
+type PublishedModel = Pick<StateCompatibility, 'modelVersion' | 'modelConfigHash'>
+
+function publishedModel(pro?: ProPublication): PublishedModel {
+  return pro
+    ? { modelVersion: pro.modelVersion, modelConfigHash: pro.modelConfigHash }
+    : { modelVersion: transparentGprModelMetadata.version, modelConfigHash: transparentGprModelMetadata.configHash }
 }
 
 type SnapshotBuild = Awaited<ReturnType<typeof buildStaticSnapshot>>
@@ -282,8 +291,9 @@ export async function buildRankingIncrementally({
   env = process.env,
   sourceData: providedSourceData,
   silent = false,
-  buildSnapshot = buildStaticSnapshot,
+  buildSnapshot: buildSnapshotWith = buildStaticSnapshot,
   sourceReceiptDigest,
+  pro,
 }: {
   mode: 'shadow' | 'gated'
   cause: string
@@ -300,12 +310,16 @@ export async function buildRankingIncrementally({
   silent?: boolean
   buildSnapshot?: typeof buildStaticSnapshot
   sourceReceiptDigest?: string
+  /** Sets Power instead of the built-in ratings. Its identity is saved with the state, so adding, replacing or removing it rebuilds everything. */
+  pro?: ProPublication
 }): Promise<IncrementalRankingBuildResult> {
+  const model = publishedModel(pro)
+  const buildSnapshot: typeof buildStaticSnapshot = (options) => buildSnapshotWith({ ...options, ...(pro ? { pro } : {}) })
   const sourceData = providedSourceData ?? await importRankingSourceData({ manifestPath })
   const tournamentReportInput = retainTournamentReportInput(sourceData.importedMatches, sourceData.mergedTeams)
   const importedMatchCount = sourceData.importedMatches.length
   restored = restored ? { ...restored } : undefined
-  const ledger = buildCurrentCanonicalLedger(sourceData, tournamentReportInput, restored)
+  const ledger = buildCurrentCanonicalLedger(sourceData, tournamentReportInput, restored, model)
   const auditComparison = cause === 'daily-audit'
   const comparisonMode = mode === 'shadow' || auditComparison
   const forceFull = !enabled || cause === 'manual-force'
@@ -313,7 +327,7 @@ export async function buildRankingIncrementally({
     const fullSnapshotSpan = diagnosticBegin('build.full-snapshot')
     const full = await buildSnapshot({ output, publicDataDir, reconciliationOutput, sourceData, tournamentReportInput, generatedAt, env, silent })
     diagnosticEnd(fullSnapshotSpan)
-    const state = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest)
+    const state = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest, model)
     return {
       action: 'publish-full', sourceData, build: full, state,
       metrics: baseMetrics('full-invalidation', ledger, { fullSnapshotWritten: true }),
@@ -341,13 +355,13 @@ export async function buildRankingIncrementally({
       const metadataOnly = classification.kind === 'metadata-only'
       if (metadataOnly && !restored.rootArtifact) throw new Error('metadata-only-root-artifact-missing')
       const full = await buildSnapshot({ output, publicDataDir, reconciliationOutput, sourceData, tournamentReportInput, generatedAt, env, silent })
-      const fullState = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest)
+      const fullState = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest, model)
       const restoredState = await stateFromRestoredAudit(restored, ledger)
       // The candidate is what the metadata-only path would have published.
       const candidateState = metadataOnly
         ? {
             ...restoredState,
-            compatibility: stateCompatibility(sourceData),
+            compatibility: stateCompatibility(sourceData, model),
             sourceReceiptDigest: resolvedSourceReceiptDigest(sourceReceiptDigest, ledger),
           }
         : restoredState
@@ -356,7 +370,7 @@ export async function buildRankingIncrementally({
         ? {
             ...restoredSemantic,
             '/data/ranking-summary.json': {
-              digest: prepareSemanticArtifact(metadataOnlyRootArtifact(restored.rootArtifact!, sourceData, generatedAt), { compress: false }).digest,
+              digest: prepareSemanticArtifact(metadataOnlyRootArtifact(restored.rootArtifact!, sourceData, generatedAt, pro), { compress: false }).digest,
             },
           }
         : restoredSemantic
@@ -374,9 +388,9 @@ export async function buildRankingIncrementally({
     if (classification.kind === 'full-invalidation') throw new Error(classification.reasons.join(',') || 'full-invalidation')
     if (classification.kind === 'metadata-only') {
       if (!restored.rootArtifact) throw new Error('metadata-only-root-artifact-missing')
-      const rootManifest = metadataOnlyRootArtifact(restored.rootArtifact, sourceData, generatedAt)
+      const rootManifest = metadataOnlyRootArtifact(restored.rootArtifact, sourceData, generatedAt, pro)
       const rootPrepared = prepareSemanticArtifact(rootManifest)
-      const state = buildMetadataOnlyState(sourceData, ledger, restored, sourceReceiptDigest)
+      const state = buildMetadataOnlyState(sourceData, ledger, restored, sourceReceiptDigest, model)
       const expectedLogicalPaths = Object.keys(requiredRecord(restored.publicManifest.artifacts, 'public generation artifacts')).sort()
       const changedPath = '/data/ranking-summary.json'
       await emitReconciliation(reconciliationOutput, sourceData.importedMatches, generatedAt)
@@ -400,6 +414,8 @@ export async function buildRankingIncrementally({
       }
     }
 
+    // A Pro file rates every date at once, so changed games cannot be patched in.
+    if (pro) throw new Error('pro-model-full-build')
     if (!restored.rootArtifact) throw new Error('verified-active-root-artifact-missing')
     if (mode === 'gated' && !comparisonMode) {
       sourceData.mergedTeams = {}
@@ -528,7 +544,7 @@ export async function buildRankingIncrementally({
 
     if (comparisonMode) {
       const full = await buildSnapshot({ output, publicDataDir, reconciliationOutput, sourceData, tournamentReportInput, generatedAt, env, silent })
-      const fullState = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest)
+      const fullState = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest, model)
       const report = compareSemanticArtifactMaps(
         semanticMapFromWrites(full.publicPlan.writes),
         currentSemantic,
@@ -576,7 +592,7 @@ export async function buildRankingIncrementally({
     const fallbackSpan = diagnosticBegin('build.fallback-full-snapshot')
     const full = await buildSnapshot({ output, publicDataDir, reconciliationOutput, sourceData, tournamentReportInput, generatedAt, importedMatchCount, env, silent })
     diagnosticEnd(fallbackSpan)
-    const state = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest)
+    const state = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest, model)
     const metrics = baseMetrics(classification?.kind ?? 'full-invalidation', ledger, {
       fullSnapshotWritten: true,
       fallbackReason: reason,
@@ -605,12 +621,13 @@ function buildCurrentCanonicalLedger(
   sourceData: RankingSourceImport,
   reports: TournamentReportInput,
   restored: RestoredIncrementalAuthority | undefined,
+  model: PublishedModel,
 ) {
   let previous: CanonicalMatchLedger | undefined
   if (restored) {
     try { previous = parseCanonicalMatchLedger(restored.canonicalLedger) } catch { /* fail closed in the guarded path below */ }
   }
-  return buildCanonicalMatchLedger(sourceData.matches, ledgerContext(sourceData, reports, previous))
+  return buildCanonicalMatchLedger(sourceData.matches, ledgerContext(sourceData, reports, model, previous))
 }
 
 function replayAndBuildTerminalState(
@@ -825,7 +842,7 @@ function isNumberedPagePath(path: string, prefix: string) {
   return path.startsWith(prefix) && /^\d+\.json$/.test(path.slice(prefix.length))
 }
 
-function ledgerContext(sourceData: RankingSourceImport, reports: TournamentReportInput, previous?: CanonicalMatchLedger) {
+function ledgerContext(sourceData: RankingSourceImport, reports: TournamentReportInput, model: PublishedModel, previous?: CanonicalMatchLedger) {
   const previousByKey = new Map(previous?.rows.map((row) => [row.key, row]) ?? [])
   const teamIdentity = stableDigest(sourceData.teams)
   const ratedById = new Map(sourceData.matches.map(match => [match.id, match]))
@@ -844,8 +861,7 @@ function ledgerContext(sourceData: RankingSourceImport, reports: TournamentRepor
     })),
   ].sort((a, b) => compareCodeUnits(a.utcDate ?? '', b.utcDate ?? '') || compareCodeUnits(a.key, b.key))
   return {
-    modelVersion: transparentGprModelMetadata.version,
-    modelConfigHash: transparentGprModelMetadata.configHash,
+    ...model,
     importerVersion: RANKING_REPLAY_IMPORT_VERSION,
     identityTaxonomyHash: teamIdentity,
     scheduleReceiptIdentity: stableDigest(scheduleCausalRows),
@@ -861,10 +877,9 @@ function ledgerContext(sourceData: RankingSourceImport, reports: TournamentRepor
   }
 }
 
-function stateCompatibility(sourceData: RankingSourceImport): StateCompatibility {
+function stateCompatibility(sourceData: RankingSourceImport, model: PublishedModel): StateCompatibility {
   return {
-    modelVersion: transparentGprModelMetadata.version,
-    modelConfigHash: transparentGprModelMetadata.configHash,
+    ...model,
     importerVersion: RANKING_REPLAY_IMPORT_VERSION,
     taxonomyVersion: stableDigest(sourceData.teams),
     ratingCheckpointSchemaVersion: RATING_CHECKPOINT_SCHEMA_VERSION,
@@ -982,8 +997,9 @@ async function selectReplay(
 function buildStateFromFullReplay(
   sourceData: RankingSourceImport,
   ledger: CanonicalMatchLedger,
-  generatedAt = new Date().toISOString(),
-  sourceReceiptDigest?: string,
+  generatedAt: string,
+  sourceReceiptDigest: string | undefined,
+  model: PublishedModel,
 ): IncrementalStateBuild {
   const checkpointSpan = diagnosticBegin('build.full-checkpoints', { matches: sourceData.matches.length })
   const lifecycles = tournamentLifecyclesFor(sourceData, generatedAt)
@@ -1030,7 +1046,7 @@ function buildStateFromFullReplay(
   diagnosticEnd(checkpointSpan, { checkpoints: checkpoints.length })
   if (!state || checkpoints.length === 0) throw new Error('Cannot bootstrap incremental checkpoints without rated matches')
   return {
-    ledger, compatibility: stateCompatibility(sourceData),
+    ledger, compatibility: stateCompatibility(sourceData, model),
     sourceReceiptDigest: resolvedSourceReceiptDigest(sourceReceiptDigest, ledger),
     checkpoints,
   }
@@ -1040,11 +1056,12 @@ function buildMetadataOnlyState(
   sourceData: RankingSourceImport,
   ledger: CanonicalMatchLedger,
   restored: RestoredIncrementalAuthority,
-  sourceReceiptDigest?: string,
+  sourceReceiptDigest: string | undefined,
+  model: PublishedModel,
 ): IncrementalStateBuild {
   return {
     ledger,
-    compatibility: stateCompatibility(sourceData),
+    compatibility: stateCompatibility(sourceData, model),
     sourceReceiptDigest: resolvedSourceReceiptDigest(sourceReceiptDigest, ledger),
     checkpoints: restored.stateManifest.checkpoints.map((candidate) => ({
       boundary: candidate.boundary,
@@ -1071,7 +1088,7 @@ function metadataOnlySourceList(previous: unknown, externalSources: RankingSourc
   })
 }
 
-function metadataOnlyRootArtifact(previous: Record<string, unknown>, sourceData: RankingSourceImport, generatedAt: string) {
+function metadataOnlyRootArtifact(previous: Record<string, unknown>, sourceData: RankingSourceImport, generatedAt: string, pro?: ProPublication) {
   return {
     ...previous,
     schemaVersion: PUBLIC_ARTIFACT_SCHEMA_VERSION,
@@ -1079,12 +1096,8 @@ function metadataOnlyRootArtifact(previous: Record<string, unknown>, sourceData:
     source: sourceData.source,
     dataMode: sourceData.dataMode,
     sources: metadataOnlySourceList(previous.sources, sourceData.externalSources, generatedAt),
-    model: transparentGprModelMetadata,
-    artifactMeta: artifactMetaFor({
-      generatedAt,
-      modelVersion: transparentGprModelMetadata.version,
-      modelConfigHash: transparentGprModelMetadata.configHash,
-    }),
+    model: pro ? previous.model : transparentGprModelMetadata,
+    artifactMeta: artifactMetaFor({ generatedAt, ...publishedModel(pro) }),
   }
 }
 
@@ -1098,6 +1111,9 @@ function buildTerminalState(
   persistTerminalCheckpoint: boolean,
   sourceReceiptDigest?: string,
 ): IncrementalStateBuild {
+  // Only the built-in ratings replay from checkpoints.
+  const model = publishedModel()
+
   const previous = restored.stateManifest.checkpoints
     .filter((candidate) => rawPrefixMatchesLedger(candidate.rawPrefix, prefixForDate, candidate.boundary.date))
     .map((candidate) => ({
@@ -1116,7 +1132,7 @@ function buildTerminalState(
   }
   return {
     ledger,
-    compatibility: stateCompatibility(sourceData),
+    compatibility: stateCompatibility(sourceData, model),
     sourceReceiptDigest: resolvedSourceReceiptDigest(sourceReceiptDigest, ledger),
     checkpoints: [...byBoundary.values()].sort((left, right) => compareCodeUnits(left.boundary.date, right.boundary.date) || compareCodeUnits(left.boundary.matchId, right.boundary.matchId)),
   }
