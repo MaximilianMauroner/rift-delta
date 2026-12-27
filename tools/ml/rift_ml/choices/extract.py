@@ -783,21 +783,25 @@ def read_shards(path):
     Raises `DecisionFilesError` unless every file is the one its manifest describes. A new
     extraction replaces the folder, so do not extract to a path that is still being read.
     """
-    # A combined file is the benchmark input. Sibling shards cannot prove they came from it.
-    if Path(path).is_file():
-        return None
     root = shards_dir(path)
-    return _check_shards(root) if root.exists() else None
+    if not root.exists():
+        return None
+    if Path(path).is_file():
+        raise DecisionFilesError(
+            f"Cannot tell which decisions are current. Remove {path} to use the shards, "
+            f"or remove {root} to use the combined file."
+        )
+    return _check_shards(root)
 
 
 def decision_count(path):
     """Rows in a decisions file, or in its shards when only those were written."""
+    shards = read_shards(path)
+    if shards is not None:
+        return sum(rows for _, rows in shards.values())
     if Path(path).is_file():
         return pq.ParquetFile(path).metadata.num_rows
-    shards = read_shards(path)
-    if shards is None:
-        raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
-    return sum(rows for _, rows in shards.values())
+    raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
 
 
 def export_catalog(ddragon, kits, out):
@@ -842,7 +846,7 @@ def extract_native(
     shards = shards_dir(out)
     staging = shards.with_name(shards.name + ".partial")
     run = uuid.uuid4().hex
-    # Output left by an earlier run would describe other decisions, and readers prefer shards.
+    # Readers reject ambiguous output, so remove both formats before extracting either one.
     out.unlink(missing_ok=True)
     (shards / "manifest.json").unlink(missing_ok=True)
     for folder in (shards, staging):

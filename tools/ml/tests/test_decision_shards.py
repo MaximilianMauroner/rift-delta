@@ -68,7 +68,7 @@ def test_combined_file_still_counts_without_shards(tmp_path):
     assert read_shards(path) is None and decision_count(path) == 5
 
 
-def test_combined_decisions_override_same_length_stale_shards(tmp_path):
+def test_reject_ambiguous_decisions_even_with_equal_row_counts(tmp_path):
     from rift_ml.specialists import _load_legendary_slot1_arrays
 
     def table(item):
@@ -86,5 +86,8 @@ def test_combined_decisions_override_same_length_stale_shards(tmp_path):
     _seal_shards(root, "run1")
     assert _load_legendary_slot1_arrays(path, tmp_path)["action0"].tolist() == [1001]
     pq.write_table(table(2002), path)
-    assert _load_legendary_slot1_arrays(path, tmp_path)["action0"].tolist() == [2002]
-    assert read_shards(path) is None
+    for read in (read_shards, decision_count, lambda p: _load_legendary_slot1_arrays(p, tmp_path)):
+        with pytest.raises(DecisionFilesError) as error:
+            read(path)
+        message = str(error.value)
+        assert f"Remove {path} " in message and f"remove {root} " in message

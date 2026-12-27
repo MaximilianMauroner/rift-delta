@@ -71,7 +71,8 @@ def test_sparse_timelines_use_exact_world_holdout(tmp_path, monkeypatch, arrow):
 
 @pytest.mark.parametrize("options", [dict(metadata=False), dict(missing="m97")])
 def test_reject_unverifiable_world_holdout(tmp_path, monkeypatch, options):
-    with pytest.raises(ValueError, match="holdout"):
+    message = "c2_world.*predates.*holdout.*retrain.*Colab" if "metadata" in options else "holdout"
+    with pytest.raises(ValueError, match=message):
         _probe(tmp_path, monkeypatch, **options)
 
 

@@ -706,7 +706,12 @@ def ratings(lake, ddragon, root, oof, matches, data):
     # Out-of-fold offsets omit early games, and some matches lack a timeline.
     # Neither population size identifies the primary world's held-out games.
     metadata = json.loads((root / "c2_world" / "metadata.json").read_text())
-    receipt = metadata.get("holdout")
+    if "holdout" not in metadata:
+        raise ValueError(
+            "This c2_world result predates the holdout record. Start a fresh run to "
+            "retrain and export c2_world on Colab before resuming ratings."
+        )
+    receipt = metadata["holdout"]
     n_held = receipt.get("count") if isinstance(receipt, dict) else None
     if not isinstance(n_held, int) or not 2 <= n_held < n_elig:
         raise ValueError("Ratings require a C2 holdout with calibration and test games")
