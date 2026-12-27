@@ -1071,6 +1071,59 @@ test('team identity cleanup maps exact source display aliases only', () => {
   assert.equal(canonicalTeamNameFor('DRX'), 'Kiwoom DRX')
   assert.equal(canonicalTeamNameFor('Dplus Kia'), 'Dplus KIA')
   assert.equal(canonicalTeamNameFor('Dplus KIA'), 'Dplus KIA')
+  assert.equal(canonicalTeamNameFor('Keyd Stars'), 'Vivo Keyd Stars')
+  assert.equal(canonicalTeamNameFor('Vivo Keyd Stars'), 'Vivo Keyd Stars')
+})
+
+test('community merge deduplicates Vivo Keyd Stars and Keyd Stars across sources without double-counting the extra win', () => {
+  const oracleMatches = [
+    {
+      id: 'oe-1', date: '2026-01-17', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      teamA: canonicalTeamNameFor('Vivo Keyd Stars'), teamB: 'LOUD', winner: canonicalTeamNameFor('Vivo Keyd Stars'),
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'oracles-elixir', sourceGameId: 'OE_1',
+      teamAKills: 15, teamBKills: 7, teamAGold: 64000, teamBGold: 59800,
+    },
+    {
+      id: 'oe-2', date: '2026-01-18', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      teamA: 'FURIA', teamB: canonicalTeamNameFor('Vivo Keyd Stars'), winner: 'FURIA',
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'oracles-elixir', sourceGameId: 'OE_2',
+      teamAKills: 18, teamBKills: 9, teamAGold: 66000, teamBGold: 60900,
+    },
+  ] as Parameters<typeof mergeCommunityMatchSources>[0]['oracleMatches']
+  const leaguepediaMatches = [
+    {
+      id: 'lp-1', date: '2026-01-17', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      teamA: canonicalTeamNameFor('Keyd Stars'), teamB: 'LOUD', winner: canonicalTeamNameFor('Keyd Stars'),
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_1',
+      teamAKills: 15, teamBKills: 7, teamAGold: 64000, teamBGold: 59800,
+    },
+    {
+      id: 'lp-2', date: '2026-01-18', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      teamA: 'FURIA', teamB: canonicalTeamNameFor('Keyd Stars'), winner: 'FURIA',
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_2',
+      teamAKills: 18, teamBKills: 9, teamAGold: 66000, teamBGold: 60900,
+    },
+    {
+      id: 'lp-3', date: '2026-01-24', season: 2026, patch: '26.01', event: 'CBLOL 2026 Split 1', league: 'CBLOL', region: 'CBLOL',
+      tier: 'regional-regular', phase: 'regular-season', bestOf: 1, bestOfBasis: 'provider',
+      teamA: canonicalTeamNameFor('Keyd Stars'), teamB: 'LØS', winner: canonicalTeamNameFor('Keyd Stars'),
+      teamASide: 'blue', teamBSide: 'red', sourceProvider: 'leaguepedia-cargo', sourceGameId: 'LP_3',
+      teamAKills: 14, teamBKills: 5, teamAGold: 62000, teamBGold: 56000,
+    },
+  ] as Parameters<typeof mergeCommunityMatchSources>[0]['leaguepediaMatches']
+  const merged = mergeCommunityMatchSources({ oracleMatches, leaguepediaMatches })
+  assert.equal(merged.length, 3, 'shared games must deduplicate while keeping the one extra Leaguepedia win')
+  const vksGames = merged.filter((m) => m.teamA === 'Vivo Keyd Stars' || m.teamB === 'Vivo Keyd Stars')
+  assert.equal(vksGames.length, 3)
+  assert.equal(vksGames.filter((m) => m.winner === 'Vivo Keyd Stars').length, 2)
+  assert.equal(merged.some((m) => m.teamA === 'Keyd Stars' || m.teamB === 'Keyd Stars'), false)
+})
+
+test('team identity cleanup preserves non-alias names', () => {
   assert.equal(canonicalTeamNameFor('Dplus KIA Challengers'), 'Dplus Kia Challengers')
   assert.equal(canonicalTeamNameFor('Dplus KIA Youth'), 'Dplus Kia Youth')
   assert.equal(canonicalTeamNameFor('LYON Academy'), 'LYON Academy')

@@ -1,4 +1,4 @@
-import { matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
+import { canonicalRecordLookup, hasProPosterior, matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, resolveProTeam, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -954,11 +954,12 @@ function createTournamentMovementShards({
   const cutoffModels = buildRankingModelsAtCutoffs(calendarMatches, teams, [...cutoffSpecs.values()], rankingOptions)
 
   if (pro) {
+    const proHistory = canonicalRecordLookup(pro.history)
     for (const [key, cutoff] of cutoffModels) {
       const asOfDate = cutoffSpecs.get(key)!.endDate
       // Exclude teams with no dated evidence yet. A current rating would leak later results.
       const dated = cutoff.standings.filter(({ team }) =>
-        Object.entries(pro.history?.[team] ?? {}).some(([date, value]) => date <= asOfDate && Number.isFinite(value)))
+        Object.entries(proHistory.get(canonicalTeamNameFor(team)) ?? {}).some(([date, value]) => date <= asOfDate && Number.isFinite(value)))
       const projected = posteriorStandings(dated, pro, generatedAt, { asOfDate })
       cutoffModels.set(key, { ...cutoff, standings: rankedScopedStandings(projected) })
     }
@@ -1198,7 +1199,9 @@ export function createStaticRankingData({
     ...transparentGprModelMetadata, name: 'Pro state space', version: pro.modelVersion, configHash: pro.modelConfigHash,
     parameters: { winProbabilityEloScale, winProbabilityUncertaintyScale: winProbabilityEloScale, winProbabilityUncertaintyFloor: 0,
       meta: pro.meta, edge: pro.edge, quadrature: pro.quadrature,
-      teams: Object.fromEntries(globalRanking.standings.map(({ team }) => [team, pro.teams[team]])) },
+      teams: Object.fromEntries(globalRanking.standings
+        .map(({ team }) => [team, resolveProTeam(pro, team)] as const)
+        .filter((entry): entry is readonly [string, NonNullable<typeof entry[1]>] => entry[1] !== undefined)) },
   } : transparentGprModelMetadata
   const style = pro?.styleMatchups
   const globalRankingScope: RankingScope = { ranking: globalRanking, teams }
@@ -1361,7 +1364,7 @@ export function createStaticRankingData({
         })()
       : undefined
     const snapshotStandings = withCheckpointMovement(
-      filteredStandings(snapshotScope.ranking.standings, filteredMatches, filteredTeamNames, filter, snapshotScope.teams),
+      filteredStandings(snapshotScope.ranking.standings, filteredMatches, filteredTeamNames, filter, snapshotScope.teams, pro),
       checkpointBaselineStandings,
     )
     const dssContextStandings = filter.region === 'All'
@@ -1373,6 +1376,7 @@ export function createStaticRankingData({
             teamNamesForDssContext(filteredMatches),
             filter,
             snapshotScope.teams,
+            pro,
           ),
           checkpointBaselineStandings,
         )
@@ -1679,7 +1683,9 @@ function matchImpactLookup(standings: TeamStanding[]) {
     for (const [seriesId, points] of groups) {
       const update = latestInformativeRatingUpdate(points)
       const latest = points.at(-1)
-      const expected = latest?.recordedChanceSource && points.length !== 1 ? undefined : finiteNumber(latest?.recordedSeriesWinProbability)
+      const validP1Chance = latest?.recordedChanceSource === 'p1-pregame-series'
+        || (latest?.recordedChanceSource === 'p1-pregame' && points.length === 1)
+      const expected = latest?.recordedChanceSource && !validP1Chance ? undefined : finiteNumber(latest?.recordedSeriesWinProbability)
       const displayDelta = sumTimelineRatingDeltas(points)
       lookup.set(seriesImpactKey(canonicalTeamNameFor(standing.team), seriesId), {
         delta: Number(displayDelta.toFixed(1)),
@@ -2916,6 +2922,7 @@ function filteredStandings(
   teamNames: Set<string>,
   filter: SnapshotFilter,
   teams: Record<string, TeamProfile>,
+  pro?: ProPublication,
 ) {
   if (isDefaultFilter(filter)) {
     return standings.filter((standing) => teamNames.has(standing.team))
@@ -2944,7 +2951,7 @@ function filteredStandings(
       const scopedProfile = scopedProfiles.get(standing.team)
       const league = scopedProfile?.league ?? standing.league
       const region = scopedProfile?.region ?? standing.region
-      const scopedEligibility = evaluateTeamEligibility({
+      const scopedEligibilityRaw = evaluateTeamEligibility({
         history: eligibilityHistory,
         lastDate,
         leagueLastPlayed: leagueLastPlayed.get(league),
@@ -2954,6 +2961,15 @@ function filteredStandings(
         leagueInternationalMatches: leagueInternationalMatches.get(league) ?? 0,
         isDevelopmentalTeam: isDevelopmentalTeamName(standing.team),
       })
+      const scopedEligibility = pro && !hasProPosterior(pro, standing.team)
+        ? {
+            ...scopedEligibilityRaw,
+            eligible: false,
+            reasons: scopedEligibilityRaw.reasons.includes('high-uncertainty')
+              ? scopedEligibilityRaw.reasons
+              : [...scopedEligibilityRaw.reasons, 'high-uncertainty' as const],
+          }
+        : scopedEligibilityRaw
       return {
         ...standing,
         league,

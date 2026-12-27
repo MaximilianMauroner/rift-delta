@@ -2848,6 +2848,10 @@ test('P1 tournament files agree with their index and rank teams at each cutoff',
   assert.deepEqual([gen.startRating, gen.endRating, gen.ratingDelta], [1930, 1670, -260])
   assert.deepEqual([gen.startRank, gen.endRank, gen.rankMovement], [1, 2, -1])
   assert.equal(gen.points.find(point => point[3]?.result)?.[1], 1670)
+  // A P1 file may still use an old team name. The team must stay in the tournament.
+  const renamed = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).map(([team, value]) => [team === 'Gen.G' ? 'Gen.G Esports' : team, value]))
+  const aliased = createStaticRankingData({ ...input, pro: { ...pro, teams: renamed(pro.teams), history: renamed<Record<string, number>>(pro.history) } })
+  assert.ok(aliased.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'Gen.G'))
   const partial = { ...pro, history: { ...pro.history, T1: { '2026-07-10': 1700 } } }
   const missing = createStaticRankingData({ ...input, pro: partial })
   assert.ok(!missing.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'T1'))
@@ -2878,4 +2882,130 @@ test('two games tied in a fallback Bo1 never publish the second game forecast', 
   for (const team of data.snapshots[data.defaultSnapshotKey].standings) {
     assert.ok(team.history.every(point => point.recordedSeriesWinProbability === undefined))
   }
+})
+
+test('P1-unknown teams stay unranked below lower-rated known teams in default and seasonal scopes while Dplus KIA stays rated', () => {
+  const localTeams = {
+    'Dplus KIA': { name: 'Dplus KIA', code: 'DK', region: 'LCK' as const, league: 'LCK' },
+    'Vivo Keyd Stars': { name: 'Vivo Keyd Stars', code: 'VKS', region: 'CBLOL' as const, league: 'CBLOL' },
+    'Unseen Squad': { name: 'Unseen Squad', code: 'UNS', region: 'LCK' as const, league: 'LCK' },
+  }
+  const matches = Array.from({ length: 22 }, (_, i) => {
+    const day = String(i + 1).padStart(2, '0')
+    return [
+      checkpointMatch(`dk-vks-${i}`, `2026-03-${day}`, 'LCK 2026 Spring', 'LCK', 'Dplus KIA', 'Vivo Keyd Stars', i % 2 === 0 ? 'Dplus KIA' : 'Vivo Keyd Stars'),
+      checkpointMatch(`uns-dk-${i}`, `2026-03-${day}`, 'LCK 2026 Spring', 'LCK', 'Unseen Squad', 'Dplus KIA', 'Unseen Squad'),
+    ]
+  }).flat()
+  const data = createStaticRankingData({
+    matches, teams: localTeams, rosters: {}, generatedAt: '2026-03-25T00:00:00Z',
+    pro: {
+      modelVersion: 'p1-state-space-v1', modelConfigHash: 'p1-unrated-fixture',
+      throughMs: 0, asOfMs: 0, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]],
+      teams: {
+        'Dplus KIA': { predictiveRating: 1420, predictiveUncertainty: 40, league: 'LCK', rawLogit: -0.2, leagueVariance: 0.2 },
+        'Vivo Keyd Stars': { predictiveRating: 1440, predictiveUncertainty: 45, league: 'CBLOL', rawLogit: -0.1, leagueVariance: 0.2 },
+      },
+      priorDefault: { predictiveRating: 1500, predictiveUncertainty: 60, league: 'unknown', rawLogit: 0, leagueVariance: 1.0 },
+      history: {
+        'Dplus KIA': { '2026-03-22': 1420 },
+        'Vivo Keyd Stars': { '2026-03-22': 1440 },
+      },
+    },
+  })
+  for (const key of [data.defaultSnapshotKey, snapshotKey({ season: '2026', event: 'All', region: 'All' })]) {
+    const standings = data.snapshots[key].standings
+    const dk = standings.find((row) => row.team === 'Dplus KIA')!
+    const unseen = standings.find((row) => row.team === 'Unseen Squad')!
+    assert.equal(dk.eligibility.eligible, true, `${key}: Dplus KIA must stay eligible`)
+    assert.equal(unseen.eligibility.eligible, false, `${key}: P1-unknown team must be unranked`)
+    assert.ok(dk.rank < unseen.rank, `${key}: rated Dplus KIA (1420) must rank above unranked P1-unknown team (1500 default)`)
+  }
+})
+
+test('P1 reads optional seriesPredictions for confirmed Bo3/Bo5 only and never uses guessed formats', () => {
+  const localTeams = {
+    'Gen.G': { name: 'Gen.G', code: 'GEN', region: 'LCK' as const, league: 'LCK' },
+    T1: { name: 'T1', code: 'T1', region: 'LCK' as const, league: 'LCK' },
+  }
+  const bo3Matches = [1, 2].map((gameNumber) => ({
+    ...checkpointMatch(`bo3-g${gameNumber}`, '2026-03-01', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
+    sourceGameId: `bo3-g${gameNumber}`, officialMatchId: 'series-bo3', bestOf: 3 as const, bestOfBasis: 'official' as const, gameNumber,
+  }))
+  const bo5Matches = [1, 2, 3].map((gameNumber) => ({
+    ...checkpointMatch(`bo5-g${gameNumber}`, '2026-03-05', 'LCK 2026 Playoffs', 'LCK', 'Gen.G', 'T1', 'T1'),
+    sourceGameId: `bo5-g${gameNumber}`, officialMatchId: 'series-bo5', bestOf: 5 as const, bestOfBasis: 'provider' as const, gameNumber,
+  }))
+  const guessedBo3Matches = [1, 2].map((gameNumber) => ({
+    ...checkpointMatch(`guess-g${gameNumber}`, '2026-03-09', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
+    sourceGameId: `guess-g${gameNumber}`, officialMatchId: 'series-guessed', bestOf: 1 as const, bestOfBasis: 'fallback' as const, gameNumber,
+  }))
+  const allMatches = [...bo3Matches, ...bo5Matches, ...guessedBo3Matches]
+  const basePro = {
+    modelVersion: 'p1-state-space-v1' as const,
+    modelConfigHash: 'p1-series-fixture',
+    throughMs: 0,
+    asOfMs: 0,
+    meta: [0, 0, 0],
+    edge: 0,
+    quadrature: [[0, 1]] as [number, number][],
+    teams: {
+      'Gen.G': { predictiveRating: 1580, predictiveUncertainty: 35, league: 'LCK', rawLogit: 0.4, leagueVariance: 0.1 },
+      T1: { predictiveRating: 1540, predictiveUncertainty: 35, league: 'LCK', rawLogit: 0.2, leagueVariance: 0.1 },
+    },
+    history: {
+      'Gen.G': { '2026-03-01': 1580, '2026-03-05': 1560, '2026-03-09': 1575 },
+      T1: { '2026-03-01': 1540, '2026-03-05': 1565, '2026-03-09': 1550 },
+    },
+    gamePredictions: {
+      'bo3-g1': ['Gen.G', 0.62] as [string, number],
+      'bo5-g1': ['Gen.G', 0.58] as [string, number],
+      'guess-g1': ['Gen.G', 0.61] as [string, number],
+    },
+  }
+
+  // Older pro.json without seriesPredictions: Bo3 and Bo5 show no pre-series chance.
+  const withoutSeries = createStaticRankingData({
+    matches: allMatches, teams: localTeams, rosters: {}, generatedAt: '2026-03-10T00:00:00Z', pro: basePro,
+  })
+  const oldGen = withoutSeries.snapshots[withoutSeries.defaultSnapshotKey].standings.find((row) => row.team === 'Gen.G')!
+  assert.ok(compactStanding(oldGen).recentMatches.every((m) => m.expectedWinProbability === undefined))
+
+  // Newer pro.json with seriesPredictions: confirmed Bo3/Bo5 read it; guessed format does not.
+  const withSeries = createStaticRankingData({
+    matches: allMatches, teams: localTeams, rosters: {}, generatedAt: '2026-03-10T00:00:00Z',
+    pro: {
+      ...basePro,
+      seriesPredictions: {
+        'bo3-g1': ['Gen.G', 3, 0.678901] as [string, number, number],
+        'bo5-g1': ['Gen.G', 5, 0.712345] as [string, number, number],
+        'guess-g1': ['Gen.G', 3, 0.654321] as [string, number, number],
+      },
+    },
+  })
+  const gen = withSeries.snapshots[withSeries.defaultSnapshotKey].standings.find((row) => row.team === 'Gen.G')!
+  const t1 = withSeries.snapshots[withSeries.defaultSnapshotKey].standings.find((row) => row.team === 'T1')!
+  const genRecent = compactStanding(gen).recentMatches
+  const t1Recent = compactStanding(t1).recentMatches
+  const genBo3 = genRecent.find((m) => m.date === '2026-03-01')!
+  const t1Bo5 = t1Recent.find((m) => m.date === '2026-03-05')!
+  const genGuessed = genRecent.find((m) => m.date === '2026-03-09')!
+  assert.equal(genBo3.expectedWinProbability, 0.678901)
+  assert.equal(genBo3.chanceSource, 'p1-pregame-series')
+  assert.equal(t1Bo5.expectedWinProbability, Number((1 - 0.712345).toFixed(6)))
+  assert.equal(t1Bo5.chanceSource, 'p1-pregame-series')
+  assert.equal(genGuessed.expectedWinProbability, undefined, 'guessed format must never publish a series probability')
+  assert.equal(genGuessed.chanceSource, undefined)
+
+  // Match history impact carries the series chance for confirmed Bo3/Bo5 and omits it for guessed format.
+  const matchPages = Object.values(createMatchHistoryArtifacts(withSeries).pages[withSeries.defaultSnapshotKey]).flatMap((p) => p.matches)
+  const bo3Final = matchPages.find((m) => m.id === 'bo3-g2')!
+  const bo5Final = matchPages.find((m) => m.id === 'bo5-g3')!
+  const guessFinal = matchPages.find((m) => m.id === 'guess-g2')!
+  assert.equal(bo3Final.impact.chanceSource, 'p1-pregame-series')
+  assert.equal(bo3Final.impact.expectedTeamA, 0.679)
+  assert.equal(bo5Final.impact.chanceSource, 'p1-pregame-series')
+  assert.equal(bo5Final.impact.expectedTeamB, 0.288)
+  assert.equal(guessFinal.impact.chanceSource, undefined)
+  assert.equal(guessFinal.impact.expectedTeamA, undefined)
 })

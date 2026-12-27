@@ -136,7 +136,6 @@ export function createBucketClient(config = bucketConfigFromEnv()) {
 export async function uploadRankingArtifacts({
   publicDataDir,
   rawDir,
-  fullSnapshotPath,
   manifestPath,
   statePath,
   config = bucketConfigFromEnv(),
@@ -451,14 +450,6 @@ export async function uploadRankingArtifacts({
 
   let telemetry
   if (generationalPublication) {
-    if (fullSnapshotPath) {
-      try {
-        await assertBucketLease(leaseAuthority.key, leaseAuthority, { config, client, now: now(), requireEtag: false })
-        uploads.push(await uploadFile(client, config, fullSnapshotPath, 'artifacts/latest-full.json'))
-      } catch (error) {
-        operationalWarnings.push(operationalWarning('post-commit-full-snapshot', error))
-      }
-    }
     if (refreshTelemetry) {
       try {
         telemetry = await (typeof refreshTelemetry === 'function' ? refreshTelemetry(promotionOutcome) : refreshTelemetry)
@@ -483,12 +474,6 @@ export async function uploadRankingArtifacts({
       }
     }
   } else {
-    if (fullSnapshotPath) {
-      if (leaseAuthority) await assertBucketLease(leaseAuthority.key, leaseAuthority, {
-        config, client, now: now(), requireEtag: false,
-      })
-      uploads.push(await uploadFile(client, config, fullSnapshotPath, 'artifacts/latest-full.json'))
-    }
     telemetry = refreshTelemetry
       ? await (typeof refreshTelemetry === 'function' ? refreshTelemetry(promotionOutcome) : refreshTelemetry)
       : undefined

@@ -303,18 +303,47 @@ export async function runRefreshOnce(options = {}) {
     }
 
     const dailyAuditDue = isDailyAuditDue(env, state, now())
-    const cause = refreshTriggerCause(state, { correctionAuditDue: dailyAuditDue, manual, now: now() })
+    const proModelDigest = typeof env.RANKING_PRO_MODEL_SHA256 === 'string' ? env.RANKING_PRO_MODEL_SHA256.trim() : ''
+    let cause = refreshTriggerCause(state, { correctionAuditDue: dailyAuditDue, manual, now: now() })
     const affectedIds = duePendingMatchIds(state, now())
     const affectedDate = pendingAffectedDate(state, affectedIds)
-    tracker.setContext({ cause, affectedIds, affectedDate })
-
-    if (!shouldFetchScoredProviders(state, {
+    let shouldRunChild = shouldFetchScoredProviders(state, {
       correctionAuditDue: dailyAuditDue,
       manual,
       now: now(),
-    })) {
+    })
+    let forceRebuildForPro = false
+    let proDeferred = false
+
+    if (proModelDigest && !manual && !dailyAuditDue) {
+      const proImmediate = await checkProImmediateRebuild({
+        proModelDigest,
+        refreshStatePath,
+        readRemote,
+        config,
+        client,
+      }).catch((error) => {
+        // A failed read says nothing about the published model, so it must not start a full rebuild.
+        logger.warn(`Pro model check failed; waiting for the next run: ${error instanceof Error ? error.message : String(error)}`)
+        return { needed: false }
+      })
+      if (proImmediate.needed) {
+        shouldRunChild = true
+        forceRebuildForPro = proImmediate.forceRebuild
+        if (cause === 'unchanged-scheduled-probe') cause = 'manual-force'
+      } else {
+        shouldRunChild = false
+        proDeferred = affectedIds.length > 0
+      }
+    }
+
+    tracker.setContext({ cause, affectedIds, affectedDate })
+
+    if (!shouldRunChild) {
       tracker.recordWork({ broadFetches: 0, fullBuilds: 0, incrementalBuilds: 0, uploads: 0, bytesWritten: 0, objectsWritten: 0 })
-      logger.log(`Refresh probe complete: mode=${mode} pending=${Object.keys(state.pending).length}; scored providers skipped`)
+      logger.log(proDeferred
+        ? `Refresh probe complete: mode=${mode} pending=${Object.keys(state.pending).length}; scored providers deferred until next daily rebuild (pro model active)`
+        : `Refresh probe complete: mode=${mode} pending=${Object.keys(state.pending).length}; scored providers skipped`)
     } else {
       const dueMatchIds = duePendingMatchIds(state, now())
       const finishProviderFetch = tracker.startStage('provider-fetch', { pendingMatchCount: dueMatchIds.length })
@@ -353,6 +382,7 @@ export async function runRefreshOnce(options = {}) {
               fencingToken: authority.lease.fencingToken,
               promotionEtag: authority.promotionEtag,
               cause,
+              ...(forceRebuildForPro ? { forceRefresh: true } : {}),
               affectedIds: dueMatchIds,
               affectedDate,
             })
@@ -576,14 +606,14 @@ function installChildCoordination(authority, metrics) {
   authority.promotionEtag = coordination.etag
 }
 
-export async function defaultRunChild({ env, reconciliationPath, metricsPath, runId, leaseKey, owner, fencingToken, promotionEtag, cause, affectedIds, affectedDate }, options = {}) {
+export async function defaultRunChild({ env, reconciliationPath, metricsPath, runId, leaseKey, owner, fencingToken, promotionEtag, cause, forceRefresh, affectedIds, affectedDate }, options = {}) {
   await (options.runProcess ?? runChildProcess)(process.execPath, refreshWorkerArgs('scripts/refresh-data-if-changed.mjs'), numberEnv(env, 'RANKING_REFRESH_JOB_TIMEOUT_MS', 30 * 60_000), {
     ...env,
     RANKING_RECONCILIATION_OUTPUT: reconciliationPath,
     RANKING_REFRESH_METRICS_PATH: metricsPath,
     RANKING_REFRESH_RUN_ID: runId,
     RANKING_REFRESH_CAUSE: cause,
-    ...(cause === 'daily-audit' ? { RANKING_FORCE_REFRESH: 'true' } : {}),
+    ...(cause === 'daily-audit' || forceRefresh ? { RANKING_FORCE_REFRESH: 'true' } : {}),
     RANKING_REFRESH_AFFECTED_IDS: JSON.stringify(affectedIds ?? []),
     ...(affectedDate ? { RANKING_REFRESH_AFFECTED_DATE: affectedDate } : {}),
     ...(fencingToken ? {
@@ -717,6 +747,28 @@ export function isDailyAuditDue(env, value, now) {
   if (refreshMode(env.RANKING_REFRESH_MODE) !== 'gated') return false
   const intervalMs = numberEnv(env, 'RANKING_DAILY_AUDIT_INTERVAL_MS', 24 * 60 * 60_000)
   return new Date(now).getTime() - new Date(value.lastSuccessfulDailyAuditAt ?? 0).getTime() >= intervalMs
+}
+
+async function checkProImmediateRebuild({ proModelDigest, refreshStatePath, readRemote, config, client }) {
+  const [localRefreshState, remoteRefreshState] = await Promise.all([
+    readJsonIfExists(refreshStatePath),
+    readRemote('raw/refresh-state.json', { config, client }),
+  ])
+  // The rebuild itself reads only the local state, so a repair recorded in the bucket must force it.
+  if (localRefreshState?.pendingPublication || remoteRefreshState?.value?.pendingPublication) {
+    return { needed: true, reason: 'pending-publication-repair', forceRebuild: true }
+  }
+  const active = await readRemote('active-generation.json', { config, client })
+  const generationId = active?.found && typeof active.value?.generationId === 'string' ? active.value.generationId : ''
+  if (!generationId) {
+    return { needed: true, reason: 'no-active-generation', forceRebuild: true }
+  }
+  const manifest = await readRemote(`generations/${generationId}/manifest.json`, { config, client })
+  const model = manifest?.found ? manifest.value?.model : undefined
+  if (!model || model.version !== 'p1-state-space-v1' || model.configHash !== proModelDigest) {
+    return { needed: true, reason: 'pro-model-changed', forceRebuild: true }
+  }
+  return { needed: false, reason: 'pro-model-daily-cadence', forceRebuild: false }
 }
 
 function successfulDailyAudit(metrics) {

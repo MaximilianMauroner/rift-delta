@@ -101,7 +101,6 @@ type BucketModule = {
   uploadRankingArtifacts: (options: {
     publicDataDir: string
     rawDir?: string
-    fullSnapshotPath?: string
     manifestPath?: string
     statePath?: string
     config: BucketConfig
@@ -1562,8 +1561,8 @@ test('refresh wrapper uploads refresh state after bucket publish metadata is att
       enabled: true,
       bucket: 'bucket-123',
       prefix: 'rankings',
-      artifactCount: 6,
-      uploadedCount: 6,
+      artifactCount: 5,
+      uploadedCount: 5,
       unchangedCount: 0,
       unchangedBytes: 0,
       skipped: [],
@@ -1798,7 +1797,6 @@ test('refresh workflow preserves a committed promotion and surfaces post-CAS aud
 test('bucket publisher includes the supplied full snapshot in its upload receipt', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'lol-ranking-bucket-'))
   const publicDataDir = join(tempDir, 'public-data')
-  const fullSnapshotPath = join(tempDir, 'derived', 'ranking-snapshot.full.json')
   const manifestPath = join(tempDir, 'raw', 'manifest.json')
   const statePath = join(tempDir, 'raw', 'refresh-state.json')
   const rawOraclePath = join(tempDir, 'raw', 'oracles-elixir', '2026.csv')
@@ -1817,7 +1815,6 @@ test('bucket publisher includes the supplied full snapshot in its upload receipt
     await mkdir(join(tempDir, 'raw', 'oracles-elixir'), { recursive: true })
     await writeFile(join(publicDataDir, 'ranking-summary.json'), '{}\n')
     await writeFile(join(publicDataDir, 'scopes', 'all.json'), '{}\n')
-    await writeFile(fullSnapshotPath, '{}\n')
     await writeFile(rawOraclePath, 'gameid,result\nnew,1\n')
     await writeFile(manifestPath, `${JSON.stringify({
       files: {
@@ -1830,7 +1827,6 @@ test('bucket publisher includes the supplied full snapshot in its upload receipt
     const result = await uploadRankingArtifacts({
       publicDataDir,
       rawDir: join(tempDir, 'raw'),
-      fullSnapshotPath,
       manifestPath,
       statePath,
       config,
@@ -1839,7 +1835,7 @@ test('bucket publisher includes the supplied full snapshot in its upload receipt
     const keys = sent.filter((entry) => entry.input.Body !== undefined).map((entry) => entry.input.Key).sort()
 
     assert.equal(result.enabled, true)
-    assert.equal(result.uploaded.length, 6)
+    assert.equal(result.uploaded.length, 5)
     assert.equal(result.uploadedCount, result.uploaded.length)
     assert.equal(result.uploadedBytes, result.uploaded.reduce((total, entry) => total + (entry.bytes ?? 0), 0))
     assert.deepEqual(result.skipped, [])
@@ -1851,7 +1847,6 @@ test('bucket publisher includes the supplied full snapshot in its upload receipt
       'rankings/data/ranking-summary.json',
     ])
     assert.deepEqual(keys, [
-      'rankings/artifacts/latest-full.json',
       'rankings/data/ranking-summary.json',
       'rankings/data/scopes/all.json',
       'rankings/latest-publish.json',
@@ -1885,48 +1880,6 @@ test('bucket publish receipt carries refresh telemetry without changing public a
     assert.equal(sent.some((entry) => entry.input.Key === 'rankings/artifacts/latest-full.json'), false)
     assert.equal(await bodyText(publicBody), '{}\n')
     assert.deepEqual(JSON.parse(String(receiptBody)).refreshTelemetry, refreshTelemetry)
-  } finally {
-    await rm(tempDir, { recursive: true, force: true })
-  }
-})
-
-test('bucket publisher uploads the full snapshot when a path is supplied', async () => {
-  const tempDir = await mkdtemp(join(tmpdir(), 'lol-ranking-full-bucket-'))
-  const publicDataDir = join(tempDir, 'public-data')
-  const fullSnapshotPath = join(tempDir, 'derived', 'ranking-snapshot.full.json')
-  const manifestPath = join(tempDir, 'raw', 'manifest.json')
-  const statePath = join(tempDir, 'raw', 'refresh-state.json')
-  const sent: Array<{ input: { Key: string; Bucket: string; Body?: unknown; ContentType?: string } }> = []
-  const client = {
-    async send(command: { input: { Key: string; Bucket: string; Body?: unknown; ContentType?: string } }) {
-      sent.push({ input: command.input })
-      return {}
-    },
-  }
-
-  try {
-    await mkdir(publicDataDir, { recursive: true })
-    await mkdir(join(tempDir, 'derived'), { recursive: true })
-    await mkdir(join(tempDir, 'raw'), { recursive: true })
-    await writeFile(join(publicDataDir, 'ranking-summary.json'), '{}\n')
-    await writeFile(fullSnapshotPath, '{}\n')
-    await writeFile(manifestPath, '{"files":{}}\n')
-    await writeFile(statePath, '{}\n')
-
-    const result = await uploadRankingArtifacts({
-      publicDataDir,
-      fullSnapshotPath,
-      manifestPath,
-      statePath,
-      config: bucketConfig(),
-      client,
-    })
-
-    assert.equal(result.uploaded.some((entry) => entry.key === 'rankings/artifacts/latest-full.json'), true)
-    assert.deepEqual(result.skipped, [])
-    const snapshot = sent.find((entry) => entry.input.Key === 'rankings/artifacts/latest-full.json')
-    assert.ok(snapshot)
-    assert.equal(await bodyText(snapshot.input.Body), '{}\n')
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }

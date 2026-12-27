@@ -111,4 +111,12 @@ test('P1 keeps valid impact but requires a matched pregame source before showing
   const verified = seriesRatingChange(marked, true, 1)
   assert.equal(verified.kind, 'applied')
   assert.deepEqual([verified.chance, verified.upset], [0.1, true])
+  const series = { ...match, impact: { ...match.impact, chanceSource: 'p1-pregame-series' as const } }
+  const shown = seriesRatingChange(series, true)
+  assert.equal(shown.kind, 'applied')
+  assert.deepEqual([shown.chance, shown.upset], [0.1, true])
+  for (const invalid of [{ seriesState: 'unknown' as const }, { seriesWinsA: 1, seriesWinsB: 0 }, { bestOf: 1 as const }]) {
+    const change = seriesRatingChange({ ...series, ...invalid }, true)
+    assert.equal('chance' in change ? change.chance : undefined, undefined)
+  }
 })

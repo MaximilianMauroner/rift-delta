@@ -164,6 +164,20 @@ def transfer_check(games, rows, ratings):
     }
 
 
+def series_predictions(games, rows):
+    """Pre-match blue series win probabilities for game 1 of each confirmed decisive series."""
+    exported = {}
+    for g, r in zip(games, rows, strict=True):
+        best_of = g.get("best_of")
+        if g.get("game") != 1 or best_of not in (1, 3, 5):
+            continue
+        prob = state_space.series_probability(
+            r["z"], best_of, r["edge"], g.get("side_known_preplay", False)
+        )
+        exported[g["gameid"]] = [g["teamname"][-2], int(best_of), round(float(prob), 6)]
+    return exported
+
+
 def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
     with threadpool_limits(limits=1):
         games = state_space.read_games(lake)
@@ -254,6 +268,9 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
                 g["gameid"]: [g["teamname"][10], round(float(r["p"]), 6)]
                 for g, r in zip(games, rows, strict=True)
             },
+            # Per game 1 of a series with a confirmed format (Bo1/Bo3/Bo5):
+            # [blueTeamName, bestOf, strictly pre-match blue series win probability].
+            "seriesPredictions": series_predictions(games, rows),
             # The web contract reads three coefficients. The fourth rescales a
             # lobby-known side edge, which the web does not yet apply.
             "meta": model.meta[:3].tolist(),

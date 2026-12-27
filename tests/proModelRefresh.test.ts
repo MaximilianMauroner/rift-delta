@@ -10,6 +10,7 @@ import { prepareStateCheckpoint, prepareStateObject, stateObjectReferenceFor } f
 import { buildRankingIncrementally, type IncrementalRankingBuildResult, type RestoredIncrementalAuthority } from '../scripts/incremental-ranking-orchestrator.ts'
 import { loadProModel, PRO_MODEL_ENV, uploadProModel } from '../scripts/pro-model-release.ts'
 import { acquireBucketLease, readActiveContentAddressedGeneration } from '../scripts/railway-bucket.mjs'
+import { runRefreshOnce } from '../scripts/refresh-once.mjs'
 import { proRulesVersion, type ProPublication } from '../src/domains/rankings/internal/projections/proPosterior.ts'
 import { reportGame, reportSource } from './tournamentReportFixtures.ts'
 
@@ -150,6 +151,175 @@ test('forced refreshes publish the Pro ratings and go back to the built-in ones'
     assert.equal(await liveHash(), second)
     assert.equal((await refresh({})).incrementalAction, 'publish-full')
     assert.equal(await live(), builtIn)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily rebuild while force, model change, repair, retry, and unset run at once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pro-model-daily-cadence-'))
+  try {
+    const digestA = 'a'.repeat(64)
+    const digestB = 'b'.repeat(64)
+    const config = { enabled: true, bucket: 'b', prefix: 'rankings', endpoint: 'https://bucket.test', region: 'auto', accessKeyId: 'a', secretAccessKey: 's' }
+    const baseEnv = {
+      RANKING_REFRESH_MODE: 'gated',
+      RANKING_TRIGGER_STATE: join(root, 'trigger-state.json'),
+      RANKING_REFRESH_STATE: join(root, 'refresh-state.json'),
+      RANKING_RECONCILIATION_OUTPUT: join(root, 'reconciliation.json'),
+      RANKING_REFRESH_METRICS_PATH: join(root, 'metrics.json'),
+      RAILWAY_GIT_COMMIT_SHA: 'abc1234',
+      RAILWAY_DEPLOYMENT_ID: 'dep-1',
+      RAILWAY_ENVIRONMENT_ID: 'env-1',
+      RAILWAY_SERVICE_ID: 'svc-1',
+    }
+    const remote = new Map<string, { value: unknown; etag: string }>()
+    let etagSeq = 0
+    let failingRead = ''
+    const putRemote = (key: string, value: unknown) => {
+      const etag = `"e${++etagSeq}"`
+      remote.set(key, { value: structuredClone(value), etag })
+      return etag
+    }
+    putRemote('active-generation.json', { generationId: 'gen-1' })
+    putRemote('generations/gen-1/manifest.json', { model: { version: 'p1-state-space-v1', configHash: digestA } })
+    putRemote('raw/refresh-state.json', { schemaVersion: 1, status: 'refreshed' })
+    putRemote('raw/refresh-trigger-state.json', {
+      schemaVersion: 1, generation: 1, mode: 'gated', checkedAt: '2026-07-01T00:00:00.000Z',
+      observationWatermark: '2026-07-01T00:00:00.000Z', acknowledged: {}, pending: {}, expired: {},
+      lastSuccessfulDailyAuditAt: '2026-07-01T00:00:00.000Z',
+      metrics: { probeCount: 1, probeFailureCount: 0, completedDetectedCount: 0, providerFetchCount: 0 },
+    })
+
+    const completedMatch = (matchId: string, startTime: string) => ({
+      matchId, state: 'completed', startTime,
+      teams: [{ id: 't1', name: 'Gen.G', outcome: 'win', gameWins: 2 }, { id: 't2', name: 'T1', outcome: 'loss', gameWins: 0 }],
+    })
+
+    const childCalls: Array<{ cause: string; forceRefresh?: string; affectedIds: string[] }> = []
+    const runOnce = async ({ at, env = {}, events = [], childBehavior }: {
+      at: string
+      env?: Record<string, string | undefined>
+      events?: unknown[]
+      childBehavior?: (input: Record<string, unknown>) => Promise<void>
+    }) => {
+      const leaseEtag = `"lease-${++etagSeq}"`
+      const fullEnv: Record<string, string | undefined> = { ...baseEnv, ...env }
+      for (const [k, v] of Object.entries(fullEnv)) if (v === undefined) delete fullEnv[k]
+      return runRefreshOnce({
+        env: fullEnv,
+        now: () => new Date(at),
+        bucketConfig: config,
+        bucketClient: {} as never,
+        logger: { log() {}, warn() {}, error() {} },
+        publishRolloutEvidence: async () => ({ status: 'skipped' }),
+        acquireLease: async () => ({ acquired: true, lease: { owner: 'o', fencingToken: 1, expiresAt: new Date(Date.parse(at) + 45 * 60_000).toISOString() }, etag: leaseEtag, promotionEtag: leaseEtag }),
+        renewLease: async () => ({ renewed: true, lease: { owner: 'o', fencingToken: 1, expiresAt: new Date(Date.parse(at) + 45 * 60_000).toISOString() }, etag: leaseEtag, promotionEtag: leaseEtag }),
+        assertLease: async () => ({ lease: { owner: 'o', fencingToken: 1 }, etag: leaseEtag }),
+        releaseLease: async () => ({ released: true }),
+        readBucketJson: async (key: string) => {
+          if (failingRead === key) throw new Error('simulated bucket read failure')
+          const hit = remote.get(key)
+          return hit ? { found: true, value: structuredClone(hit.value), etag: hit.etag } : { found: false }
+        },
+        writeBucketJson: async (key: string, value: unknown) => ({ written: true, etag: putRemote(key, value) }),
+        fetchProbe: async () => ({ checkedAt: at, coverageComplete: true, coverageStart: at, coverageEnd: at, events, requestCount: 1, retryCount: 0 }),
+        readJson: async () => ({ matches: [{ matchId: 'm1', status: 'exact', canonicalSeriesId: 's1', scoredGameIds: ['g1'] }] }),
+        runChild: async (input: Record<string, unknown>) => {
+          const childEnv = input.env as Record<string, string | undefined>
+          childCalls.push({
+            cause: String(input.cause),
+            forceRefresh: input.forceRefresh ? 'true' : childEnv.RANKING_FORCE_REFRESH,
+            affectedIds: (input.affectedIds as string[]) ?? [],
+          })
+          if (childBehavior) await childBehavior(input)
+        },
+      })
+    }
+
+    // 1. New game arrives 1 hour after last daily audit: must defer, keep game pending, zero downloads/builds.
+    const deferred = await runOnce({
+      at: '2026-07-01T01:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestA },
+      events: [completedMatch('m1', '2026-07-01T00:30:00.000Z')],
+    })
+    assert.equal(childCalls.length, 0, 'new game under active P1 must wait for daily rebuild')
+    assert.ok((deferred.state as { pending: Record<string, { attempts: number }> }).pending.m1, 'waiting game must stay in pending')
+    assert.equal((deferred.state as { pending: Record<string, { attempts: number }> }).pending.m1.attempts, 0, 'waiting game must not be marked attempted')
+    assert.equal((deferred.state as { acknowledged: Record<string, unknown> }).acknowledged.m1, undefined, 'waiting game must not be marked published')
+    assert.equal((deferred.metrics as { work: { broadFetches: number; fullBuilds: number } }).work.broadFetches, 0)
+    assert.equal((deferred.metrics as { work: { fullBuilds: number } }).work.fullBuilds, 0)
+
+    // A failed bucket read says nothing about the published model, so it must not start a rebuild.
+    for (const key of ['raw/refresh-state.json', 'active-generation.json', 'generations/gen-1/manifest.json']) {
+      failingRead = key
+      await runOnce({ at: '2026-07-01T01:30:00.000Z', env: { [PRO_MODEL_ENV]: digestA } })
+      assert.equal(childCalls.length, 0, `a failed read of ${key} must not start a rebuild`)
+    }
+    failingRead = ''
+
+    // 2. Forced run rebuilds immediately.
+    await runOnce({
+      at: '2026-07-01T02:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestA, RANKING_FORCE_REFRESH: 'true' },
+    })
+    assert.equal(childCalls.length, 1, 'forced run must rebuild at once')
+    assert.equal(childCalls[0]!.cause, 'manual-force')
+
+    // 3. Changed model digest rebuilds immediately.
+    await runOnce({
+      at: '2026-07-01T03:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestB },
+    })
+    assert.equal(childCalls.length, 2, 'changed model file must rebuild at once')
+    assert.equal(childCalls[1]!.forceRefresh, 'true')
+
+    // 4. Repair after a failed publication rebuilds immediately.
+    putRemote('raw/refresh-state.json', { schemaVersion: 1, status: 'refreshed', pendingPublication: 'bucket' })
+    await runOnce({
+      at: '2026-07-01T04:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestA },
+    })
+    assert.equal(childCalls.length, 3, 'pending publication repair must rebuild at once')
+    assert.equal(childCalls[2]!.forceRefresh, 'true', 'a repair recorded only in the bucket must not end as unchanged')
+    putRemote('raw/refresh-state.json', { schemaVersion: 1, status: 'refreshed' })
+
+    // 5. Daily rebuild due at +24h: fails -> retried next hour -> succeeds and updates audit timestamp.
+    await assert.rejects(runOnce({
+      at: '2026-07-02T00:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestA },
+      childBehavior: async () => { throw new Error('simulated daily rebuild failure') },
+    }), /simulated daily rebuild failure/)
+    assert.equal(childCalls.length, 4)
+    assert.equal(childCalls[3]!.cause, 'daily-audit')
+
+    const retried = await runOnce({
+      at: '2026-07-02T01:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: digestA },
+      childBehavior: async (input) => {
+        await writeFile(String(input.metricsPath), JSON.stringify({
+          schemaVersion: 1, runId: input.runId, mode: 'gated', cause: 'daily-audit', result: 'completed',
+          startedAt: '2026-07-02T01:00:00.000Z', finishedAt: '2026-07-02T01:01:00.000Z', durationMs: 60_000,
+          stages: [
+            { name: 'crunch', result: 'completed', output: { incremental: false, fullSnapshotWritten: true } },
+            { name: 'semantic-parity', result: 'not-applicable', output: { parity: null } },
+            { name: 'promotion', result: 'completed', output: { promotedAt: '2026-07-02T01:01:00.000Z' } },
+            { name: 'full-audit-receipt', result: 'completed', output: { status: 'uploaded' } },
+          ],
+          coordination: { owner: 'o', fencingToken: 1, etag: String(input.promotionEtag) },
+        }))
+      },
+    })
+    assert.equal(childCalls.length, 5, 'failed daily rebuild must retry next hour')
+    assert.equal(childCalls[4]!.cause, 'daily-audit')
+    assert.equal((retried.state as { lastSuccessfulDailyAuditAt: string }).lastSuccessfulDailyAuditAt, '2026-07-02T01:00:00.000Z')
+
+    // 6. Without RANKING_PRO_MODEL_SHA256, a new game rebuilds immediately (unchanged behavior).
+    await runOnce({
+      at: '2026-07-02T02:00:00.000Z',
+      env: { [PRO_MODEL_ENV]: undefined },
+      events: [completedMatch('m2', '2026-07-02T01:30:00.000Z')],
+    })
+    assert.equal(childCalls.length, 6, 'without RANKING_PRO_MODEL_SHA256 new games must rebuild immediately')
+    assert.equal(childCalls[5]!.cause, 'pending-match')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 

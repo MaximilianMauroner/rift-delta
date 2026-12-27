@@ -103,7 +103,7 @@ Without a forced run, redeploy the service after changing the variable. The swit
 
 The site can show the previous pages for a few minutes after a run, until its cache expires.
 
-A missing or damaged file stops the refresh before it downloads any match data, and the current pages stay live. With P1, every refresh with new games rebuilds all pages. New games appear in the match list, but they change no team's Power until P1 is retrained and the new file is uploaded and selected.
+A missing or damaged file stops the refresh before it downloads any match data, and the current pages stay live. With P1, scheduled refreshes rebuild at most once a day; new games wait in the pending queue for the next daily rebuild unless a forced run, model change, or publication repair triggers an immediate rebuild, and a failed daily rebuild retries the next hour. New games appear in the match list after that rebuild, but they change no team's Power until P1 is retrained and the new file is uploaded and selected. Pre-match win chances for confirmed best-of-3 and best-of-5 series read the optional `seriesPredictions` field in `pro.json`, so they appear only after the next P1 retraining; older files continue to show best-of-1 chances only.
 
 ## Run the native local data service
 

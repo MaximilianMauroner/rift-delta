@@ -365,8 +365,10 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
       durationMs: monotonicNow() - hashingStarted,
       output: { fileCount: fingerprint.files.length },
     })
+    const proModelDigest = env[PRO_MODEL_ENV]?.trim() || null
+    const modelChanged = (previousState?.publishedProModelSha256 ?? null) !== proModelDigest
     const repairRequired = Boolean(previousState?.pendingPublication)
-    const changed = force || repairRequired || previousState?.publishedFingerprint !== fingerprint.fingerprint
+    const changed = force || repairRequired || modelChanged || previousState?.publishedFingerprint !== fingerprint.fingerprint
 
     if (!changed) {
       const state = {
@@ -434,6 +436,7 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
       refreshedAt: new Date().toISOString(),
       fingerprint: fingerprint.fingerprint,
       publishedFingerprint: previousState?.publishedFingerprint,
+      publishedProModelSha256: previousState?.publishedProModelSha256,
       pendingPublication: previousState?.pendingPublication,
       healthFingerprint: fingerprint.healthFingerprint,
       previousFingerprint: previousState?.fingerprint,
@@ -701,6 +704,7 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
     if (incrementalBuild?.action === 'no-change') {
       delete state.pendingPublication
       state.publishedFingerprint = fingerprint.fingerprint
+      state.publishedProModelSha256 = proModelDigest
       state.crunch = { skipped: true, reason: 'canonical-ledger-unchanged' }
       state.publish = { skipped: true, reason: 'canonical-ledger-unchanged' }
       terminalResult = 'unchanged'
@@ -822,7 +826,6 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
         const bucketPublish = await publishRankingArtifacts({
           publicDataDir: incrementalBuild?.build?.publicDataDir ?? publicDataDir,
           rawDir,
-          fullSnapshotPath: incrementalBuild?.action === 'publish-incremental' ? undefined : output,
           manifestPath,
           statePath,
           config: bucketConfig,
@@ -922,7 +925,7 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
             }
             state.lastRun = refreshTelemetry
             return promotion?.completed
-              ? { ...state, publishedFingerprint: fingerprint.fingerprint, pendingPublication: undefined }
+              ? { ...state, publishedFingerprint: fingerprint.fingerprint, publishedProModelSha256: proModelDigest, pendingPublication: undefined }
               : state
           },
         })
@@ -990,7 +993,10 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
 
     state.lastRun ??= completeRefreshMetrics(metrics.snapshot({ result: 'completed' }))
     if (!skipCrunch && (state.pendingPublication === 'local' || publishedBucket)) delete state.pendingPublication
-    if (!skipCrunch && !state.pendingPublication) state.publishedFingerprint = fingerprint.fingerprint
+    if (!skipCrunch && !state.pendingPublication) {
+      state.publishedFingerprint = fingerprint.fingerprint
+      state.publishedProModelSha256 = proModelDigest
+    }
     await writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`)
     console.log(`Source data changed; refreshed ranking artifacts for ${start} through ${end}.`)
     return {
