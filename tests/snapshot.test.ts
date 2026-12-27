@@ -2879,3 +2879,42 @@ test('two games tied in a fallback Bo1 never publish the second game forecast', 
     assert.ok(team.history.every(point => point.recordedSeriesWinProbability === undefined))
   }
 })
+
+test('P1-unknown teams stay unranked below lower-rated known teams in default and seasonal scopes while Dplus KIA stays rated', () => {
+  const localTeams = {
+    'Dplus KIA': { name: 'Dplus KIA', code: 'DK', region: 'LCK' as const, league: 'LCK' },
+    'Vivo Keyd Stars': { name: 'Vivo Keyd Stars', code: 'VKS', region: 'CBLOL' as const, league: 'CBLOL' },
+    'Unseen Squad': { name: 'Unseen Squad', code: 'UNS', region: 'LCK' as const, league: 'LCK' },
+  }
+  const matches = Array.from({ length: 22 }, (_, i) => {
+    const day = String(i + 1).padStart(2, '0')
+    return [
+      checkpointMatch(`dk-vks-${i}`, `2026-03-${day}`, 'LCK 2026 Spring', 'LCK', 'Dplus KIA', 'Vivo Keyd Stars', i % 2 === 0 ? 'Dplus KIA' : 'Vivo Keyd Stars'),
+      checkpointMatch(`uns-dk-${i}`, `2026-03-${day}`, 'LCK 2026 Spring', 'LCK', 'Unseen Squad', 'Dplus KIA', 'Unseen Squad'),
+    ]
+  }).flat()
+  const data = createStaticRankingData({
+    matches, teams: localTeams, rosters: {}, generatedAt: '2026-03-25T00:00:00Z',
+    pro: {
+      modelVersion: 'p1-state-space-v1', modelConfigHash: 'p1-unrated-fixture',
+      throughMs: 0, asOfMs: 0, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]],
+      teams: {
+        'Dplus KIA': { predictiveRating: 1420, predictiveUncertainty: 40, league: 'LCK', rawLogit: -0.2, leagueVariance: 0.2 },
+        'Vivo Keyd Stars': { predictiveRating: 1440, predictiveUncertainty: 45, league: 'CBLOL', rawLogit: -0.1, leagueVariance: 0.2 },
+      },
+      priorDefault: { predictiveRating: 1500, predictiveUncertainty: 60, league: 'unknown', rawLogit: 0, leagueVariance: 1.0 },
+      history: {
+        'Dplus KIA': { '2026-03-22': 1420 },
+        'Vivo Keyd Stars': { '2026-03-22': 1440 },
+      },
+    },
+  })
+  for (const key of [data.defaultSnapshotKey, snapshotKey({ season: '2026', event: 'All', region: 'All' })]) {
+    const standings = data.snapshots[key].standings
+    const dk = standings.find((row) => row.team === 'Dplus KIA')!
+    const unseen = standings.find((row) => row.team === 'Unseen Squad')!
+    assert.equal(dk.eligibility.eligible, true, `${key}: Dplus KIA must stay eligible`)
+    assert.equal(unseen.eligibility.eligible, false, `${key}: P1-unknown team must be unranked`)
+    assert.ok(dk.rank < unseen.rank, `${key}: rated Dplus KIA (1420) must rank above unranked P1-unknown team (1500 default)`)
+  }
+})

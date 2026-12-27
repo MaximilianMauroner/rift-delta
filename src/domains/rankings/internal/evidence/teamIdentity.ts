@@ -34,6 +34,7 @@ const baseKnownTeamIdentities: Record<string, TeamProfile> = {
   'Team Secret': { name: 'Team Secret', code: 'TS', region: 'LCP', league: 'LCP' },
   'Team Secret Whales': { name: 'Team Secret Whales', code: 'TSW', region: 'LCP', league: 'LCP' },
   'Top Esports': { name: 'Top Esports', code: 'TES', region: 'LPL', league: 'LPL' },
+  'Vivo Keyd Stars': { name: 'Vivo Keyd Stars', code: 'VKS', region: 'CBLOL', league: 'CBLOL' },
   'Weibo Gaming': { name: 'Weibo Gaming', code: 'WBG', region: 'LPL', league: 'LPL' },
 }
 
@@ -60,6 +61,7 @@ const exactTeamAliases: Record<string, string> = {
   'Dplus KIA Youth': 'Dplus Kia Youth',
   GIANTX: 'GiantX',
   'Gen.G Esports': 'Gen.G',
+  'Keyd Stars': 'Vivo Keyd Stars',
   'LYON (2024 American Team)': 'LYON',
   LOS: 'LØS',
   'MIBR.LOS': 'LØS',

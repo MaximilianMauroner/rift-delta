@@ -154,6 +154,40 @@ function projectHistoryPoints(
   })
 }
 
+function canonicalRecordLookup<T>(record: Record<string, T> | undefined) {
+  const byCanonical = new Map<string, T>()
+  if (!record) return byCanonical
+  for (const [key, value] of Object.entries(record)) {
+    const canonical = canonicalTeamNameFor(key)
+    if (!byCanonical.has(canonical) || key === canonical) byCanonical.set(canonical, value)
+  }
+  return byCanonical
+}
+
+export function resolveProTeam(pro: Pick<ProPublication, 'teams'>, teamName: string): ProPosterior | undefined {
+  if (Object.hasOwn(pro.teams, teamName)) return pro.teams[teamName]
+  const canonical = canonicalTeamNameFor(teamName)
+  if (Object.hasOwn(pro.teams, canonical)) return pro.teams[canonical]
+  for (const [key, value] of Object.entries(pro.teams)) {
+    if (canonicalTeamNameFor(key) === canonical) return value
+  }
+  return undefined
+}
+
+export function hasProPosterior(pro: Pick<ProPublication, 'teams'>, teamName: string): boolean {
+  return resolveProTeam(pro, teamName) !== undefined
+}
+
+function unratedProEligibility(eligibility: TeamStanding['eligibility']): TeamStanding['eligibility'] {
+  return {
+    ...eligibility,
+    eligible: false,
+    reasons: eligibility.reasons.includes('high-uncertainty')
+      ? eligibility.reasons
+      : [...eligibility.reasons, 'high-uncertainty'],
+  }
+}
+
 function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
   const dates = new Set<string>()
   for (const standing of standings) {
@@ -162,6 +196,7 @@ function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
   if (dates.size === 0) return standings
   const sortedDates = [...dates].sort(compareCodeUnits)
   const latestRating = new Map<string, number>()
+  const eligibleByTeam = new Map(standings.map((standing) => [standing.team, standing.eligibility.eligible]))
   const byTeamDate = new Map<string, Map<string, number>>()
   for (const standing of standings) {
     const map = new Map<string, number>()
@@ -175,7 +210,10 @@ function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
       if (value !== undefined) latestRating.set(team, value)
     }
     const ranked = [...latestRating.entries()]
-      .sort(([leftTeam, left], [rightTeam, right]) => right - left || compareCodeUnits(leftTeam, rightTeam))
+      .sort(([leftTeam, left], [rightTeam, right]) =>
+        Number(Boolean(eligibleByTeam.get(rightTeam))) - Number(Boolean(eligibleByTeam.get(leftTeam)))
+        || right - left
+        || compareCodeUnits(leftTeam, rightTeam))
     const map = new Map<string, number>()
     ranked.forEach(([team], index) => map.set(team, index + 1))
     rankAtDate.set(date, map)
@@ -197,11 +235,19 @@ export function posteriorStandings(
 ) {
   if (!usableProHeader(pro, Date.parse(generatedAt))) throw new Error('Invalid Pro snapshot')
   const asOfDate = options?.asOfDate
+  const teamMap = canonicalRecordLookup(pro.teams)
+  const historyMap = canonicalRecordLookup(pro.history)
+  const uncertaintyMap = canonicalRecordLookup(pro.uncertaintyHistory)
+  const gameHistoryMap = canonicalRecordLookup(pro.gameHistory)
   const mapped = standings.map(standing => {
-    const row = pro.teams[standing.team] ?? (pro.priorDefault ? { ...pro.priorDefault, league: standing.league } : undefined)
+    const canonical = canonicalTeamNameFor(standing.team)
+    const knownRow = Object.hasOwn(pro.teams, standing.team) ? pro.teams[standing.team] : teamMap.get(canonical)
+    const known = knownRow !== undefined
+    const row = knownRow ?? (pro.priorDefault ? { ...pro.priorDefault, league: standing.league } : undefined)
     if (!row || !usableProRow(row)) throw new Error(`Missing Pro posterior for ${standing.team}`)
-    const series = pro.history?.[standing.team]
-    const uncertaintySeries = pro.uncertaintyHistory?.[standing.team]
+    const series = (pro.history && Object.hasOwn(pro.history, standing.team) ? pro.history[standing.team] : undefined) ?? historyMap.get(canonical)
+    const uncertaintySeries = (pro.uncertaintyHistory && Object.hasOwn(pro.uncertaintyHistory, standing.team) ? pro.uncertaintyHistory[standing.team] : undefined) ?? uncertaintyMap.get(canonical)
+    const gameSeries = (pro.gameHistory && Object.hasOwn(pro.gameHistory, standing.team) ? pro.gameHistory[standing.team] : undefined) ?? gameHistoryMap.get(canonical)
     const rating = asOfDate
       ? (lookupDateRating(series, asOfDate) ?? row.predictiveRating)
       : row.predictiveRating
@@ -209,11 +255,13 @@ export function posteriorStandings(
       ? (lookupDateRating(uncertaintySeries, asOfDate) ?? row.predictiveUncertainty)
       : row.predictiveUncertainty
     const history = projectHistoryPoints(standing.history, standing.team, pro, series, uncertaintySeries,
-      pro.gameHistory?.[standing.team], rating, uncertainty)
+      gameSeries, rating, uncertainty)
     const priorPoint = history.length >= 2 ? history[history.length - 2] : undefined
     const previousRating = pro.history ? (priorPoint?.rating ?? initialTeamRating) : standing.previousRating
+    const eligibility = known ? standing.eligibility : unratedProEligibility(standing.eligibility)
     return { ...standing, rating, previousRating, uncertainty, predictiveRating: rating, predictiveUncertainty: uncertainty,
       delta: Number((rating - previousRating).toFixed(2)), baseRating: rating, leagueAdjustment: 0,
+      eligibility,
       history,
       ratingComponents: { leagueAnchor: initialTeamRating, teamStableOffset: rating - initialTeamRating,
         rosterPriorOffset: 0, momentum: 0, contextAdjustment: 0, uncertainty } }

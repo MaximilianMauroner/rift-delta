@@ -291,9 +291,43 @@ describe('proPosterior history and checkpoints', () => {
     assert.deepEqual(gen.history.map((p) => p.ratingComponents.uncertainty), [38, 26])
     assert.equal(newcomer.rating, 1500)
     assert.equal(newcomer.uncertainty, 95)
+    assert.equal(newcomer.eligibility.eligible, false, 'teams unknown to P1 must be unranked instead of ranking at the default prior')
+    assert.ok(newcomer.eligibility.reasons.includes('high-uncertainty'))
+    assert.equal(gen.eligibility.eligible, true)
 
     const checkpoint = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z', { asOfDate: '2026-03-15' })
     assert.equal(checkpoint.find((s) => s.team === 'Gen.G')!.uncertainty, 38)
+  })
+
+  it('keeps Dplus KIA rated even when pro.json keys its alias and leaves unknown P1 teams unranked below rated teams', () => {
+    const pro: ProPublication = {
+      ...samplePro,
+      teams: {
+        'Dplus Kia': { predictiveRating: 1420, predictiveUncertainty: 40, league: 'LCK', leagueVariance: 0.2, rawLogit: -0.2 },
+        'Vivo Keyd Stars': { predictiveRating: 1460, predictiveUncertainty: 45, league: 'CBLOL', leagueVariance: 0.3, rawLogit: -0.1 },
+      },
+      priorDefault: {
+        predictiveRating: 1500,
+        predictiveUncertainty: 80,
+        league: 'unknown',
+        leagueVariance: 1.5,
+        rawLogit: 0,
+      },
+    }
+    const standings = [
+      makeStanding('Dplus KIA', [makePoint('2026-03-01', 1420, 2)]),
+      makeStanding('Vivo Keyd Stars', [makePoint('2026-03-01', 1460, 1)]),
+      makeStanding('Unknown Roster', [makePoint('2026-03-01', 1500, 3)]),
+    ]
+    const projected = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z')
+    const dk = projected.find((s) => s.team === 'Dplus KIA')!
+    const vks = projected.find((s) => s.team === 'Vivo Keyd Stars')!
+    const unknown = projected.find((s) => s.team === 'Unknown Roster')!
+    assert.equal(dk.eligibility.eligible, true)
+    assert.equal(dk.rating, 1420)
+    assert.equal(vks.eligibility.eligible, true)
+    assert.equal(vks.rating, 1460)
+    assert.equal(unknown.eligibility.eligible, false)
   })
 
   it('computes calibrated P1 uncertainty bands with same-league variance cancellation', () => {
