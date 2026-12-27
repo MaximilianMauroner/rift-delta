@@ -581,14 +581,14 @@ test('cold start deadline begins after artifact sync, and the default allows a 3
   const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-deadline-'))
   t.after(() => rm(tempDir, { recursive: true, force: true }))
   const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 20 })
-  const artifactManager = staticArtifactManager(fakeGeneration('release-slow-sync'), { syncDelayMs: 1_200 })
+  const artifactManager = staticArtifactManager(fakeGeneration('release-slow-sync'), { syncDelayMs: 8_500 })
   const supervisor = createModelInferenceSupervisor({
     mode: 'lazy',
     binaryPath: process.execPath,
     binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
     artifactManager,
     // Shorter than the sync: a deadline started before sync would expire before the child spawns.
-    startupTimeoutMs: 1_000,
+    startupTimeoutMs: 8_000,
     idleTimeoutMs: 60_000,
     logger: captureLogger().logger,
   })
