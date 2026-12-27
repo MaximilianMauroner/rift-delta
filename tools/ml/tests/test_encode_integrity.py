@@ -68,3 +68,28 @@ def test_native_packed_id_limit(lake, tmp_path, kind):
     assert games_io.load_games(flat)[0].x[-1, 0, 2 if kind == "champ" else 3] == 33000
     with pytest.raises(ValueError, match="packed .*ID"):
         games_io.materialize_games(lake, data, tmp_path / "packed", packed=True, threads=1)
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_interrupted_replacement_is_not_readable(lake, tmp_path, packed):
+    out = games_io.materialize_games(lake, catalog(), tmp_path / "out", threads=1, packed=packed)
+    load = games_io.load_packed_index if packed else games_io.load_games
+    # A single-file Parquet dataset still reads as the old index, but the
+    # encoder cannot rename a regular file over it. Fail after replacing data.
+    index = out / "games_index.parquet"
+    old = index.rename(out / "old.parquet")
+    index.mkdir()
+    old.rename(index / "part.parquet")
+    assert load(out)
+    tensor = out / ("packed_champ.i16" if packed else "games_x.f32")
+    before = tensor.read_bytes()
+    with pytest.raises(RuntimeError, match="directory"):
+        games_io.materialize_games(lake, catalog(champ=12), out, threads=1, packed=packed)
+    assert tensor.read_bytes() != before
+    with pytest.raises(FileNotFoundError, match="games_x.json"):
+        load(out)
+    # A later clean retry must publish a usable generation.
+    (index / "part.parquet").unlink()
+    index.rmdir()
+    games_io.materialize_games(lake, catalog(champ=12), out, threads=1, packed=packed)
+    assert load(out)

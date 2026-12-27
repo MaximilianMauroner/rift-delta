@@ -751,7 +751,6 @@ fn run(args: Args) -> Result<()> {
             "Expected contiguous matches",
         )));
     }
-    out_file.sync_all()?;
     drop(out_file);
 
     write_index(
@@ -775,14 +774,34 @@ fn run(args: Args) -> Result<()> {
         "structure": structures.is_some(),
         "form": true,
     });
-    std::fs::write(
-        args.out.join("games_x.json.tmp"),
-        serde_json::to_vec_pretty(&header)?,
-    )?;
-    for name in ["games_x.f32", "games_index.parquet", "games_x.json"] {
-        std::fs::rename(args.out.join(format!("{name}.tmp")), args.out.join(name))?;
-    }
+    publish(&args.out, &["games_x.f32"], &header)?;
     eprintln!("rift-ml-encode: {} games, {} rows", games.len(), total_rows);
+    Ok(())
+}
+
+/// Single-writer cache. Both readers require the header, so invalidate the
+/// previous generation before replacing any file and publish the header last.
+fn publish(out: &Path, tensors: &[&str], header: &serde_json::Value) -> Result<()> {
+    let dir = File::open(out)?;
+    let marker = out.join("games_x.json");
+    let staged = out.join("games_x.json.tmp");
+    std::fs::write(&staged, serde_json::to_vec_pretty(header)?)?;
+    let files = tensors.iter().copied().chain(["games_index.parquet"]);
+    for name in files.clone() {
+        File::open(out.join(format!("{name}.tmp")))?.sync_all()?;
+    }
+    File::open(&staged)?.sync_all()?;
+    match std::fs::remove_file(&marker) {
+        Ok(()) => dir.sync_all()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    for name in files {
+        std::fs::rename(out.join(format!("{name}.tmp")), out.join(name))?;
+    }
+    dir.sync_all()?;
+    std::fs::rename(staged, marker)?;
+    dir.sync_all()?;
     Ok(())
 }
 
@@ -1263,16 +1282,7 @@ fn run_packed(
         "structure": has_structure,
         "form": true,
     });
-    std::fs::write(
-        args.out.join("games_x.json.tmp"),
-        serde_json::to_vec_pretty(&header)?,
-    )?;
-    for name in names
-        .into_iter()
-        .chain(["games_index.parquet", "games_x.json"])
-    {
-        std::fs::rename(args.out.join(format!("{name}.tmp")), args.out.join(name))?;
-    }
+    publish(&args.out, &names, &header)?;
     tmp_guard.armed = false;
     eprintln!(
         "rift-ml-encode --packed: {} games, {} rows",
