@@ -2940,7 +2940,11 @@ test('P1 reads optional seriesPredictions for confirmed Bo3/Bo5 only and never u
     ...checkpointMatch(`guess-g${gameNumber}`, '2026-03-09', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
     sourceGameId: `guess-g${gameNumber}`, officialMatchId: 'series-guessed', bestOf: 1 as const, bestOfBasis: 'fallback' as const, gameNumber,
   }))
-  const allMatches = [...bo3Matches, ...bo5Matches, ...guessedBo3Matches]
+  const singleGame = {
+    ...checkpointMatch('single-g1', '2026-03-10', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
+    sourceGameId: 'single-g1', bestOf: 1 as const, bestOfBasis: 'fallback' as const, gameNumber: 1,
+  }
+  const allMatches = [...bo3Matches, ...bo5Matches, ...guessedBo3Matches, singleGame]
   const basePro = {
     modelVersion: 'p1-state-space-v1' as const,
     modelConfigHash: 'p1-series-fixture',
@@ -2961,6 +2965,7 @@ test('P1 reads optional seriesPredictions for confirmed Bo3/Bo5 only and never u
       'bo3-g1': ['Gen.G', 0.62] as [string, number],
       'bo5-g1': ['Gen.G', 0.58] as [string, number],
       'guess-g1': ['Gen.G', 0.61] as [string, number],
+      'single-g1': ['Gen.G', 0.57] as [string, number],
     },
   }
 
@@ -2969,7 +2974,9 @@ test('P1 reads optional seriesPredictions for confirmed Bo3/Bo5 only and never u
     matches: allMatches, teams: localTeams, rosters: {}, generatedAt: '2026-03-10T00:00:00Z', pro: basePro,
   })
   const oldGen = withoutSeries.snapshots[withoutSeries.defaultSnapshotKey].standings.find((row) => row.team === 'Gen.G')!
-  assert.ok(compactStanding(oldGen).recentMatches.every((m) => m.expectedWinProbability === undefined))
+  const oldRecent = compactStanding(oldGen).recentMatches
+  assert.ok(oldRecent.filter((m) => m.date !== '2026-03-10').every((m) => m.expectedWinProbability === undefined))
+  assert.equal(oldRecent.find((m) => m.date === '2026-03-10')!.expectedWinProbability, 0.57, 'a single finished game shows its game chance without a stated format')
 
   // Newer pro.json with seriesPredictions: confirmed Bo3/Bo5 read it; guessed format does not.
   const withSeries = createStaticRankingData({

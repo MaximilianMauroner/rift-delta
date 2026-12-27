@@ -277,6 +277,9 @@ test('daily audit defaults on in gated mode, is due from last success, and bypas
   assert.equal(isDailyAuditDue({}, {}, '2026-07-23T00:00:00Z'), true)
   assert.equal(isDailyAuditDue({}, { lastSuccessfulDailyAuditAt: '2026-07-22T12:00:00Z' }, '2026-07-23T00:00:00Z'), false)
   assert.equal(isDailyAuditDue({ RANKING_REFRESH_MODE: 'shadow' }, {}, '2026-07-23T00:00:00Z'), false)
+  const finished = { lastSuccessfulDailyAuditAt: '2026-07-22T01:07:00Z' }
+  assert.equal(isDailyAuditDue({}, finished, '2026-07-23T00:04:00Z'), false)
+  assert.equal(isDailyAuditDue({}, finished, '2026-07-23T01:01:00Z'), true, 'the daily audit keeps its hour')
   let childRuns = 0
   const result = await runRefreshOnce({
     ...baseOptions([]),

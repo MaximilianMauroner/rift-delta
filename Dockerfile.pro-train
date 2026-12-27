@@ -1,0 +1,56 @@
+# Scheduled Railway cron image for P1 Pro model training only (Node 24 + Python 3.13).
+FROM node:24-bookworm-slim AS node-deps
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile --prod
+
+FROM python:3.13-slim-bookworm
+WORKDIR /app
+
+COPY --from=node-deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-deps /app/node_modules ./node_modules
+
+RUN pip install --no-cache-dir \
+  numpy==2.5.5 \
+  scipy==1.18.1 \
+  scikit-learn==1.10.0 \
+  pyarrow==26.0.1 \
+  orjson==3.13.0 \
+  threadpoolctl==3.8.0
+
+COPY package.json ./
+COPY scripts/benchmark-diagnostics.mjs \
+     scripts/bucket-object-concurrency.mjs \
+     scripts/diagnostic-profile-lifecycle.mjs \
+     scripts/generation-publication.mjs \
+     scripts/incremental-state-storage.mjs \
+     scripts/local-data-manifest.js \
+     scripts/pro-model-release.ts \
+     scripts/pro-train.ts \
+     scripts/public-artifact-storage.mjs \
+     scripts/railway-bucket.mjs \
+     scripts/raw-source-storage.mjs \
+     scripts/refresh-worker-memory.mjs \
+     scripts/replace-directory.ts \
+     scripts/s3-put-retry.mjs \
+     ./scripts/
+COPY src/data/teamBranding.ts src/data/teamBranding.generated.ts ./src/data/
+COPY src/domains/rankings ./src/domains/rankings
+COPY src/lib/ratingSeriesEngine.ts ./src/lib/
+COPY src/shared ./src/shared
+COPY tools/ml/rift_ml/__init__.py tools/ml/rift_ml/compute.py ./tools/ml/rift_ml/
+COPY tools/ml/rift_ml/contracts ./tools/ml/rift_ml/contracts
+COPY tools/ml/rift_ml/lake/__init__.py tools/ml/rift_ml/lake/pro.py ./tools/ml/rift_ml/lake/
+COPY tools/ml/rift_ml/pro ./tools/ml/rift_ml/pro
+
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin protrain
+
+ENV OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    RIFT_PRO_SCHEDULED_TRAIN=1 \
+    PYTHONPATH=/app/tools/ml
+
+USER protrain
+CMD ["node", "scripts/pro-train.ts"]

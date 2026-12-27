@@ -80,13 +80,25 @@ Production cadence, activation, provider collection, bucket changes, deployment 
 
 ### Choose the model behind the Pro pages
 
-The refresh builds the Pro pages with the Transparent Power Index unless `RANKING_PRO_MODEL_SHA256` names a trained P1 file in the ranking bucket. Each step below changes production and needs its own authorization.
+The refresh builds the Pro pages with the Transparent Power Index unless `RANKING_PRO_MODEL_SHA256` names a trained P1 file in the ranking bucket (a lowercase 64-character SHA-256 digest) or `auto` to follow `pro-models/current.json`. Each step below changes production and needs its own authorization.
 
-**Switch on, or replace the file**
+**Switch on, or replace a pinned file**
 
 1. Upload the file with `railway run -s ranking-refresh -- pnpm exec tsx scripts/pro-model-release.ts upload <pro.json>`, which supplies the bucket credentials. The command stores the file under its SHA-256 digest and prints the variable to set. Nothing uses the file yet.
 2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service to the printed digest.
 3. Do a forced run.
+
+**Scheduled P1 retraining (every 3 days)**
+
+A separate Railway cron service (`railway.pro-train.toml`, `Dockerfile.pro-train`) retrains only the P1 Pro model from the retained raw match files in the live bucket generation (no provider downloads):
+
+- The cron fires daily at 00:40 UTC and reads only `pro-models/current.json`. If fewer than 71 hours have passed since `trainedAt`, it exits immediately with `"result":"unchanged"`. A rejected or failed run retries the next day. The daily rebuild keeps its hour from day to day unless a run fails, so check that hour with `railway cron list -s ranking-refresh` and move the cron if training no longer comes shortly before it.
+- If the live generation's raw match files match those of the last trained file, it exits without training.
+- Before selecting a new file, `scripts/pro-train.ts` checks publication integrity, value ranges, matching results, lost games and teams, the end date, shared-game pre-game prediction stability, and shared-game log loss and accuracy against the current file. The first run has no pointer and compares with the P1 file behind the live pages. Any failure exits non-zero and leaves `pro-models/current.json` unchanged.
+- On pass, it uploads the file under `pro-models/<sha256>.json` first, then conditionally updates `pro-models/current.json` (`If-Match` / `If-None-Match`).
+- Turn on: deploy the `pro-train` cron service with `railway.pro-train.toml` and the ranking bucket variables (`BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT`, optional `RANKING_BUCKET_PREFIX`), let one run publish `pro-models/current.json`, then set `RANKING_PRO_MODEL_SHA256=auto` on `ranking-refresh` and redeploy. With `auto`, a newly trained pointer waits for the next daily rebuild (hourly runs stay cheap and do not read the pointer).
+- Turn off: set `RANKING_PRO_MODEL_SHA256` on `ranking-refresh` back to a pinned SHA-256 digest (to freeze the current model) or remove `RANKING_PRO_MODEL_SHA256` (to return to the Transparent Power Index), then redeploy or do a forced run. Pause or remove the `pro-train` cron service to stop retraining.
+- See the last result: inspect `railway logs -s pro-train` for the single-line `PRO_TRAIN_METRIC` JSON summary (`result`, `seconds`, `peakMemoryBytes`, `games`, `throughMs`, `digest`, `reason`), or read `pro-models/current.json` in the ranking bucket.
 
 **Go back to the Transparent Power Index**
 
@@ -103,7 +115,7 @@ Without a forced run, redeploy the service after changing the variable. The swit
 
 The site can show the previous pages for a few minutes after a run, until its cache expires.
 
-A missing or damaged file stops the refresh before it downloads any match data, and the current pages stay live. With P1, scheduled refreshes rebuild at most once a day; new games wait in the pending queue for the next daily rebuild unless a forced run, model change, or publication repair triggers an immediate rebuild, and a failed daily rebuild retries the next hour. New games appear in the match list after that rebuild, but they change no team's Power until P1 is retrained and the new file is uploaded and selected. Pre-match win chances for confirmed best-of-3 and best-of-5 series read the optional `seriesPredictions` field in `pro.json`, so they appear only after the next P1 retraining; older files continue to show best-of-1 chances only.
+A missing or damaged pointer or file stops a rebuild before it downloads any match data, never falls back to the Transparent Power Index, and keeps the current pages live. With P1, scheduled refreshes rebuild at most once a day; new games wait in the pending queue for the next daily rebuild unless a forced run, pinned model change, or publication repair triggers an immediate rebuild, and a failed daily rebuild retries the next hour. New games appear in the match list after that rebuild, and they update team Power on the next daily rebuild after P1 is retrained. Pre-match win chances for confirmed best-of-3 and best-of-5 series read the optional `seriesPredictions` field in `pro.json`, so they appear only after the next P1 retraining; older files continue to show best-of-1 chances only.
 
 ## Run the native local data service
 

@@ -1,6 +1,6 @@
 # Repository instructions
 
-Use retained or fixture data only. Keep development and lightweight checks local. **Run all ML training and heavy ML compute on Google Colab only, never on a local machine or the coding VM.** This includes small fits, resumes, preprocessing and packing for training, full parity replays and ML benchmarks. Use a private Colab runtime and only authorized inputs. If Colab is unavailable, stop and tell Max the specific blocker. Never fall back to local compute.
+Use retained or fixture data only. Keep development and lightweight checks local. **Run all ML training and heavy ML compute on Google Colab only, never on a local machine or the coding VM.** This includes small fits, resumes, preprocessing and packing for training, full parity replays and ML benchmarks. Use a private Colab runtime and only authorized inputs. If Colab is unavailable, stop and tell Max the specific blocker. Never fall back to local compute. The sole owner-approved exception is the scheduled Railway cron job that trains the P1 Pro model with the Pro publisher (`scripts/pro-train.ts` via `rift_ml.pro.scheduled`); local and coding-VM execution remain forbidden.
 
 Provider collection, production activation, bucket changes, deployment and deletion require explicit authorization.
 
