@@ -9,6 +9,7 @@ import torch
 
 from rift_ml import entities
 from rift_ml.compute import require_colab
+from rift_ml.contracts.manifest import holdout_receipt
 from rift_ml.world_model.features import assign_roles, read_games
 from rift_ml.world_model.train import fit, score, split
 
@@ -64,6 +65,7 @@ def main():
     metadata = {
         "config": config,
         "metrics": metrics,
+        "holdout": holdout_receipt([game.match["match_id"] for game in test]),
         "entities": json.loads((args.entities / "manifest.json").read_text()),
     }
     runtime.export(args.output, test[0].x, metadata)

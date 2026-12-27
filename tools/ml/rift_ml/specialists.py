@@ -22,6 +22,7 @@ from .choices.extract import (
 )
 from .choices.serve import fit_choices, fit_choices_parquet
 from .choices.validation import hidden_champion_ll, lead_balance, random_item_placebo
+from .contracts.manifest import holdout_receipt
 from .draft.model import fit, kit_matrix
 from .lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir
 from .ratings.impact import attribute
@@ -659,8 +660,7 @@ def ratings(lake, ddragon, root, oof, matches, data):
     else:
         offsets = {}
     if isinstance(matches, pa.Table):
-        total_matches = matches.num_rows
-        if offsets and total_matches:
+        if offsets and matches.num_rows:
             m_ids_col = matches["match_id"].combine_chunks()
             elig_mask = pc.is_in(m_ids_col, value_set=pa.array(list(offsets.keys()), type=pa.string()))
             elig_tbl = matches.filter(elig_mask).combine_chunks()
@@ -686,7 +686,6 @@ def ratings(lake, ddragon, root, oof, matches, data):
             else np.empty(0, dtype=np.float64)
         )
     else:
-        total_matches = len(matches)
         eligible = [m for m in matches if m["match_id"] in offsets]
         n_elig = len(eligible)
         elig_mids = [m["match_id"] for m in eligible]
@@ -704,9 +703,16 @@ def ratings(lake, ddragon, root, oof, matches, data):
             (int(m["patch"].replace(".", "")) for m in eligible), dtype=np.float64, count=n_elig
         )
 
-    # The last tenth was also excluded from the deployed C2 fit.
-    held_start = max(0, n_elig - max(2, total_matches // 10))
-    n_held = n_elig - held_start
+    # Out-of-fold offsets omit early games, and some matches lack a timeline.
+    # Neither population size identifies the primary world's held-out games.
+    metadata = json.loads((root / "c2_world" / "metadata.json").read_text())
+    receipt = metadata.get("holdout")
+    n_held = receipt.get("count") if isinstance(receipt, dict) else None
+    if not isinstance(n_held, int) or not 2 <= n_held < n_elig:
+        raise ValueError("Ratings require a C2 holdout with calibration and test games")
+    held_start = n_elig - n_held
+    if (elig_creation[1:] < elig_creation[:-1]).any() or holdout_receipt(elig_mids[held_start:]) != receipt:
+        raise ValueError("Eligible matches do not end with the chronological C2 holdout")
     split = n_held // 2
     cal_idx = np.arange(held_start, held_start + split, dtype=np.int64)
     test_idx = np.arange(held_start + split, n_elig, dtype=np.int64)

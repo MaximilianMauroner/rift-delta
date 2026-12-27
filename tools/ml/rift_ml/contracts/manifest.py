@@ -1,7 +1,7 @@
 """One directory per slot. Verify against a trusted manifest before loading."""
 
 import json
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import Protocol
 
@@ -66,3 +66,8 @@ def verify_manifest(directory, slot=None):
     if data != _manifest(root, slot or data.get("slot")):
         raise ValueError("Checkpoint digest or slot mismatch")
     return data
+
+
+def holdout_receipt(match_ids):
+    """Bind the ordered C2 test games to the checkpoint without publishing match IDs."""
+    return dict(count=len(match_ids), sha256=sha256(json.dumps(match_ids).encode()).hexdigest())
