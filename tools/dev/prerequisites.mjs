@@ -6,6 +6,38 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const repositoryRoot = fileURLToPath(new URL('../..', import.meta.url))
 
+// Verification and the optional pytest suite must agree even in a linked worktree.
+export function mlPython(env = process.env) {
+  const common = spawnSync('git', ['rev-parse', '--git-common-dir'], { env, encoding: 'utf8' })
+  const root = common.status === 0 ? resolve(common.stdout.trim(), '..') : process.cwd()
+  const explicit = env.RIFT_ML_PYTHON
+  const candidates = explicit === undefined
+    ? [resolve(root, '.agents/artifacts/ml-venv/bin/python'), 'python3']
+    : [explicit]
+  const probe = `
+import json, sys
+from importlib.util import find_spec
+packages = 'pytest numpy scipy sklearn torch pyarrow orjson lightgbm onnxruntime threadpoolctl'.split()
+missing = ', '.join(p for p in packages if find_spec(p) is None) if sys.version_info[:2] == (3, 12) else 'Python 3.12'
+print(json.dumps(dict(missing=missing) if missing else dict(python=sys.executable)))
+`
+  let reason = 'Python 3.12'
+  for (const candidate of candidates) {
+    try {
+      const check = spawnSync(candidate, ['-B', '-c', probe], { env, encoding: 'utf8', timeout: 10_000 })
+      if (check.error) throw check.error
+      if (check.status !== 0) throw new Error(check.stderr.trim() || 'interpreter probe failed')
+      const { python, missing } = JSON.parse(check.stdout)
+      if (python) return { python }
+      reason = missing || reason
+      if (explicit !== undefined) throw new Error(`missing ${reason}`)
+    } catch (error) {
+      if (explicit !== undefined) throw new Error(`Invalid RIFT_ML_PYTHON="${explicit}" — ${error.message}`, { cause: error })
+    }
+  }
+  return { skip: `Offline ML regressions skipped (missing ${reason}). Set RIFT_ML_PYTHON to a Python 3.12 environment with tools/ml dependencies.` }
+}
+
 function versionParts(version) {
   const parts = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(version)
   if (!parts) throw new Error(`Unsupported version ${version}`)

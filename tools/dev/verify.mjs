@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { requirePrerequisites } from './prerequisites.mjs'
+import { mlPython, requirePrerequisites } from './prerequisites.mjs'
 
 requirePrerequisites('node')
 
@@ -64,7 +64,7 @@ function parsePorcelainPaths(status) {
 // HEAD (the ledger check reads history), every dirty/untracked/non-excluded-ignored file as
 // it is on disk (so a dirty tree still caches), the installed packages, the Node and pnpm
 // versions, and a few settings.
-async function fingerprint() {
+async function fingerprint(ml) {
   // The Gamba consumer parity test (../gamba or GAMBA_CONSUMER_ROOT) is outside the unit tier, so it is no input.
   if (!canCache()) {
     return null
@@ -78,7 +78,7 @@ async function fingerprint() {
     ])
     const pnpmVersion = /\bpnpm\/(\S+)/u.exec(environment.npm_config_user_agent ?? '')?.[1] ?? null
     const hash = createHash('sha256').update(JSON.stringify([
-      head.trim(), status, process.platform, process.arch, process.version, pnpmVersion,
+      head.trim(), status, process.platform, process.arch, process.version, pnpmVersion, ml,
       keyedEnvironment.map((name) => [name, environment[name] ?? null]),
     ]))
     const paths = [...new Set([
@@ -121,15 +121,17 @@ async function verifyFull() {
 
 const fresh = process.argv.includes('--fresh')
 const cacheable = canCache()
-const key = fresh || !cacheable ? null : await fingerprint()
+const ml = mlPython(environment)
+const key = fresh || !cacheable ? null : await fingerprint(ml)
 const receipt = key ? await readReceipt() : null
 if (receipt?.key === key && typeof receipt.verifiedAt === 'string') {
   console.log(`Reused successful verification from ${receipt.verifiedAt}. Run pnpm verify --fresh to rerun every check.`)
+  if (ml.skip) console.log(ml.skip)
 } else {
   if (cacheable) await rm(receiptPath, { force: true }).catch(() => {})
   process.exitCode = await verifyFull()
   if (process.exitCode === 0 && cacheable) {
-    const postKey = await fingerprint()
+    const postKey = await fingerprint(ml)
     if (postKey && (fresh || postKey === key)) {
       const tempPath = join(cacheDir, `${randomUUID()}.json`)
       try {
