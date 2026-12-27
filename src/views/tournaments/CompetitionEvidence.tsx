@@ -61,9 +61,9 @@ export function CompetitionEvidence({ event, forecasts, source, now, timezone }:
   const accuracy = useMemo(() => forecastAccuracy(event.series, ledger, source), [event, ledger, source])
   return <div className="grid min-w-0 divide-y divide-line text-sm">
     <details className="min-w-0 py-3">
-      <SectionSummary>Schedule difficulty · Reference-team standardized</SectionSummary>
+      <SectionSummary>Schedule difficulty · Against the average team</SectionSummary>
       {schedule?.length && basis ? <>
-        <p className="my-2 text-xs text-muted">Higher is harder. Mean chance each opponent beats the same team with average published Power and uncertainty. Neutral side, scheduled format, current ratings through {formatDate(basis.ratingDataAsOf.slice(0, 10))} · {basis.model.version}. Counts show covered series.</p>
+        <p className="my-2 text-xs text-muted">Higher is harder. The percentage shows how often these opponents would beat a team of average strength. Each series counts once, using its scheduled format, neutral sides and ratings through {formatDate(basis.ratingDataAsOf.slice(0, 10))} · {basis.model.version}. Counts show covered series.</p>
         <Table>
           <TableHeader><TableRow><TableHead>Team</TableHead><TableHead>Completed</TableHead><TableHead>Remaining</TableHead><TableHead>Unrated</TableHead></TableRow></TableHeader>
           <TableBody>{schedule.map((row, i) => <TableRow key={i}>

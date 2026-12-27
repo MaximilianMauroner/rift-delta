@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { CompetitionEvidence } from '../src/views/tournaments/CompetitionEvidence'
+import { posteriorOdds } from '../src/domains/rankings/internal/projections/proPosterior.ts'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, pinPreMatchReceipt } from '../src/domains/tournaments/forecast'
@@ -12,7 +14,7 @@ import { TeamDependencies } from '../src/views/rankings/TeamDossier'
 import { laneVariation, targetedBanDepletion } from '../src/views/scouting/performance'
 import { forecastAccuracy, matchImportance, scheduleDifficulty } from '../src/views/tournaments/competitionEvidenceModel'
 import { swissOutlook } from '../src/views/tournaments/swissOutlookModel'
-import { worldsBasis, worldsFixture } from './fixtures/worldsFixtures'
+import { worldsBasis, worldsEvent, worldsFixture } from './fixtures/worldsFixtures'
 
 const source = 'lolesports-persisted-site-api'
 const now = Date.parse('2026-10-19T12:00:00Z')
@@ -201,4 +203,41 @@ test('Swiss outlook refuses future ratings and unreviewed sources', () => {
   assert.throws(() => swissOutlook({ swiss, forecast: { basis, seriesSource: 'leaguepedia-cargo' } }), /unavailable/)
   basis.ratingPublishedAt = '2027-01-01'
   assert.throws(() => swissOutlook({ swiss, forecast: { basis, seriesSource: source } }), /cutoff/)
+})
+
+test('schedule difficulty uses the average predictive team independent of field order and league', () => {
+  const basis = worldsBasis()
+  const ratings = [1850, 1750, 1300]
+  const field = ['LCK1', 'LPL1', 'LCS1'].map((code, index) => ({
+    ...basis.snapshot.standings.find(row => row.code === code)!,
+    rating: ratings[index], predictiveRating: ratings[index], predictiveUncertainty: 60 + index * 10,
+  }))
+  basis.snapshot.standings = field
+  const series = [{ ...fixture(), bestOf: 1 }]
+  const difficulty = () => scheduleDifficulty(series, basis, source)!.find(row => row.name === 'LCK1')!.upcoming!
+  const teams = Object.fromEntries(field.map(row => [row.team, {
+    predictiveRating: row.predictiveRating, predictiveUncertainty: row.predictiveUncertainty,
+    league: row.code === 'LCS1' ? 'Other' : 'Shared', leagueVariance: 0.3, rawLogit: 0,
+  }]))
+  const params = { teams, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]] as [number, number][] }
+  basis.model = { ...basis.model, version: 'p1-state-space-v1', parameters: params }
+  const expected = posteriorOdds(teams[field[1].team], {
+    predictiveRating: 4900 / 3, predictiveUncertainty: 70, league: '', leagueVariance: 0, rawLogit: 0,
+  }, params, 1, 0).series
+  assert.ok(expected > 0.5)
+  assert.equal(difficulty(), expected)
+  basis.snapshot.standings = field.toReversed()
+  assert.equal(difficulty(), expected)
+  basis.model = worldsBasis().model
+  assert.ok(difficulty() > 0.5)
+  basis.snapshot.standings = field
+  assert.ok(difficulty() > 0.5)
+})
+
+test('schedule difficulty explains the opponent comparison in plain language', () => {
+  const html = renderToStaticMarkup(createElement(CompetitionEvidence, {
+    event: { ...worldsEvent(), series: [fixture()] }, source, now, timezone: 'UTC', forecasts: { basis: worldsBasis(), ledger: emptyForecastLedger },
+  }))
+  assert.match(html, /Schedule difficulty · Against the average team/)
+  assert.match(html, /opponents would beat a team of average strength/)
 })
