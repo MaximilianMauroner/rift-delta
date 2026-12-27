@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureReferencePublicData } from '../../scripts/reference-public-data.mjs'
-import { requirePrerequisites } from './prerequisites.mjs'
+import { mlPython, requirePrerequisites } from './prerequisites.mjs'
 
 // Modes:
 //   (none)          every test outside tests/dps/, browser journeys included (pnpm test:ranking)
@@ -125,7 +125,9 @@ if (mode === '--file') {
 
   if (mode === '--unit') {
     requirePrerequisites('node')
+    const { skip } = mlPython()
     process.exitCode = await run(otherTests.filter((path) => !notUnit.has(path)), availableParallelism())
+    if (skip) console.log(skip)
   } else {
     requirePrerequisites('node', 'browser')
     await ensureReferencePublicData()
