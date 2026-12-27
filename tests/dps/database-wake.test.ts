@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createServer, connect, type Socket } from "node:net";
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { closeDatabase, database, query, transaction } from "../../scripts/dps/db/client.ts";
 
@@ -49,9 +49,10 @@ describe.skipIf(!fixtureUrl)("database dependency wake and uncertain writes", ()
   test("removes stale idle sockets without crashing, then retains reads and writes", async () => {
     const client = await database().connect();
     const result = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    const removed = new Promise<PoolClient>((resolve) => database().once("remove", resolve));
     client.release();
     await admin.query("SELECT pg_terminate_backend($1)", [result.rows[0]!.pid]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await removed).toBe(client);
     await query("INSERT INTO wake_fixture VALUES ('retained', 7)");
     await closeDatabase();
     expect(await query("SELECT value FROM wake_fixture WHERE id='retained'")).toEqual([

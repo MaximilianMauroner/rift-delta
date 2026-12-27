@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
+import { createServer, request as httpRequest, type ServerResponse, type IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { createSessionToken, SESSION_COOKIE } from '../scripts/dps/auth/session.ts'
 import {
   buildChildEnv,
@@ -56,6 +56,7 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ detail: 'Unsupported patch ' + parsed.patch }))
     return
   }
+  if (parsed.gate) await fetch(parsed.gate)
   if (parsed.delayMs) await new Promise((r) => setTimeout(r, parsed.delayMs))
   if (parsed.crashSelf) {
     res.destroy()
@@ -82,6 +83,25 @@ process.on('SIGTERM', shutdown)
 process.on('SIGINT', shutdown)
 `, 'utf8')
   return scriptPath
+}
+
+// The fake child calls back only after reading the full inference request.
+// Hold its response until shutdown has started, or until the child is killed.
+async function requestGate(t: TestContext) {
+  let pending: ServerResponse | undefined
+  const gate = createServer((_request, response) => { pending = response })
+  await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    gate.close()
+    gate.closeAllConnections()
+  })
+  const address = gate.address()
+  assert.ok(address && typeof address !== 'string')
+  return {
+    body: JSON.stringify({ gate: `http://127.0.0.1:${address.port}/` }),
+    entered: () => t.waitFor(() => assert.ok(pending), { timeout: 10_000 }),
+    release: () => pending!.end(),
+  }
 }
 
 function sendHttp(
@@ -114,8 +134,8 @@ async function startRailwayServer(env: Record<string, string>) {
     env: { ...process.env, PORT: '0', HOST: '127.0.0.1', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  let stdout = ''
   const port = await new Promise<number>((resolve, reject) => {
-    let stdout = ''
     let stderr = ''
     const onExit = (code: number | null) => reject(new Error(`railway-server exited early (${code}): ${stderr}`))
     child.once('exit', onExit)
@@ -132,6 +152,7 @@ async function startRailwayServer(env: Record<string, string>) {
   return {
     port,
     child,
+    shuttingDown: () => stdout.includes('Railway server received SIGTERM, shutting down'),
     async close() {
       if (child.exitCode !== null) return
       const exitPromise = new Promise<void>((resolve) => child.once('exit', () => resolve()))
@@ -280,9 +301,7 @@ test('lazy supervisor enforces single-flight startup across 20 concurrent cold r
   assert.equal(pro3.status, 429)
   assert.ok(Number(pro3.headers?.['retry-after']) >= 1)
 
-  // Wait past idleTimeoutMs (250ms) and verify graceful SIGTERM shutdown to STOPPED.
-  await new Promise((r) => setTimeout(r, 450))
-  assert.equal(supervisor.status().state, 'STOPPED')
+  await t.waitFor(() => assert.equal(supervisor.status().state, 'STOPPED'), { timeout: 10_000 })
   assert.ok(supervisor.status().lastStoppedAt)
 
   // Next eligible request cleanly restarts a fresh child process.
@@ -303,8 +322,7 @@ test('lazy supervisor enforces single-flight startup across 20 concurrent cold r
     bodyBuffer: Buffer.from('{"crashSelf":true}'),
   })
   assert.equal(crashed.status, 503)
-  await new Promise((r) => setTimeout(r, 80))
-  assert.equal(supervisor.status().state, 'STOPPED')
+  await t.waitFor(() => assert.equal(supervisor.status().state, 'STOPPED'), { timeout: 10_000 })
 
   const recovered = await supervisor.forwardRequest({
     pathname: '/api/coach/draft/recommend',
@@ -471,7 +489,10 @@ test('railway-server integrates lazy ML supervisor with auth, zero-wake health/c
   assert.equal(crashRes.statusCode, 503)
   assert.equal((await sendHttp(server.port, '/api/live')).statusCode, 200)
 
-  await new Promise((r) => setTimeout(r, 80))
+  await t.waitFor(async () => {
+    const health = await sendHttp(server.port, '/api/models/health')
+    assert.equal(JSON.parse(health.body).state, 'STOPPED')
+  }, { timeout: 10_000 })
   const afterCrash = await sendHttp(server.port, '/api/coach/builds/evaluate', {
     method: 'POST',
     headers: { cookie, 'content-type': 'application/json' },
@@ -560,14 +581,14 @@ test('cold start deadline begins after artifact sync, and the default allows a 3
   const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-deadline-'))
   t.after(() => rm(tempDir, { recursive: true, force: true }))
   const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 20 })
-  const artifactManager = staticArtifactManager(fakeGeneration('release-slow-sync'), { syncDelayMs: 1_200 })
+  const artifactManager = staticArtifactManager(fakeGeneration('release-slow-sync'), { syncDelayMs: 8_500 })
   const supervisor = createModelInferenceSupervisor({
     mode: 'lazy',
     binaryPath: process.execPath,
     binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
     artifactManager,
     // Shorter than the sync: a deadline started before sync would expire before the child spawns.
-    startupTimeoutMs: 1_000,
+    startupTimeoutMs: 8_000,
     idleTimeoutMs: 60_000,
     logger: captureLogger().logger,
   })
@@ -595,10 +616,9 @@ test('child stderr keeps reaching the supervisor log after startup', async (t) =
   for (const route of ['/api/coach/draft/recommend', '/api/coach/builds/evaluate']) {
     assert.equal((await supervisor.forwardRequest({ pathname: route, method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
   }
-  await new Promise((r) => setTimeout(r, 50))
+  await t.waitFor(() => assert.ok(capture.info.includes('[rift-ml] handled /api/coach/builds/evaluate')), { timeout: 10_000 })
   assert.ok(capture.info.some((line) => /^\[rift-ml\] rift-ml-serve: listening on http:\/\/127\.0\.0\.1:\d+$/.test(line)), capture.info.join('\n'))
   assert.ok(capture.info.includes('[rift-ml] handled /api/coach/draft/recommend'), capture.info.join('\n'))
-  assert.ok(capture.info.includes('[rift-ml] handled /api/coach/builds/evaluate'), capture.info.join('\n'))
 })
 
 test('repeated child error events are logged instead of crashing the web process', async (t) => {
@@ -645,15 +665,18 @@ test('shutdown waits for in-flight inference before it stops the child', async (
   // Warm the child so the slow request below is purely in flight, not starting.
   assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
   const events: string[] = []
+  const gate = await requestGate(t)
   const slow = supervisor.forwardRequest({
-    pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{"delayMs":500}'),
+    pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from(gate.body),
   }).then((result) => {
     events.push('response')
     return result
   })
-  await new Promise((r) => setTimeout(r, 100))
+  await gate.entered()
   assert.equal(supervisor.status().inFlight, 1)
-  await supervisor.shutdown().then(() => events.push('shutdown'))
+  const shutdown = supervisor.shutdown().then(() => events.push('shutdown'))
+  gate.release()
+  await shutdown
   const result = await slow
   assert.equal(result.status, 200, 'The in-flight request must finish before SIGTERM reaches the child')
   assert.deepEqual(events, ['response', 'shutdown'])
@@ -678,8 +701,9 @@ test('shutdown drain is bounded when an in-flight request outlives it', async (t
     logger: capture.logger,
   })
   assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
-  const slow = supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{"delayMs":5000}') })
-  await new Promise((r) => setTimeout(r, 50))
+  const gate = await requestGate(t)
+  const slow = supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from(gate.body) })
+  await gate.entered()
   const started = Date.now()
   await supervisor.shutdown()
   assert.ok(Date.now() - started < 3_000, 'shutdown must not wait for the whole request')
@@ -782,13 +806,16 @@ test('railway-server drains an open inference response on SIGTERM before it exit
   assert.equal((await sendHttp(server.port, '/api/coach/draft/recommend', { method: 'POST', headers, body: '{}' })).statusCode, 200)
 
   const exited = new Promise<number | null>((resolve) => server.child.once('exit', (code) => resolve(code)))
-  const slow = sendHttp(server.port, '/api/coach/draft/recommend', { method: 'POST', headers, body: '{"delayMs":700}' })
-  await new Promise((r) => setTimeout(r, 200))
+  const gate = await requestGate(t)
+  const slow = sendHttp(server.port, '/api/coach/draft/recommend', { method: 'POST', headers, body: gate.body })
+  await gate.entered()
   server.child.kill('SIGTERM')
+  await t.waitFor(() => assert.ok(server.shuttingDown()), { timeout: 10_000 })
+  gate.release()
   const response = await slow
   const respondedAt = Date.now()
   assert.equal(response.statusCode, 200, 'SIGTERM must not cut an open response short')
-  assert.equal(JSON.parse(response.body).body.delayMs, 700)
+  assert.deepEqual(JSON.parse(response.body).body, JSON.parse(gate.body))
   assert.equal(await exited, 0)
   // An idle keep-alive socket must not hold the exit for the 5s keep-alive timeout.
   assert.ok(Date.now() - respondedAt < 2_500, `exited ${Date.now() - respondedAt}ms after the response`)

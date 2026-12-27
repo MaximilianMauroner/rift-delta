@@ -147,6 +147,13 @@ test('Railway server returns app shell only for known app routes', async () => {
   }
 })
 
+// The crawler selects a snapshot using the server's UTC year, even when the
+// manifest has a different default. Keep the fixture and child on one season.
+const seasonKey = '2026__All__All'
+const crawlerClock = {
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, '--import=./tests/fixtures/crawler-clock.mjs'].filter(Boolean).join(' '),
+}
+
 test('Railway server prefers refreshed bucket data over its bundled snapshot', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'lol-ranking-server-'))
   const distDir = join(tempDir, 'dist')
@@ -155,7 +162,6 @@ test('Railway server prefers refreshed bucket data over its bundled snapshot', a
   await mkdir(dataDir, { recursive: true })
   await writeFile(join(distDir, 'index.html'), '<!doctype html><div id="root"><!--homepage-prerender:start-->app shell<!--homepage-prerender:end--></div>\n')
   await writeFile(join(distDir, 'sitemap.xml'), '<urlset><url><lastmod>2020-01-01</lastmod></url></urlset>')
-  const seasonKey = `${new Date().getUTCFullYear()}__All__All`
   await mkdir(join(dataDir, 'scopes'), { recursive: true })
   await writeFile(join(dataDir, 'ranking-summary.json'), JSON.stringify({
     source: 'bundled', generatedAt: '2026-07-10T12:00:00.000Z', model: { version: 'legacy-local-model', configHash: 'legacy-local-config' },
@@ -194,6 +200,7 @@ test('Railway server prefers refreshed bucket data over its bundled snapshot', a
   const bucketPort = (bucket.address() as AddressInfo).port
 
   const server = await startRailwayServer(distDir, dataDir, {
+    ...crawlerClock,
     RANKING_BUCKET_NAME: 'test-bucket',
     RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
     RANKING_BUCKET_ACCESS_KEY_ID: 'test',
@@ -863,7 +870,6 @@ test('Railway server injects the latest current-season crawler snapshot on each 
   const distDir = join(tempDir, 'dist')
   const dataDir = join(tempDir, 'data')
   const scopeDir = join(dataDir, 'scopes')
-  const seasonKey = `${new Date().getUTCFullYear()}__All__All`
   const shardPath = join(scopeDir, 'current.json')
   await mkdir(distDir, { recursive: true })
   await mkdir(scopeDir, { recursive: true })
@@ -885,7 +891,7 @@ test('Railway server injects the latest current-season crawler snapshot on each 
   }))
   await writeCrawlerShard(shardPath, 'Fresh Team')
 
-  const server = await startRailwayServer(distDir, dataDir)
+  const server = await startRailwayServer(distDir, dataDir, crawlerClock)
   try {
     const first = await httpRequest(server.port, '/')
     assert.equal(first.statusCode, 200)
@@ -958,6 +964,7 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
   })
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
   const server = await startRailwayServer(distDir, dataDir, {
+    ...crawlerClock,
     RANKING_BUCKET_NAME: 'test-bucket',
     RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
     RANKING_BUCKET_ACCESS_KEY_ID: 'test', RANKING_BUCKET_SECRET_ACCESS_KEY: 'test', RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
@@ -1032,7 +1039,6 @@ function assertCrawlerGeneration(html: string, team: string, generation: string,
 type CrawlerBucketAsset = { body: Buffer; etag: string; sha256?: string; semanticBytes?: number; gzip?: boolean }
 
 function crawlerGenerationFixture(generationId: string, team: string, generatedAt: string) {
-  const seasonKey = `${new Date().getUTCFullYear()}__All__All`
   const root = {
     artifactKind: 'public-ranking-manifest', generatedAt, artifactMeta: { runId: generationId },
     source: `Synthetic ${generationId} source`, dataMode: 'scheduled-public-data', sources: [{ name: 'Synthetic fixture' }],
@@ -1244,35 +1250,37 @@ async function startRailwayServer(
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
-  child.stdout?.on('data', (chunk: Buffer) => {
-    output += chunk.toString('utf8')
-  })
-  child.stderr?.on('data', (chunk: Buffer) => {
-    output += chunk.toString('utf8')
-  })
-
-  await waitForHealthy(port, child, () => output)
+  child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString('utf8') })
+  child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString('utf8') })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Railway server never listened:\n${output}`)), 30_000)
+      const onExit = (code: number | null) => reject(new Error(`Railway server exited with ${code}:\n${output}`))
+      child.once('error', reject)
+      child.once('exit', onExit)
+      let stdout = ''
+      const onData = (chunk: Buffer) => {
+        stdout += chunk.toString('utf8')
+        if (stdout.includes(`Railway server listening on 127.0.0.1:${port}\n`)) {
+          clearTimeout(timeout)
+          child.stdout.off('data', onData)
+          child.off('exit', onExit)
+          resolve()
+        }
+      }
+      child.stdout.on('data', onData)
+      timeout.unref()
+    })
+    assert.equal((await httpRequest(port, '/api/live')).statusCode, 200, output)
+  } catch (error) {
+    await stopChild(child)
+    throw error
+  }
   return {
     port,
     close: () => stopChild(child),
     output: () => output,
   }
-}
-
-async function waitForHealthy(port: number, child: ChildProcess, output: () => string) {
-  const deadline = Date.now() + 5_000
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Railway server exited with ${child.exitCode}:\n${output()}`)
-    }
-    try {
-      const response = await httpRequest(port, '/api/live')
-      if (response.statusCode === 200) return
-    } catch {
-      await delay(50)
-    }
-  }
-  throw new Error(`Timed out waiting for Railway server:\n${output()}`)
 }
 
 async function stopChild(child: ChildProcess) {
@@ -1327,10 +1335,6 @@ function httpRequest(
     clientRequest.on('error', reject)
     clientRequest.end()
   })
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 async function writeCrawlerShard(path: string, team: string) {

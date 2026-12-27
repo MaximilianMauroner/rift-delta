@@ -346,8 +346,9 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.getByText('Gamma 3–1 Delta').waitFor()
     const oldResponse = page.waitForResponse((response) => response.url().endsWith(tournamentPath))
     pendingFeed.splice(0).forEach((respond) => respond())
-    await oldResponse
-    await page.waitForTimeout(50)
+    assert.equal(await (await oldResponse).finished(), null)
+    // Let the browser apply any state update from the older feed before checking the score.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     assert.match(await page.locator('section[aria-label="results"]').innerText(), /Gamma 3–1 Delta/)
 
     await page.goto(`${base}/pro/tournaments`)

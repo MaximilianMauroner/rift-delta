@@ -2267,6 +2267,10 @@ test('a slow object upload does not hold back the rest of a public publication',
   let completedPuts = 0
   let slowKey: string | undefined
   let othersFinishedWhileSlow = 0
+  let releaseSlow!: () => void
+  const bypassed = new Promise<void>((resolve) => { releaseSlow = resolve })
+  // Only for an uploader that waits on the held upload: without this it would hang, not fail.
+  let stalled: NodeJS.Timeout | undefined
   const client = {
     objects: backing.objects,
     async send(command: unknown) {
@@ -2276,14 +2280,15 @@ test('a slow object upload does not hold back the rest of a public publication',
       try {
         if (name === 'PutObjectCommand' && String(input.Key).startsWith('rankings/objects/sha256/') && !slowKey) {
           slowKey = String(input.Key)
-          // Hold this one upload until most others finish, or give up after 2 s.
-          const deadline = Date.now() + 2_000
-          while (completedPuts < SLOW_UPLOAD_BYPASS && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+          stalled = setTimeout(releaseSlow, 30_000)
+          await bypassed
           othersFinishedWhileSlow = completedPuts
         }
-        await new Promise((resolve) => setTimeout(resolve, 1))
         const result = await backing.send(command)
-        if (name === 'PutObjectCommand') completedPuts += 1
+        if (name === 'PutObjectCommand') {
+          completedPuts += 1
+          if (completedPuts === SLOW_UPLOAD_BYPASS) releaseSlow()
+        }
         return result
       } finally {
         active -= 1
@@ -2302,6 +2307,7 @@ test('a slow object upload does not hold back the rest of a public publication',
     assert.equal(result.logicalArtifactCount, EXTRA_ARTIFACTS + 3)
     assert.equal(result.uploaded.some((entry) => entry.key === slowKey), true)
   } finally {
+    clearTimeout(stalled)
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -2311,16 +2317,23 @@ test('archive parents are stored only after every child they reference', async (
   const publicDir = join(root, 'public')
   const generationId = 'run_archive_order'
   const backing = memoryS3()
-  const stored: string[] = []
+  let checkedReferences = 0
   const client = {
     objects: backing.objects,
     async send(command: unknown) {
       const { name, input } = commandDetails(command)
-      // Later-submitted (smaller) objects finish first, which would expose a parent racing its children.
-      if (name === 'PutObjectCommand') await new Promise((resolve) => setTimeout(resolve, Math.random() * 4))
-      const result = await backing.send(command)
-      if (name === 'PutObjectCommand') stored.push(String(input.Key))
-      return result
+      const key = String(input.Key)
+      // Check at submission, before a competing child upload can finish.
+      if (name === 'PutObjectCommand' && key.startsWith('rankings/objects/sha256/')) {
+        assert.ok(input.Body instanceof Uint8Array)
+        const semantic = JSON.parse(gunzipSync(input.Body).toString('utf8'))
+        for (const reference of archiveReferences(semantic.content)) {
+          const childKey = `rankings/objects/sha256/${reference.sha256}`
+          assert.ok(backing.objects.has(childKey), `${key} was submitted before its child ${childKey} was stored`)
+          checkedReferences += 1
+        }
+      }
+      return backing.send(command)
     },
   }
   try {
@@ -2330,16 +2343,6 @@ test('archive parents are stored only after every child they reference', async (
     })) }
     await writeFile(join(publicDir, 'history', 'archive.json'), JSON.stringify(history))
     await uploadContentAddressedPublicArtifacts(client, config, publicDir, generationId)
-    const position = new Map(stored.map((key, index) => [key, index]))
-    let checkedReferences = 0
-    for (const key of stored.filter((entry) => entry.startsWith('rankings/objects/sha256/'))) {
-      const semantic = JSON.parse(gunzipSync(backing.objects.get(key)!.bytes!).toString('utf8'))
-      for (const reference of archiveReferences(semantic.content)) {
-        const childKey = `rankings/objects/sha256/${reference.sha256}`
-        assert.ok(position.get(childKey)! < position.get(key)!, `${key} was stored before its child ${childKey}`)
-        checkedReferences += 1
-      }
-    }
     assert.ok(checkedReferences > 10)
   } finally {
     await rm(root, { recursive: true, force: true })
