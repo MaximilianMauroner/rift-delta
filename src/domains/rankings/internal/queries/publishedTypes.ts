@@ -16,7 +16,7 @@ export type ProviderAliasMap = Partial<Record<'oracles-elixir' | 'leaguepedia-ca
 
 export type PublicRecentMatch = {
   gameNumber?: number
-  chanceSource?: 'p1-pregame'
+  chanceSource?: 'p1-pregame' | 'p1-pregame-series'
   date: string
   event: string
   opponent: string
@@ -51,7 +51,7 @@ export type PublicTeamRollingMovement = {
 
 export type PublicRollingUpsetWin = {
   gameNumber?: number
-  chanceSource?: 'p1-pregame'
+  chanceSource?: 'p1-pregame' | 'p1-pregame-series'
   date: string
   event: string
   opponent: string
@@ -394,7 +394,7 @@ export type PublicTeamHistoryPointContext = {
 }
 
 export type PublicTeamHistoryModelContext = {
-  chanceSource?: 'p1-pregame'
+  chanceSource?: 'p1-pregame' | 'p1-pregame-series'
   e?: number
   r?: number
   v?: number
@@ -602,7 +602,7 @@ export type PublicMatchHistoryImpact = {
   teamB?: number
   expectedTeamA?: number
   expectedTeamB?: number
-  chanceSource?: 'p1-pregame'
+  chanceSource?: 'p1-pregame' | 'p1-pregame-series'
   eventWeight?: number
 }
 

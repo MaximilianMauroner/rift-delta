@@ -1682,7 +1682,9 @@ function matchImpactLookup(standings: TeamStanding[]) {
     for (const [seriesId, points] of groups) {
       const update = latestInformativeRatingUpdate(points)
       const latest = points.at(-1)
-      const expected = latest?.recordedChanceSource && points.length !== 1 ? undefined : finiteNumber(latest?.recordedSeriesWinProbability)
+      const validP1Chance = latest?.recordedChanceSource === 'p1-pregame-series'
+        || (latest?.recordedChanceSource === 'p1-pregame' && points.length === 1)
+      const expected = latest?.recordedChanceSource && !validP1Chance ? undefined : finiteNumber(latest?.recordedSeriesWinProbability)
       const displayDelta = sumTimelineRatingDeltas(points)
       lookup.set(seriesImpactKey(canonicalTeamNameFor(standing.team), seriesId), {
         delta: Number(displayDelta.toFixed(1)),

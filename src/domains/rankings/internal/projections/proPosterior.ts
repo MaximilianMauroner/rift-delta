@@ -32,6 +32,8 @@ export type ProPublication = {
   gameHistory?: Record<string, Record<string, [number, number]>>
   /** Per source game id: [blueTeamName, strictly pre-game blue win probability]. */
   gamePredictions?: Record<string, [string, number]>
+  /** Optional. Per game 1 source id of a confirmed Bo1/Bo3/Bo5: [blueTeamName, bestOf, pre-match blue series win probability]. */
+  seriesPredictions?: Record<string, [string, number, number]>
   meta: number[]
   edge: number
   quadrature: [number, number][]
@@ -89,16 +91,54 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
   return bestValue
 }
 
-function preSeriesChance(point: TeamHistoryPoint, team: string, pro: ProPublication) {
-  // Later games already reflect earlier results. Only a Bo1 game forecast is a series forecast.
-  if (point.source.bestOf !== 1 || point.source.gameNumber !== 1 || point.source.seriesState !== 'completed' || !point.source.gameId) return undefined
-  if (point.source.seriesOutcome !== (point.result === 'W' ? 1 : 0)) return undefined
-  const entry = pro.gamePredictions?.[point.source.gameId]
-  if (!entry || !Number.isFinite(entry[1]) || entry[1] < 0 || entry[1] > 1) return undefined
-  const blue = canonicalTeamNameFor(entry[0])
-  if (blue === canonicalTeamNameFor(team)) return entry[1]
-  if (blue === canonicalTeamNameFor(point.opponent)) return Number((1 - entry[1]).toFixed(6))
+function orientBlueChance(blueTeamName: string, blueChance: number, team: string, opponent: string): number | undefined {
+  if (!Number.isFinite(blueChance) || blueChance < 0 || blueChance > 1) return undefined
+  const blue = canonicalTeamNameFor(blueTeamName)
+  if (blue === canonicalTeamNameFor(team)) return blueChance
+  if (blue === canonicalTeamNameFor(opponent)) return Number((1 - blueChance).toFixed(6))
   return undefined
+}
+
+function preSeriesChance(
+  points: TeamHistoryPoint[],
+  team: string,
+  pro: ProPublication,
+): { chance: number; source: 'p1-pregame' | 'p1-pregame-series' } | undefined {
+  const finalPoint = points.at(-1)
+  if (!finalPoint || finalPoint.source.seriesState !== 'completed') return undefined
+  const bestOf = finalPoint.source.bestOf
+  if (bestOf !== 1 && bestOf !== 3 && bestOf !== 5) return undefined
+  const formatBasis = finalPoint.source.formatBasis
+  // Never use a guessed format.
+  if (formatBasis === 'score-inferred' || formatBasis === 'fallback') return undefined
+
+  if (bestOf === 1) {
+    if (points.length !== 1 || finalPoint.source.gameNumber !== 1 || !finalPoint.source.gameId) return undefined
+    if (finalPoint.source.seriesOutcome !== (finalPoint.result === 'W' ? 1 : 0)) return undefined
+    const seriesEntry = pro.seriesPredictions?.[finalPoint.source.gameId]
+    if (seriesEntry && seriesEntry[1] === 1) {
+      const chance = orientBlueChance(seriesEntry[0], seriesEntry[2], team, finalPoint.opponent)
+      if (chance !== undefined) return { chance, source: 'p1-pregame' }
+    }
+    const gameEntry = pro.gamePredictions?.[finalPoint.source.gameId]
+    if (!gameEntry) return undefined
+    const chance = orientBlueChance(gameEntry[0], gameEntry[1], team, finalPoint.opponent)
+    return chance === undefined ? undefined : { chance, source: 'p1-pregame' }
+  }
+
+  // Bo3/Bo5 require an explicitly confirmed format and a pre-match series prediction on game 1.
+  if (formatBasis !== 'official' && formatBasis !== 'provider') return undefined
+  const game1 = points.find((point) => point.source.gameNumber === 1)
+  if (!game1?.source.gameId) return undefined
+  const target = Math.ceil(bestOf / 2)
+  const wins = points.filter((point) => point.result === 'W').length
+  const losses = points.length - wins
+  if (points.length > bestOf || Math.max(wins, losses) !== target || wins === losses) return undefined
+  if (finalPoint.source.seriesOutcome !== (wins > losses ? 1 : 0)) return undefined
+  const seriesEntry = pro.seriesPredictions?.[game1.source.gameId]
+  if (!seriesEntry || seriesEntry[1] !== bestOf) return undefined
+  const chance = orientBlueChance(seriesEntry[0], seriesEntry[2], team, game1.opponent)
+  return chance === undefined ? undefined : { chance, source: 'p1-pregame-series' }
 }
 
 function projectHistoryPoints(
@@ -112,18 +152,30 @@ function projectHistoryPoints(
   fallbackUncertainty: number,
 ): TeamHistoryPoint[] {
   if (history.length === 0) return history
-  const counts = new Map<string, number>()
-  for (const { source } of history) {
-    if (source.seriesId) counts.set(source.seriesId, (counts.get(source.seriesId) ?? 0) + 1)
+  const bySeries = new Map<string, { points: TeamHistoryPoint[]; lastIndex: number }>()
+  history.forEach((point, index) => {
+    const seriesId = point.source.seriesId
+    if (!seriesId) return
+    const existing = bySeries.get(seriesId)
+    if (existing) {
+      existing.points.push(point)
+      existing.lastIndex = index
+    } else {
+      bySeries.set(seriesId, { points: [point], lastIndex: index })
+    }
+  })
+  const chanceAtIndex = new Map<number, { chance: number; source: 'p1-pregame' | 'p1-pregame-series' }>()
+  for (const group of bySeries.values()) {
+    const resolved = preSeriesChance(group.points, team, pro)
+    if (resolved) chanceAtIndex.set(group.lastIndex, resolved)
   }
   let previous = initialTeamRating
-  return history.map((point) => {
-    const chance = point.source.seriesId && counts.get(point.source.seriesId) === 1
-      ? preSeriesChance(point, team, pro) : undefined
+  return history.map((point, index) => {
+    const resolved = chanceAtIndex.get(index)
     const projected = {
       ...point,
-      recordedSeriesWinProbability: chance,
-      recordedChanceSource: chance === undefined ? undefined : 'p1-pregame' as const,
+      recordedSeriesWinProbability: resolved?.chance,
+      recordedChanceSource: resolved?.source,
       ratingUpdate: { ...point.ratingUpdate, eventWeight: undefined, neutralResultResidual: undefined },
     }
     if (!series) return projected

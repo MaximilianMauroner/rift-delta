@@ -333,5 +333,43 @@ def test_covariance_filter_tightens_composite_variance():
     diag_within = sum(model.state(k, t_days)[1] for k in keys[1:])
     # Joint covariance captures negative team-player correlation, tightening composite variance.
     assert within_var < diag_within * 0.7
+
+
+def test_series_predictions_exports_confirmed_game1_only():
+    from rift_ml.pro.publish import series_predictions
+
+    games = [
+        dict(fixture(), gameid="bo3_g1", game=1, best_of=3, side_known_preplay=True),
+        dict(fixture(), gameid="bo3_g2", game=2, best_of=3, side_known_preplay=True),
+        dict(fixture(), gameid="bo5_g1", game=1, best_of=5, side_known_preplay=False),
+        dict(fixture(), gameid="bo1_g1", game=1, best_of=1, side_known_preplay=True),
+        dict(fixture(), gameid="unknown_g1", game=1, best_of=0, side_known_preplay=True),
+        dict(fixture(), gameid="bo2_g1", game=1, best_of=2, side_known_preplay=True),
+    ]
+    rows = [
+        {"z": 0.45, "edge": 0.12},
+        {"z": 0.80, "edge": 0.12},
+        {"z": -0.30, "edge": 0.10},
+        {"z": 0.25, "edge": 0.08},
+        {"z": 0.40, "edge": 0.10},
+        {"z": 0.40, "edge": 0.10},
+    ]
+    exported = series_predictions(games, rows)
+    assert set(exported.keys()) == {"bo3_g1", "bo5_g1", "bo1_g1"}
+    assert exported["bo3_g1"] == [
+        "Blue",
+        3,
+        round(ss.series_probability(0.45, 3, 0.12, True), 6),
+    ]
+    assert exported["bo5_g1"] == [
+        "Blue",
+        5,
+        round(ss.series_probability(-0.30, 5, 0.10, False), 6),
+    ]
+    assert exported["bo1_g1"] == [
+        "Blue",
+        1,
+        round(ss.series_probability(0.25, 1, 0.08, True), 6),
+    ]
     assert total_var >= within_var >= 0.0
     assert league_var >= 0.0

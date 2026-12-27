@@ -2918,3 +2918,90 @@ test('P1-unknown teams stay unranked below lower-rated known teams in default an
     assert.ok(dk.rank < unseen.rank, `${key}: rated Dplus KIA (1420) must rank above unranked P1-unknown team (1500 default)`)
   }
 })
+
+test('P1 reads optional seriesPredictions for confirmed Bo3/Bo5 only and never uses guessed formats', () => {
+  const localTeams = {
+    'Gen.G': { name: 'Gen.G', code: 'GEN', region: 'LCK' as const, league: 'LCK' },
+    T1: { name: 'T1', code: 'T1', region: 'LCK' as const, league: 'LCK' },
+  }
+  const bo3Matches = [1, 2].map((gameNumber) => ({
+    ...checkpointMatch(`bo3-g${gameNumber}`, '2026-03-01', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
+    sourceGameId: `bo3-g${gameNumber}`, officialMatchId: 'series-bo3', bestOf: 3 as const, bestOfBasis: 'official' as const, gameNumber,
+  }))
+  const bo5Matches = [1, 2, 3].map((gameNumber) => ({
+    ...checkpointMatch(`bo5-g${gameNumber}`, '2026-03-05', 'LCK 2026 Playoffs', 'LCK', 'Gen.G', 'T1', 'T1'),
+    sourceGameId: `bo5-g${gameNumber}`, officialMatchId: 'series-bo5', bestOf: 5 as const, bestOfBasis: 'provider' as const, gameNumber,
+  }))
+  const guessedBo3Matches = [1, 2].map((gameNumber) => ({
+    ...checkpointMatch(`guess-g${gameNumber}`, '2026-03-09', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', 'Gen.G'),
+    sourceGameId: `guess-g${gameNumber}`, officialMatchId: 'series-guessed', bestOf: 1 as const, bestOfBasis: 'fallback' as const, gameNumber,
+  }))
+  const allMatches = [...bo3Matches, ...bo5Matches, ...guessedBo3Matches]
+  const basePro = {
+    modelVersion: 'p1-state-space-v1' as const,
+    modelConfigHash: 'p1-series-fixture',
+    throughMs: 0,
+    asOfMs: 0,
+    meta: [0, 0, 0],
+    edge: 0,
+    quadrature: [[0, 1]] as [number, number][],
+    teams: {
+      'Gen.G': { predictiveRating: 1580, predictiveUncertainty: 35, league: 'LCK', rawLogit: 0.4, leagueVariance: 0.1 },
+      T1: { predictiveRating: 1540, predictiveUncertainty: 35, league: 'LCK', rawLogit: 0.2, leagueVariance: 0.1 },
+    },
+    history: {
+      'Gen.G': { '2026-03-01': 1580, '2026-03-05': 1560, '2026-03-09': 1575 },
+      T1: { '2026-03-01': 1540, '2026-03-05': 1565, '2026-03-09': 1550 },
+    },
+    gamePredictions: {
+      'bo3-g1': ['Gen.G', 0.62] as [string, number],
+      'bo5-g1': ['Gen.G', 0.58] as [string, number],
+      'guess-g1': ['Gen.G', 0.61] as [string, number],
+    },
+  }
+
+  // Older pro.json without seriesPredictions: Bo3 and Bo5 show no pre-series chance.
+  const withoutSeries = createStaticRankingData({
+    matches: allMatches, teams: localTeams, rosters: {}, generatedAt: '2026-03-10T00:00:00Z', pro: basePro,
+  })
+  const oldGen = withoutSeries.snapshots[withoutSeries.defaultSnapshotKey].standings.find((row) => row.team === 'Gen.G')!
+  assert.ok(compactStanding(oldGen).recentMatches.every((m) => m.expectedWinProbability === undefined))
+
+  // Newer pro.json with seriesPredictions: confirmed Bo3/Bo5 read it; guessed format does not.
+  const withSeries = createStaticRankingData({
+    matches: allMatches, teams: localTeams, rosters: {}, generatedAt: '2026-03-10T00:00:00Z',
+    pro: {
+      ...basePro,
+      seriesPredictions: {
+        'bo3-g1': ['Gen.G', 3, 0.678901] as [string, number, number],
+        'bo5-g1': ['Gen.G', 5, 0.712345] as [string, number, number],
+        'guess-g1': ['Gen.G', 3, 0.654321] as [string, number, number],
+      },
+    },
+  })
+  const gen = withSeries.snapshots[withSeries.defaultSnapshotKey].standings.find((row) => row.team === 'Gen.G')!
+  const t1 = withSeries.snapshots[withSeries.defaultSnapshotKey].standings.find((row) => row.team === 'T1')!
+  const genRecent = compactStanding(gen).recentMatches
+  const t1Recent = compactStanding(t1).recentMatches
+  const genBo3 = genRecent.find((m) => m.date === '2026-03-01')!
+  const t1Bo5 = t1Recent.find((m) => m.date === '2026-03-05')!
+  const genGuessed = genRecent.find((m) => m.date === '2026-03-09')!
+  assert.equal(genBo3.expectedWinProbability, 0.678901)
+  assert.equal(genBo3.chanceSource, 'p1-pregame-series')
+  assert.equal(t1Bo5.expectedWinProbability, Number((1 - 0.712345).toFixed(6)))
+  assert.equal(t1Bo5.chanceSource, 'p1-pregame-series')
+  assert.equal(genGuessed.expectedWinProbability, undefined, 'guessed format must never publish a series probability')
+  assert.equal(genGuessed.chanceSource, undefined)
+
+  // Match history impact carries the series chance for confirmed Bo3/Bo5 and omits it for guessed format.
+  const matchPages = Object.values(createMatchHistoryArtifacts(withSeries).pages[withSeries.defaultSnapshotKey]).flatMap((p) => p.matches)
+  const bo3Final = matchPages.find((m) => m.id === 'bo3-g2')!
+  const bo5Final = matchPages.find((m) => m.id === 'bo5-g3')!
+  const guessFinal = matchPages.find((m) => m.id === 'guess-g2')!
+  assert.equal(bo3Final.impact.chanceSource, 'p1-pregame-series')
+  assert.equal(bo3Final.impact.expectedTeamA, 0.679)
+  assert.equal(bo5Final.impact.chanceSource, 'p1-pregame-series')
+  assert.equal(bo5Final.impact.expectedTeamB, 0.288)
+  assert.equal(guessFinal.impact.chanceSource, undefined)
+  assert.equal(guessFinal.impact.expectedTeamA, undefined)
+})
