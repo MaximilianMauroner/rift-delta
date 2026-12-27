@@ -13,6 +13,7 @@ import { finalizeRawSourceGeneration, hydrateFileBackedRawSourceGeneration } fro
 import { isFullAuditEligible, publishFullAuditDayReceipt, stageFullAuditSnapshot } from './full-audit-storage.mjs'
 import { collectRefreshGarbage, readProcessPeakRssBytes } from './refresh-worker-memory.mjs'
 import { rawSourceWorkerCommand } from './raw-source-worker-command.mjs'
+import { loadProModel, PRO_MODEL_ENV } from './pro-model-release.ts'
 import { providerFetchWorkerCommand } from './provider-fetch-worker-command.mjs'
 import {
   authorityIdentityFor,
@@ -75,6 +76,9 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
   const bucketRequired = booleanArg(args.bucketRequired) || env.RANKING_BUCKET_REQUIRED === 'true'
   const bucketConfig = options.bucketConfig ?? bucketConfigFromEnv(env)
   const bucketClient = options.bucketClient ?? createBucketClient(bucketConfig)
+  // Before any download: a refresh with an unusable Pro file must not publish.
+  const pro = skipCrunch ? undefined : await loadProModel({ env, config: bucketConfig, client: bucketClient })
+  if (pro && !env.RANKING_REFRESH_FENCING_TOKEN) throw new Error(`${PRO_MODEL_ENV} needs the fenced refresh, run scripts/refresh-once.mjs`)
   const authorityProof = createRunAuthorityProof(options.readActiveRawSourceAuthority ?? readActiveRawSourceAuthority)
   const readRawAuthority = authorityProof.read
   const publishRankingArtifacts = options.uploadRankingArtifacts ?? uploadRankingArtifacts
@@ -571,6 +575,7 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
         publicDataDir,
         reconciliationOutput,
         restored: restoredIncremental,
+        pro,
         diagnosticPath: resolve(rawDir, 'incremental-diagnostic.json'),
         env,
         ...(rawSourceGeneration ? { sourceReceiptDigest: rawSourceGeneration.sourceReceiptDigest } : {}),

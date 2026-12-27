@@ -55,6 +55,25 @@ export function parseProPublication(text: string): ProPublication {
   return pro
 }
 
+/** Throws unless the file can rate every page, archived seasons included. */
+export function assertProPublication(pro: ProPublication, at: number) {
+  const rows = Object.values(pro.teams ?? {})
+  if (!usableProHeader(pro, at) || !pro.modelConfigHash || !pro.history || !rows.length
+    || ![...rows, ...(pro.priorDefault ? [pro.priorDefault] : [])].every(usableProRow)) throw new Error('Invalid Pro snapshot')
+}
+
+function usableProHeader(pro: ProPublication, at: number) {
+  return pro.modelVersion === 'p1-state-space-v1' && pro.throughMs <= pro.asOfMs && pro.asOfMs <= at
+    && pro.meta?.length === 3 && pro.meta.every(Number.isFinite) && Number.isFinite(pro.edge)
+    && pro.quadrature?.length > 0 && pro.quadrature.every(([shock, weight]) => Number.isFinite(shock) && weight > 0)
+    && Math.abs(pro.quadrature.reduce((sum, [, weight]) => sum + weight, 0) - 1) <= 1e-8
+}
+
+function usableProRow(row: ProPosterior) {
+  return [row.predictiveRating, row.predictiveUncertainty, row.leagueVariance, row.rawLogit].every(Number.isFinite)
+    && row.predictiveUncertainty >= 0 && row.leagueVariance >= 0
+}
+
 function lookupDateRating(series: Record<string, number> | undefined, date: string): number | undefined {
   if (!series) return undefined
   const exact = series[date]
@@ -176,15 +195,11 @@ export function posteriorStandings(
   generatedAt: string,
   options?: { asOfDate?: string },
 ) {
-  if (pro.modelVersion !== 'p1-state-space-v1' || !(pro.throughMs <= pro.asOfMs && pro.asOfMs <= Date.parse(generatedAt))
-    || pro.meta.length !== 3 || !pro.meta.every(Number.isFinite) || !Number.isFinite(pro.edge)
-    || !pro.quadrature.length || !pro.quadrature.every(([shock, weight]) => Number.isFinite(shock) && weight > 0)
-    || Math.abs(pro.quadrature.reduce((sum, [, w]) => sum + w, 0) - 1) > 1e-8) throw new Error('Invalid Pro snapshot')
+  if (!usableProHeader(pro, Date.parse(generatedAt))) throw new Error('Invalid Pro snapshot')
   const asOfDate = options?.asOfDate
   const mapped = standings.map(standing => {
     const row = pro.teams[standing.team] ?? (pro.priorDefault ? { ...pro.priorDefault, league: standing.league } : undefined)
-    if (!row || ![row.predictiveRating, row.predictiveUncertainty, row.leagueVariance, row.rawLogit].every(Number.isFinite)
-      || row.predictiveUncertainty < 0 || row.leagueVariance < 0) throw new Error(`Missing Pro posterior for ${standing.team}`)
+    if (!row || !usableProRow(row)) throw new Error(`Missing Pro posterior for ${standing.team}`)
     const series = pro.history?.[standing.team]
     const uncertaintySeries = pro.uncertaintyHistory?.[standing.team]
     const rating = asOfDate

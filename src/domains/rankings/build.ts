@@ -77,4 +77,4 @@ export {
   TOURNAMENT_REPORT_SHARD_DIR,
   type TournamentReportInput,
 } from './internal/reports/tournamentReports.ts'
-export { parseProPublication } from './internal/projections/proPosterior.ts'
+export { assertProPublication, parseProPublication } from './internal/projections/proPosterior.ts'
