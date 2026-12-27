@@ -109,10 +109,9 @@ function preSeriesChance(
   const bestOf = finalPoint.source.bestOf
   if (bestOf !== 1 && bestOf !== 3 && bestOf !== 5) return undefined
   const formatBasis = finalPoint.source.formatBasis
-  // Never use a guessed format.
-  if (formatBasis === 'score-inferred' || formatBasis === 'fallback') return undefined
 
   if (bestOf === 1) {
+    // One finished game with a decided series needs no stated format: its game forecast is the series forecast.
     if (points.length !== 1 || finalPoint.source.gameNumber !== 1 || !finalPoint.source.gameId) return undefined
     if (finalPoint.source.seriesOutcome !== (finalPoint.result === 'W' ? 1 : 0)) return undefined
     const seriesEntry = pro.seriesPredictions?.[finalPoint.source.gameId]

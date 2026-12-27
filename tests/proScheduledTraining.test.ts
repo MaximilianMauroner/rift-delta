@@ -17,6 +17,7 @@ import {
 } from '../scripts/pro-model-release.ts'
 import {
   ProTrainRejectionError,
+  defaultRunPythonTrainer,
   matchFilesDigest,
   runProTrain,
   type ProTrainMetric,
@@ -406,6 +407,39 @@ test('scheduled pro-train accepts ordinary new data when due, uploads before poi
   assert.equal(m.games, 23)
   assert.equal(m.digest, trained.digest)
   assert.equal(m.reason, null)
+})
+
+test('the first scheduled run compares with the P1 file behind the live pages', async () => {
+  const client = memoryBucket()
+  const games = makeBaseGames(20)
+  const raw = buildRawAuthorityFixture('gen-1', games)
+  const dir = await mkdtemp(join(tmpdir(), 'pro-first-'))
+  try {
+    const file = join(dir, 'pro.json')
+    await writeFile(file, JSON.stringify(makeProPublication(games)))
+    const live = await uploadProModel(file, { config: BUCKET_CONFIG, client })
+    await writeBucketJson('generations/gen-1/manifest.json', { model: { version: 'p1-state-space-v1', configHash: live } }, { config: BUCKET_CONFIG, client })
+    const run = (trained: SyntheticGame[]) => runProTrain({
+      bucketConfig: BUCKET_CONFIG, bucketClient: client, now: () => new Date('2026-07-04T00:40:00.000Z'),
+      logger: collectLogs().logger, readRawAuthority: async () => raw, runPython: fakeTrainer(makeProPublication(trained)),
+    })
+    await assert.rejects(run(games.slice(0, 15)), (error: unknown) => error instanceof ProTrainRejectionError && error.reason === 'games-decreased')
+    assert.equal((await readProModelPointer({ config: BUCKET_CONFIG, client })).found, false)
+    assert.equal((await run(games)).pointer?.previousSha256, live)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('the trainer process never receives the bucket credentials', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pro-env-'))
+  try {
+    const script = join(dir, 'python')
+    await writeFile(script, '#!/bin/sh\nprintf \'{"proJson":"%s"}\' "$SECRET_ACCESS_KEY|$ACCESS_KEY_ID|$RAILWAY_SERVICE_ID"\n', { mode: 0o755 })
+    const result = await defaultRunPythonTrainer({
+      dataDir: dir, outDir: dir, timeoutMs: 10_000,
+      env: { PATH: process.env.PATH, PRO_TRAIN_PYTHON: script, SECRET_ACCESS_KEY: 'secret', ACCESS_KEY_ID: 'key', RAILWAY_SERVICE_ID: 'svc' },
+    })
+    assert.equal(result.proJsonPath, '||svc')
+  } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
 test('every automatic rejection check fails non-zero and leaves pro-models/current.json untouched', async () => {

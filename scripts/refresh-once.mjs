@@ -759,7 +759,10 @@ function pendingDetectedAt(state, matchIds) {
 export function isDailyAuditDue(env, value, now) {
   if (refreshMode(env.RANKING_REFRESH_MODE) !== 'gated') return false
   const intervalMs = numberEnv(env, 'RANKING_DAILY_AUDIT_INTERVAL_MS', 24 * 60 * 60_000)
-  return new Date(now).getTime() - new Date(value.lastSuccessfulDailyAuditAt ?? 0).getTime() >= intervalMs
+  // The stamp is written when a run ends and cron starts vary by minutes. Without this allowance
+  // (30 minutes for a day) an hourly schedule misses the mark and the audit moves an hour later every day.
+  const allowanceMs = intervalMs / 48
+  return new Date(now).getTime() - new Date(value.lastSuccessfulDailyAuditAt ?? 0).getTime() >= intervalMs - allowanceMs
 }
 
 async function checkProImmediateRebuild({ proModelDigest, isAuto = false, refreshStatePath, readRemote, config, client }) {

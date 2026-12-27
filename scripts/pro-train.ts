@@ -408,8 +408,10 @@ export async function defaultRunPythonTrainer({ dataDir, outDir, timeoutMs, env 
   const pythonBin = env.PRO_TRAIN_PYTHON?.trim() || 'python3'
   const mlRoot = resolve('tools/ml')
   const pythonPath = env.PYTHONPATH ? `${mlRoot}${delimiter}${env.PYTHONPATH}` : mlRoot
+  // The trainer only reads local files, so it never receives the bucket credentials.
+  const passed = ['PATH', 'HOME', 'LANG', 'TMPDIR', 'RAILWAY_SERVICE_ID', 'RAILWAY_ENVIRONMENT_ID']
   const childEnv: NodeJS.ProcessEnv = {
-    ...env,
+    ...Object.fromEntries(passed.filter((name) => env[name] !== undefined).map((name) => [name, env[name]])),
     PYTHONPATH: pythonPath,
     OPENBLAS_NUM_THREADS: '1',
     OMP_NUM_THREADS: '1',
@@ -449,7 +451,7 @@ export async function defaultRunPythonTrainer({ dataDir, outDir, timeoutMs, env 
       if (killTimer) clearTimeout(killTimer)
       rejectRun(error)
     })
-    child.on('exit', (code, signal) => {
+    child.on('close', (code, signal) => {
       clearTimeout(timeout)
       if (killTimer) clearTimeout(killTimer)
       if (timedOut) {
@@ -502,6 +504,17 @@ function safeNodePeakRssBytes(): number {
 function numberEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const value = Number(env[name])
   return Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+/** Digest of the P1 file behind the live pages, or undefined when they use another model. */
+async function liveProModelDigest(
+  generationId: string,
+  { config, client, readRemote }: { config: BucketStorageConfig; client: BucketClient; readRemote: BucketJsonReader },
+): Promise<string | undefined> {
+  const manifest = await readRemote(`generations/${generationId}/manifest.json`, { config, client })
+  if (!manifest.found) throw new Error('The live generation has no manifest to compare the new Pro model with')
+  const model = manifest.value?.model as { version?: string; configHash?: string } | undefined
+  return model?.version === 'p1-state-space-v1' ? model.configHash : undefined
 }
 
 export type RunProTrainOptions = {
@@ -621,8 +634,12 @@ export async function runProTrain(options: RunProTrainOptions = {}): Promise<{
       generatedAt: nowIso,
     })
     const gameOutcomes = extractOracleBlueOutcomes(materialized)
-    const currentModel = pointerState.found
-      ? await loadCurrentModel(pointerState.pointer.sha256, { config: storageConfig, client })
+    // The first run has no pointer yet, so it compares with the P1 file behind the live pages.
+    const baselineDigest = pointerState.found
+      ? pointerState.pointer.sha256
+      : await liveProModelDigest(activeRaw.receipt.generationId, { config: storageConfig, client, readRemote })
+    const currentModel = baselineDigest
+      ? await loadCurrentModel(baselineDigest, { config: storageConfig, client })
       : undefined
 
     // 4. Run Python P1 training in a bounded child process.
@@ -659,7 +676,7 @@ export async function runProTrain(options: RunProTrainOptions = {}): Promise<{
     const nextPointer: ProModelPointer = {
       schemaVersion: 1,
       sha256: uploadedDigest,
-      previousSha256: pointerState.found ? pointerState.pointer.sha256 : null,
+      previousSha256: baselineDigest ?? null,
       trainedAt: nowIso,
       throughMs: check.candidate.throughMs,
       games: check.summary.games,
