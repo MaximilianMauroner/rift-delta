@@ -28,8 +28,8 @@ type SeriesListProps = {
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
   publication: string
-  /** False when the publication's Power applies no event multiplier, so a stored weight would mislead. */
-  eventWeights?: boolean
+  /** Older P1 files include replay chances and event weights that do not describe P1. */
+  stateSpace?: boolean
 }
 
 type TeamResult = 'won' | 'lost' | 'level'
@@ -52,7 +52,7 @@ function byDay(series: MatchSeries[]) {
   return groups
 }
 
-export function SeriesList({ series, expanded, onToggle, publication, eventWeights = true }: SeriesListProps) {
+export function SeriesList({ series, expanded, onToggle, publication, stateSpace = false }: SeriesListProps) {
   return (
     <div className="sl">
       {eventRuns(series).map((run) => (
@@ -78,7 +78,7 @@ export function SeriesList({ series, expanded, onToggle, publication, eventWeigh
                 expanded={expanded.has(entry.id)}
                 onToggle={() => onToggle(entry.id)}
                 publication={publication}
-                eventWeights={eventWeights}
+                stateSpace={stateSpace}
                 key={entry.id}
               />
             ))}
@@ -107,10 +107,11 @@ function eventRuns(series: MatchSeries[]) {
   return runs
 }
 
-function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, eventWeights }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; eventWeights: boolean }) {
+function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, stateSpace }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; stateSpace: boolean }) {
+  const eventWeights = !stateSpace
   const match = series.summary
   const winner = seriesWinner(match)
-  const change = seriesRatingChange(match)
+  const change = seriesRatingChange(match, stateSpace)
   const chances = seriesChances(change)
   const upset = change.kind === 'applied' && change.upset
   const noDelta = change.kind === 'held' ? 'Power held until the series ends' : 'Power change not available'

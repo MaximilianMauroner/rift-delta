@@ -253,7 +253,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
         ) : (
           <TooltipProvider>
             {visible.length > 0 ? (
-              <SeriesList series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} eventWeights={!stateSpace} />
+              <SeriesList series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} stateSpace={stateSpace} />
             ) : null}
             {pageLoading ? <LoadingState presentation="rows" className="m-4" label="Loading matches" /> : null}
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
