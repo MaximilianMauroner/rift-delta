@@ -897,9 +897,9 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
     global _EXTRACT_CTX
     lake = Path(lake)
     matches = _read_matches(lake)
-    match_by_id = {m["match_id"]: m for m in matches}
+    position = {m["match_id"]: i for i, m in enumerate(matches)}
     oof_rows = _read_oof(oof_c2) if oof_c2 else defaultdict(list)
-    wanted = set(oof_rows) if oof_c2 else set(match_by_id)
+    wanted = position.keys() & oof_rows.keys() if oof_c2 else set(position)
 
     skills_by_match = defaultdict(dict)
     history = pq.read_table(
@@ -945,6 +945,10 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
                 if e_next is not None and e_next[0] == mid:
                     me = e_next[1]
                     e_next = next(e_iter, None)
+                # Only wanted groups reach us. A group left behind can never be consumed.
+                for name, group in (("frames", f_next), ("events", e_next)):
+                    if group is not None and position[group[0]] <= position[mid]:
+                        raise ValueError(f"{name} out of match order at {group[0]}")
                 chunk.append(
                     (
                         m,
@@ -961,18 +965,20 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
                 yield chunk
 
         _EXTRACT_CTX = (ddragon, kits, stores)
-        n_workers = workers or min(8, os.cpu_count() or 1)
-        if n_workers > 1:
-            with ProcessPoolExecutor(max_workers=n_workers) as pool:
-                results = _bounded_map(pool, _extract_chunk_worker, iter_chunks(256), 2 * n_workers)
-                for idx, batch_out in enumerate(results, 1):
-                    decisions.extend(batch_out)
-                    if idx % 40 == 0:
-                        print(f"[c3] extracted {idx * 256} matches -> {len(decisions)} decisions", flush=True)
-        else:
-            for chunk in iter_chunks(256):
-                decisions.extend(_extract_chunk_worker(chunk))
-        _EXTRACT_CTX = None
+        try:
+            n_workers = workers or min(8, os.cpu_count() or 1)
+            if n_workers > 1:
+                with ProcessPoolExecutor(max_workers=n_workers) as pool:
+                    results = _bounded_map(pool, _extract_chunk_worker, iter_chunks(256), 2 * n_workers)
+                    for idx, batch_out in enumerate(results, 1):
+                        decisions.extend(batch_out)
+                        if idx % 40 == 0:
+                            print(f"[c3] extracted {idx * 256} matches -> {len(decisions)} decisions", flush=True)
+            else:
+                for chunk in iter_chunks(256):
+                    decisions.extend(_extract_chunk_worker(chunk))
+        finally:
+            _EXTRACT_CTX = None
         return decisions, kits
 
     frames = defaultdict(list)
