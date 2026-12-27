@@ -1250,35 +1250,37 @@ async function startRailwayServer(
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let output = ''
-  child.stdout?.on('data', (chunk: Buffer) => {
-    output += chunk.toString('utf8')
-  })
-  child.stderr?.on('data', (chunk: Buffer) => {
-    output += chunk.toString('utf8')
-  })
-
-  await waitForHealthy(port, child, () => output)
+  child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString('utf8') })
+  child.stderr.on('data', (chunk: Buffer) => { output += chunk.toString('utf8') })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error(`Railway server never listened:\n${output}`)), 30_000)
+      const onExit = (code: number | null) => reject(new Error(`Railway server exited with ${code}:\n${output}`))
+      child.once('error', reject)
+      child.once('exit', onExit)
+      let stdout = ''
+      const onData = (chunk: Buffer) => {
+        stdout += chunk.toString('utf8')
+        if (stdout.includes(`Railway server listening on 127.0.0.1:${port}\n`)) {
+          clearTimeout(timeout)
+          child.stdout.off('data', onData)
+          child.off('exit', onExit)
+          resolve()
+        }
+      }
+      child.stdout.on('data', onData)
+      timeout.unref()
+    })
+    assert.equal((await httpRequest(port, '/api/live')).statusCode, 200, output)
+  } catch (error) {
+    await stopChild(child)
+    throw error
+  }
   return {
     port,
     close: () => stopChild(child),
     output: () => output,
   }
-}
-
-async function waitForHealthy(port: number, child: ChildProcess, output: () => string) {
-  const deadline = Date.now() + 5_000
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Railway server exited with ${child.exitCode}:\n${output()}`)
-    }
-    try {
-      const response = await httpRequest(port, '/api/live')
-      if (response.statusCode === 200) return
-    } catch {
-      await delay(50)
-    }
-  }
-  throw new Error(`Timed out waiting for Railway server:\n${output()}`)
 }
 
 async function stopChild(child: ChildProcess) {
@@ -1333,10 +1335,6 @@ function httpRequest(
     clientRequest.on('error', reject)
     clientRequest.end()
   })
-}
-
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 async function writeCrawlerShard(path: string, team: string) {
