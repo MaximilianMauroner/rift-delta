@@ -396,12 +396,12 @@ def test_ml_encode_packed_matches_flat_on_mini_lake(tmp_path):
 
 def test_draft_value_interaction_skew_parity_and_device_cache():
     """Skew-symmetric Value.interaction must match naive einsum and clear cache on _apply."""
-    from rift_ml.draft.model import Value, _skew, _sym
+    from rift_ml.draft.model import Value
 
     torch.manual_seed(31)
     kits = torch.randn(12, 8)
     kits[0] = 0.0
-    model = Value(kits, (2, 6), rank=4).eval()
+    model = Value(kits, profile=(2, 6), rank=4).eval()
     with torch.no_grad():
         for p in model.parameters():
             p.normal_(0.0, 0.2)
@@ -432,8 +432,8 @@ def test_draft_value_interaction_skew_parity_and_device_cache():
             - torch.einsum("bik,kl,bjl->b", c_r, cf, c_b)
         ) * 0.5
         lane_term = (
-            torch.einsum("bik,kl,bil->b", l_b, lf, l_r)
-            - torch.einsum("bik,kl,bil->b", l_r, lf, l_b)
+            torch.einsum("bik,ikl,bil->b", l_b, lf, l_r)
+            - torch.einsum("bik,ikl,bil->b", l_r, lf, l_b)
         ) * 0.5
         team_b = torch.einsum("bi,ij,bj->b", p_b, pt, p_b)
         team_r = torch.einsum("bi,ij,bj->b", p_r, pt, p_r)
@@ -450,35 +450,26 @@ def test_draft_value_interaction_skew_parity_and_device_cache():
 
 def test_ratings_performance_batch_matches_single_and_validates_role():
     """Ratings.performance_batch must match Ratings.performance() and reject invalid roles."""
-    rng = np.random.default_rng(37)
+    # Exercise scoring independently of fitting, with a different median for each row.
+    class Median:
+        def predict(self, x, *, num_threads):
+            return x[:, -1]  # pregame_prob
+
+    models = {metric: Median() for metric in PILLARS.values()}
+    grids = {
+        f"{role}/{metric}": (10 + role, np.linspace(-1, 1, 101))
+        for role in range(5) for metric in PILLARS.values()
+    }
+    model = Ratings(models, grids, [])
     rows = [
-        {
-            "champion": int(rng.integers(1, 20)),
-            "role": i % 5,
-            "patch": 1624,
-            "rank": float(rng.uniform(1000, 2500)),
-            "matchup": int(rng.integers(1, 20)),
-            "pregame_prob": float(rng.uniform(0.3, 0.7)),
-            "lane_gold_diff": float(rng.normal(0, 500)),
-            "gold_per_minute": float(rng.uniform(300, 500)),
-            "kill_participation": float(rng.uniform(0.2, 0.8)),
-            "wards_per_minute": float(rng.uniform(0.2, 1.5)),
-            "objective_participation": float(rng.integers(0, 6)),
-        }
-        for i in range(120)
+        dict(champion=i + 1, role=i % 5, patch=1624, rank=1500, matchup=20,
+             pregame_prob=0.1 + i * 0.05,
+             **{metric: j * 0.2 for j, metric in enumerate(PILLARS.values())})
+        for i in range(15)
     ]
-    model = Ratings.fit(rows[:80], rows[80:], rng.normal(0, 5, size=40).tolist())
-    single = [model.performance(r) for r in rows[80:95]]
-    batch = model.performance_batch(rows[80:95], threads=1)
-    assert len(single) == len(batch)
-    for s, b in zip(single, batch, strict=True):
-        assert s["peerGames"] == b["peerGames"]
-        assert s["score"] == pytest.approx(b["score"], rel=1e-12, abs=1e-12)
-        for p in PILLARS:
-            assert s["pillars"][p]["score"] == pytest.approx(b["pillars"][p]["score"], rel=1e-12, abs=1e-12)
-    bad = dict(rows[80], role=9)
+    assert model.performance_batch(rows) == [model.performance(row) for row in rows]
     with pytest.raises(KeyError):
-        model.performance_batch([bad], threads=1)
+        model.performance_batch([dict(rows[0], role=9)])
 
 
 def test_packed_games_compact_fp16_apply_roles_sync():

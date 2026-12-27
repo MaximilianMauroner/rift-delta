@@ -112,12 +112,8 @@ export function estimatePublicMatchup(
 
   if (model?.version === 'p1-state-space-v1') {
     const params = model.parameters as Pick<ProPublication, 'teams' | 'meta' | 'edge' | 'quadrature'>
-    const a = params.teams[home.team]
-    const b = params.teams[away.team]
-    if (a?.predictiveRating !== homeRating || b?.predictiveRating !== awayRating
-      || a.predictiveUncertainty !== homeUncertainty || b.predictiveUncertainty !== awayUncertainty) {
-      throw new Error('Pro snapshot and model disagree')
-    }
+    const a = checkedPosterior(params, home.team, homeRating, homeUncertainty)
+    const b = checkedPosterior(params, away.team, awayRating, awayUncertainty)
     const side = options.sideAssumption === 'home-blue' ? 1 : options.sideAssumption === 'home-red' ? -1 : 0
     const odds = posteriorOdds(a, b, params, prediction.bestOf, side)
     prediction.teamAGameWinProbability = odds.game
@@ -149,6 +145,36 @@ export function estimatePublicMatchup(
     modelVersion: model?.version ?? 'unknown-model',
     modelConfigHash: model?.configHash ?? 'unknown-config',
   }
+}
+
+/** Chance of beating a neutral team with the field's mean predictive inputs. */
+export function fieldReferenceMatchup(field: RankingSummaryStanding[], model: PublicMatchupModel) {
+  const scale = ratingScaleForPublicMatchup(model)
+  const rating = (row: RankingSummaryStanding) => row.predictiveRating ?? toInternalRating(row.rating, scale)
+  const uncertainty = (row: RankingSummaryStanding) => row.predictiveUncertainty ?? toInternalRatingDelta(row.uncertainty, scale)
+  const average = (value: (row: RankingSummaryStanding) => number) => field.reduce((total, row) => total + value(row), 0) / field.length
+  const reference = { team: 'Field average', rating: average(rating), uncertainty: average(uncertainty) }
+  const calibration = calibrationForPublicMatchup(model)
+  return (opponent: RankingSummaryStanding, bestOf: number) => {
+    const team = { team: opponent.team, rating: rating(opponent), uncertainty: uncertainty(opponent) }
+    if (model.version !== 'p1-state-space-v1') {
+      return estimateMatchupProbability(team, reference, { bestOf, calibration }).teamASeriesWinProbability
+    }
+    const params = model.parameters as Pick<ProPublication, 'teams' | 'meta' | 'edge' | 'quadrature'>
+    const posterior = checkedPosterior(params, team.team, team.rating, team.uncertainty)
+    return posteriorOdds(posterior, {
+      predictiveRating: reference.rating, predictiveUncertainty: reference.uncertainty,
+      league: '__field_average__', leagueVariance: 0, rawLogit: 0,
+    }, params, bestOf, 0).series
+  }
+}
+
+function checkedPosterior(params: Pick<ProPublication, 'teams'>, team: string, rating: number, uncertainty: number) {
+  const row = params.teams[team]
+  if (row?.predictiveRating !== rating || row.predictiveUncertainty !== uncertainty) {
+    throw new Error('Pro snapshot and model disagree')
+  }
+  return row
 }
 
 function finiteNumber(value: unknown): value is number {

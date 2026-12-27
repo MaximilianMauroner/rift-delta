@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureReferencePublicData } from '../../scripts/reference-public-data.mjs'
-import { requirePrerequisites } from './prerequisites.mjs'
+import { mlPython, requirePrerequisites } from './prerequisites.mjs'
 
 // Modes:
 //   (none)          every test outside tests/dps/, browser journeys included (pnpm test:ranking)
@@ -40,6 +40,7 @@ const notUnit = new Map(Object.entries({
 // Known heavy tests (e.g. tiny wrappers that spawn Python or run large Monte Carlo loops)
 // are scheduled first across distinct shards so they never stack at the tail of one shard.
 const heavyPriority = new Map([
+  ['tests/mlRegressions.test.mjs', 7],
   ['tests/researchIntake.test.mjs', 6],
   ['tests/swissDraw.test.ts', 5],
   ['tests/swissStats.test.ts', 4],
@@ -124,7 +125,9 @@ if (mode === '--file') {
 
   if (mode === '--unit') {
     requirePrerequisites('node')
+    const { skip } = mlPython()
     process.exitCode = await run(otherTests.filter((path) => !notUnit.has(path)), availableParallelism())
+    if (skip) console.log(skip)
   } else {
     requirePrerequisites('node', 'browser')
     await ensureReferencePublicData()

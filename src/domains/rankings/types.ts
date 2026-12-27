@@ -105,6 +105,7 @@ export type PlayerAppearanceSummary = {
 export type SourceTrace = {
   provider?: MatchRecord['sourceProvider']
   gameId?: string
+  gameNumber?: number
   matchId?: string
   officialEventId?: string
   officialMatchId?: string
@@ -324,6 +325,7 @@ export type MatchRecord = {
 export type TeamHistoryPoint = {
   predictiveRating?: number
   recordedSeriesWinProbability?: number
+  recordedChanceSource?: 'p1-pregame'
   date: string
   event: string
   opponent: string

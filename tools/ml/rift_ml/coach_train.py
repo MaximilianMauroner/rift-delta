@@ -8,7 +8,7 @@ import pyarrow.parquet as pq
 import torch
 
 from . import entities
-from .contracts.manifest import verify_manifest
+from .contracts.manifest import holdout_receipt, verify_manifest
 from .contracts.metrics import ece, log_loss
 from .draft.model import splits as draft_splits
 from .world_model.features import assign_roles, read_games, role_prior_champions
@@ -101,7 +101,11 @@ def _fit_primary(games, c1, root, packed, device):
             batch_size=bs, device=device, **LOCAL_CONFIG,
         )
         sample = packed.reconstruct_game_x(test_idx[0])
-    metadata = {"entities": verify_manifest(c1), "config": LOCAL_CONFIG}
+    metadata = {
+        "entities": verify_manifest(c1),
+        "config": LOCAL_CONFIG,
+        "holdout": holdout_receipt([game.match["match_id"] for game in test]),
+    }
     restored = runtime.export(root / "c2_world", sample, metadata)
     if packed is not None and device == "cuda" and torch.cuda.is_available():
         return evaluate_world(restored, test, packed=packed, indices=test_idx, batch_runtime=runtime, device=device)

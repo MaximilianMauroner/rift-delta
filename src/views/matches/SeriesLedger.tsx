@@ -28,12 +28,14 @@ type SeriesListProps = {
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
   publication: string
-  /** False when the publication's Power applies no event multiplier, so a stored weight would mislead. */
-  eventWeights?: boolean
+  /** Older P1 files include replay chances and event weights that do not describe P1. */
+  stateSpace?: boolean
 }
 
 type TeamResult = 'won' | 'lost' | 'level'
 
+const MISSING_CHANCE = 'Pre-match chance unavailable for this series.'
+const CHANCE_NOTE = 'Pre-match chances are unavailable for some series.'
 const MISSING_NOTE = 'Power changes for this series do not reconcile.'
 
 function byEvent(series: MatchSeries[]) {
@@ -52,9 +54,13 @@ function byDay(series: MatchSeries[]) {
   return groups
 }
 
-export function SeriesList({ series, expanded, onToggle, publication, eventWeights = true }: SeriesListProps) {
+export function SeriesList({ series, expanded, onToggle, publication, stateSpace = false }: SeriesListProps) {
+  const changes = new Map(series.map(entry => [entry, seriesRatingChange(entry.summary, stateSpace, entry.games.length)]))
+  const available = [...changes.values()].filter(change => change.kind === 'applied' && change.chance !== undefined).length
+  const showChance = available > 0
   return (
-    <div className="sl">
+    <div className="sl" data-chance={showChance}>
+      {available < series.length ? <p className="px-4 pt-3 text-xs text-muted">{showChance ? CHANCE_NOTE : 'Pre-match chances are unavailable for these series.'}</p> : null}
       {eventRuns(series).map((run) => (
         <section key={run.key} className="sl-event" aria-label={matchEventLabel(run.event)}>
           <h3 className="sl-event-head">
@@ -64,7 +70,7 @@ export function SeriesList({ series, expanded, onToggle, publication, eventWeigh
             </span>
             <span className="sl-event-cols" aria-hidden="true">
               <span />
-              <span className="sl-col-label" title="The model's chance to win the series, before it was played">Chance</span>
+              {showChance ? <span className="sl-col-label" title="The model's chance to win the series, before it was played">Chance</span> : null}
               <span />
               <span className="sl-col-label">Power</span>
             </span>
@@ -73,12 +79,14 @@ export function SeriesList({ series, expanded, onToggle, publication, eventWeigh
             {run.entries.map(({ series: entry, day, firstOfDay }) => (
               <SeriesRow
                 series={entry}
+                change={changes.get(entry)!}
+                showChance={showChance}
                 day={day}
                 firstOfDay={firstOfDay}
                 expanded={expanded.has(entry.id)}
                 onToggle={() => onToggle(entry.id)}
                 publication={publication}
-                eventWeights={eventWeights}
+                stateSpace={stateSpace}
                 key={entry.id}
               />
             ))}
@@ -107,11 +115,12 @@ function eventRuns(series: MatchSeries[]) {
   return runs
 }
 
-function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, eventWeights }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; eventWeights: boolean }) {
+function SeriesRow({ series, change, showChance, day, firstOfDay, expanded, onToggle, publication, stateSpace }: { series: MatchSeries; change: SeriesRatingChange; showChance: boolean; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; stateSpace: boolean }) {
+  const eventWeights = !stateSpace
   const match = series.summary
   const winner = seriesWinner(match)
-  const change = seriesRatingChange(match)
   const chances = seriesChances(change)
+  const winnerLostPower = change.kind === 'applied' && winner && Math.round(winner === 'A' ? change.teamA : change.teamB) < 0
   const upset = change.kind === 'applied' && change.upset
   const noDelta = change.kind === 'held' ? 'Power held until the series ends' : 'Power change not available'
   const flags = <>
@@ -124,11 +133,12 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
       <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={(event) => { if (!(event.target as Element).closest('a')) onToggle() }}>
         <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
         <div className="sl-teams">
-          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chances?.A} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} noDelta={noDelta} />
-          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chances?.B} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} noDelta={noDelta} />
+          <TeamLine showChance={showChance} team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chances?.A} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} noDelta={noDelta} />
+          <TeamLine showChance={showChance} team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chances?.B} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} noDelta={noDelta} />
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
+          {winnerLostPower ? <p className="sl-power-note">Power counts every game. A favourite can win the series and still lose Power.</p> : null}
           <p className="sl-meta">{seriesContext(series)}{eventWeights && change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
         </div>
         <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
@@ -139,18 +149,22 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
 }
 
 /** `chance` is a percent label. `noDelta` says why there is no `delta`. An upset marks the winner's own long-odds chance instead of adding a line. */
-function TeamLine({ team, result, score, chance, delta, noDelta, upset = false }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: string; delta?: number; noDelta: string; upset?: boolean }) {
+function TeamLine({ showChance, team, result, score, chance, delta, noDelta, upset = false }: { showChance: boolean; team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: string; delta?: number; noDelta: string; upset?: boolean }) {
   return (
     <span className="sl-team" data-result={result}>
       <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
       <span className="sl-team-name"><TeamLink team={team.id}>{team.name}</TeamLink>{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
-      {upset && chance !== undefined ? (
+      {!showChance ? null : upset && chance !== undefined ? (
         <span className="sl-team-chance" data-upset title={`Upset: won from a ${chance} pre-match chance`}>
           <span className="sr-only">Upset: won from a {chance} pre-match chance</span>
           <Zap aria-hidden="true" /><span aria-hidden="true">{chance}</span>
         </span>
       ) : (
-        <span className="sl-team-chance">{chance === undefined ? null : <>{chance}<span className="sr-only"> pre-match chance,</span></>}</span>
+        <span className="sl-team-chance" title={chance === undefined ? MISSING_CHANCE : undefined}>
+          {chance === undefined
+            ? <><span aria-hidden="true">–</span><span className="sr-only">{MISSING_CHANCE}</span></>
+            : <>{chance}<span className="sr-only"> pre-match chance,</span></>}
+        </span>
       )}
       <b className="sl-team-score"><span className="sr-only">Score </span>{score}</b>
       {delta === undefined ? <span className="sl-team-delta text-muted"><span aria-hidden="true">–</span><span className="sr-only">{noDelta}</span></span> : <RatingDelta delta={delta} />}

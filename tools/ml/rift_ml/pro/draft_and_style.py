@@ -486,7 +486,7 @@ def train_style(games, rows, pairs=None):
     ]
     losses = walk_losses(games, x, y, z, 200, standardized=True)
     lift = gate(games, *losses)
-    passed = bool(lift) and all(v["ci95"][0] > 0 for v in lift.values())
+    passed = bool(lift) and all(v["ci95"] is not None and v["ci95"][0] > 0 for v in lift.values())
     validation = {
         "walkForward": summarize(games, *losses),
         "lift": lift,

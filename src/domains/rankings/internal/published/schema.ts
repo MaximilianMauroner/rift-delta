@@ -311,6 +311,7 @@ function teamRecentMatch(group: TeamMatchGroup, result: 'W' | 'L' | 'T', previou
     delta: previous ? Math.round(latest.rating) - Math.round(previous.rating) : group.entries.reduce((total, entry) => total + Math.round(entry.delta), 0),
     matchImpact: sumTimelineRatingDeltas(group.entries),
     ...(expectedWinProbability !== undefined ? { expectedWinProbability } : {}),
+    ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource, gameNumber: latest.source.gameNumber } : {}),
     wins,
     losses,
     games: group.entries.length,
@@ -402,6 +403,10 @@ export function parsePublicRankingManifest(value: unknown): PublicRankingManifes
   return value as PublicRankingManifest
 }
 
+function singleGameWin(match: Pick<PublicRecentMatch, 'bestOf' | 'gameNumber' | 'games' | 'wins' | 'losses'>) {
+  return match.bestOf === 1 && match.gameNumber === 1 && match.games === 1 && ((match.wins === 1 && match.losses === 0) || (match.wins === 0 && match.losses === 1))
+}
+
 export function parsePublicRankingShard(value: unknown): PublicRankingShard {
   assertObject(value, 'ranking shard')
   assertEqual(value.artifactKind, 'public-snapshot-shard', 'ranking shard artifactKind')
@@ -437,7 +442,21 @@ export function parsePublicRankingShard(value: unknown): PublicRankingShard {
   }
   value.leagues.forEach((league, index) => assertLeagueStrength(league, `ranking shard leagues[${index}]`))
   value.regions.forEach((region, index) => assertRegionStrength(region, `ranking shard regions[${index}]`))
-  return value as PublicRankingShard
+  const shard = value as PublicRankingShard
+  if (shard.modelVersion !== 'p1-state-space-v1') return shard
+  // Older P1 shards carried replay probabilities. Filter before choosing the
+  // biggest upset or falling back to recent matches while history loads.
+  const standings = shard.standings.map(standing => {
+    const movement = standing.rollingMovement
+    const upset = movement?.biggestUpsetWin
+    return {
+      ...standing,
+      ...(movement && upset && (upset.chanceSource !== 'p1-pregame' || upset.gameNumber !== 1) ? { rollingMovement: { ...movement, biggestUpsetWin: undefined } } : {}),
+      recentMatches: standing.recentMatches.map(match => match.chanceSource === 'p1-pregame' && singleGameWin(match)
+        ? match : { ...match, expectedWinProbability: undefined }),
+    }
+  })
+  return { ...shard, standings }
 }
 
 function assertRollingMovementWithinWindow(movement: PublicTeamRollingMovement | undefined, window: PublicRollingWindow, label: string) {
@@ -619,7 +638,21 @@ export function parsePublicTeamHistoryShard(value: unknown): PublicTeamHistorySh
   if (seriesCounts.pointCount !== value.pointCount) {
     throw new Error('Invalid public artifact: team history shard pointCount must match series points')
   }
-  return value as PublicTeamHistoryShard
+  const shard = value as PublicTeamHistoryShard
+  if (shard.modelVersion !== 'p1-state-space-v1') return shard
+  const series: PublicTeamHistoryShard['series'] = {}
+  for (const [key, team] of Object.entries(shard.series)) {
+    const points = team.points.map((point): PublicTeamHistoryPoint => {
+      const [date, rating, rank, context] = point
+      if (!context?.model) return point
+      const model = context.model
+      // Replay residuals and event weights never describe P1.
+      const e = model.chanceSource === 'p1-pregame' && context.seriesState === 'completed' && singleGameWin(context) ? model.e : undefined
+      return [date, rating, rank, { ...context, model: { ...model, e, r: undefined, w: undefined } }]
+    })
+    series[key] = { ...team, points }
+  }
+  return { ...shard, series }
 }
 
 export function parsePublicTournamentMovementIndex(value: unknown): PublicTournamentMovementIndex {
@@ -820,6 +853,7 @@ function assertPublicMatchHistoryEntry(value: unknown, label: string) {
   assertOptionalNumber(value.impact.teamB, `${label} impact teamB`)
   assertOptionalNumber(value.impact.expectedTeamA, `${label} impact expectedTeamA`)
   assertOptionalNumber(value.impact.expectedTeamB, `${label} impact expectedTeamB`)
+  if (value.impact.chanceSource !== undefined) assertEnum(value.impact.chanceSource, ['p1-pregame'], `${label} impact chanceSource`)
   assertOptionalNumber(value.impact.eventWeight, `${label} impact eventWeight`)
   assertObject(value.source, `${label} source`)
   assertEnum(value.source.provider, ['oracles-elixir', 'leaguepedia-cargo', 'seed'], `${label} source provider`)
@@ -941,9 +975,11 @@ function assertPublicTeamRollingMovement(value: unknown, label: string): asserts
 
 function assertPublicRollingUpsetWin(value: unknown, label: string): asserts value is PublicRollingUpsetWin {
   assertObject(value, label)
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertDateString(value.date, `${label} date`)
   assertString(value.event, `${label} event`)
   assertString(value.opponent, `${label} opponent`)
+  if (value.chanceSource !== undefined) assertEnum(value.chanceSource, ['p1-pregame'], `${label} chanceSource`)
   assertNumber(value.expectedWinProbability, `${label} expectedWinProbability`)
   if (value.expectedWinProbability < 0 || value.expectedWinProbability > 1) {
     throw new Error(`Invalid public artifact: ${label} expectedWinProbability must be between 0 and 1`)
@@ -1053,12 +1089,14 @@ function assertPublicTournamentAppearance(value: unknown, label: string): assert
 
 function assertPublicRecentMatch(value: unknown, label: string): asserts value is PublicRecentMatch {
   assertObject(value, label)
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertDateString(value.date, `${label} date`)
   assertString(value.event, `${label} event`)
   assertString(value.opponent, `${label} opponent`)
   assertEnum(value.result, ['W', 'L', 'T'], `${label} result`)
   assertNumber(value.rating, `${label} rating`)
   assertNumber(value.delta, `${label} delta`)
+  if (value.chanceSource !== undefined) assertEnum(value.chanceSource, ['p1-pregame'], `${label} chanceSource`)
   assertOptionalNumber(value.expectedWinProbability, `${label} expectedWinProbability`)
   assertOptionalNumber(value.matchImpact, `${label} matchImpact`)
   if (typeof value.expectedWinProbability === 'number' && (value.expectedWinProbability < 0 || value.expectedWinProbability > 1)) {
@@ -1304,6 +1342,7 @@ function assertHistoryPoint(
 }
 
 function assertTeamHistoryPointContext(value: Record<string, unknown>, label: string) {
+  if (value.gameNumber !== undefined) assertNonNegativeInteger(value.gameNumber, `${label} gameNumber`)
   assertOptionalEnum(value.kind, ['match', 'tournament-start', 'tournament-end', 'tournament-today', 'tournament-latest-data'], `${label} kind`)
   assertOptionalString(value.event, `${label} event`)
   assertOptionalString(value.opponent, `${label} opponent`)
@@ -1332,6 +1371,7 @@ function assertTeamHistoryPointContext(value: Record<string, unknown>, label: st
 
 function assertTeamHistoryModelContext(value: unknown, label: string) {
   assertObject(value, label)
+  if (value.chanceSource !== undefined) assertEnum(value.chanceSource, ['p1-pregame'], `${label} chanceSource`)
   assertOptionalNumber(value.e, `${label} e`)
   assertOptionalNumber(value.r, `${label} r`)
   assertOptionalNumber(value.v, `${label} v`)

@@ -70,17 +70,44 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
   return bestValue
 }
 
+function preSeriesChance(point: TeamHistoryPoint, team: string, pro: ProPublication) {
+  // Later games already reflect earlier results. Only a Bo1 game forecast is a series forecast.
+  if (point.source.bestOf !== 1 || point.source.gameNumber !== 1 || point.source.seriesState !== 'completed' || !point.source.gameId) return undefined
+  if (point.source.seriesOutcome !== (point.result === 'W' ? 1 : 0)) return undefined
+  const entry = pro.gamePredictions?.[point.source.gameId]
+  if (!entry || !Number.isFinite(entry[1]) || entry[1] < 0 || entry[1] > 1) return undefined
+  const blue = canonicalTeamNameFor(entry[0])
+  if (blue === canonicalTeamNameFor(team)) return entry[1]
+  if (blue === canonicalTeamNameFor(point.opponent)) return Number((1 - entry[1]).toFixed(6))
+  return undefined
+}
+
 function projectHistoryPoints(
   history: TeamHistoryPoint[],
+  team: string,
+  pro: ProPublication,
   series: Record<string, number> | undefined,
   uncertaintySeries: Record<string, number> | undefined,
   games: Record<string, [number, number]> | undefined,
   fallbackRating: number,
   fallbackUncertainty: number,
 ): TeamHistoryPoint[] {
-  if (!series || history.length === 0) return history
+  if (history.length === 0) return history
+  const counts = new Map<string, number>()
+  for (const { source } of history) {
+    if (source.seriesId) counts.set(source.seriesId, (counts.get(source.seriesId) ?? 0) + 1)
+  }
   let previous = initialTeamRating
   return history.map((point) => {
+    const chance = point.source.seriesId && counts.get(point.source.seriesId) === 1
+      ? preSeriesChance(point, team, pro) : undefined
+    const projected = {
+      ...point,
+      recordedSeriesWinProbability: chance,
+      recordedChanceSource: chance === undefined ? undefined : 'p1-pregame' as const,
+      ratingUpdate: { ...point.ratingUpdate, eventWeight: undefined, neutralResultResidual: undefined },
+    }
+    if (!series) return projected
     // Prefer this game's own P1 update. A daily lookup also folds in decay,
     // roster changes, and the team's other games that day.
     const game = point.source.gameId ? games?.[point.source.gameId] : undefined
@@ -89,7 +116,7 @@ function projectHistoryPoints(
     const delta = Number((game ? game[1] - game[0] : rating - previous).toFixed(2))
     previous = rating
     return {
-      ...point,
+      ...projected,
       rating,
       predictiveRating: rating,
       baseRating: rating,
@@ -166,9 +193,8 @@ export function posteriorStandings(
     const uncertainty = asOfDate
       ? (lookupDateRating(uncertaintySeries, asOfDate) ?? row.predictiveUncertainty)
       : row.predictiveUncertainty
-    const history = pro.history
-      ? projectHistoryPoints(standing.history, series, uncertaintySeries, pro.gameHistory?.[standing.team], rating, uncertainty)
-      : standing.history
+    const history = projectHistoryPoints(standing.history, standing.team, pro, series, uncertaintySeries,
+      pro.gameHistory?.[standing.team], rating, uncertainty)
     const priorPoint = history.length >= 2 ? history[history.length - 2] : undefined
     const previousRating = pro.history ? (priorPoint?.rating ?? initialTeamRating) : standing.previousRating
     return { ...standing, rating, previousRating, uncertainty, predictiveRating: rating, predictiveUncertainty: uncertainty,

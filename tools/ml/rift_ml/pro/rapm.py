@@ -200,6 +200,8 @@ def design(g, rosters, scores, training):
 
 def paired_interval(diff, series):
     groups, count = np.unique(series, return_inverse=True)
+    if len(groups) < 2:
+        return {"games": len(diff), "lift": float(diff.mean()) if len(diff) else None, "ci95": None}
     total = np.bincount(count, weights=diff)
     sizes = np.bincount(count)
     rng = np.random.default_rng(42)

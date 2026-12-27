@@ -727,7 +727,7 @@ impl<T> GroupStream<T> {
                 }
                 Some(&p) if p < k => bail!(
                     "lake rows for match {next} are not contiguous or not in matches.parquet order; \
-                     use the Python extractor"
+                     regroup frames and events in matches.parquet order before extracting"
                 ),
                 Some(_) if next == mid => {
                     return Ok(self.pop().map(|(_, rows)| rows).unwrap_or_default());
