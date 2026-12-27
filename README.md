@@ -53,9 +53,11 @@ See the [setup guide](scripts/dps/README.md) for private archives and reverse pr
 
 For retained match reviews, the [Coach refresh guide](docs/soloq/pipeline-refresh.md) covers the optional local collector, incremental updates, rollback and a startup index for fixed releases. It includes offline timings through the displayed review. The [training guide](docs/soloq/pipeline-fit.md) measures fresh Pro and Coach fits separately, from retained inputs to an authenticated result in Chromium.
 
-## Look up a champion pool (local only)
+## Look up a champion pool
 
-Open `/coach/pool` in `pnpm dev`. Enter a Riot ID (`gameName#tagLine`). Load games detects the League region and asks for it if Riot cannot resolve it. Set `RIOT_API_KEY` in the checkout’s `.env` or `.env.local`. The browser retains the draft and latest game history locally. Open Switch to clear saved games. Only the development server mounts `/api/pool/lookup`, so Profile stays out of the production navigation.
+Open **My pool** in Coach (`/coach/pool`). Enter a Riot ID (`gameName#tagLine`). Load games detects the League region and asks for it if Riot cannot resolve it. The browser retains the draft and latest game history locally. Open Switch to clear saved games.
+
+For `pnpm dev`, set `RIOT_API_KEY` in `.env` or `.env.local`. In production, set it in the server environment and optionally set `POOL_CACHE_DIR` to choose the cache directory. Both servers handle `/api/pool/lookup`. The Railway server requires a Coach session for this route.
 
 The lookup reads the account's last 100 or fewer ranked solo-queue games from match-v5 and does not verify ownership. It stays inside the development-key limits (20 requests per second and 100 per two minutes per routing value). It adopts the counts Riot reports for other users of the key and waits for `Retry-After`. If another tool uses the same key on that routing value, a first lookup can take several minutes. Responses are cached in `.cache/pool/`. The cache stores the entered account's PUUID and a reduced copy of each game that keeps only team, champion, role and result for the other nine players.
 
