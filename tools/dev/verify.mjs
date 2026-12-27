@@ -22,7 +22,7 @@ const externalInputs = /^(CI$|DATABASE_URL$|DPS_TEST_DATABASE_URL$|NODE_OPTIONS$
 // Settings the checks read. Every other variable is left out of the key.
 const keyedEnvironment = [
   'LANG', 'LC_ALL', 'MODEL_INFERENCE_ORIGIN', 'NODE_ENV', 'ORACLES_ELIXIR_CSV_URL',
-  'PROTOTYPE_ACCESS_PASSWORD', 'PROTOTYPE_SESSION_SECRET', 'RIFT_MODELS', 'TSX_TSCONFIG_PATH', 'TZ',
+  'PROTOTYPE_ACCESS_PASSWORD', 'PROTOTYPE_SESSION_SECRET', 'RIFT_ML_PYTHON', 'RIFT_MODELS', 'TSX_TSCONFIG_PATH', 'TZ',
 ]
 
 async function git(...args) {

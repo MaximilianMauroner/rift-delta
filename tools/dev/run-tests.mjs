@@ -40,6 +40,7 @@ const notUnit = new Map(Object.entries({
 // Known heavy tests (e.g. tiny wrappers that spawn Python or run large Monte Carlo loops)
 // are scheduled first across distinct shards so they never stack at the tail of one shard.
 const heavyPriority = new Map([
+  ['tests/mlRegressions.test.mjs', 7],
   ['tests/researchIntake.test.mjs', 6],
   ['tests/swissDraw.test.ts', 5],
   ['tests/swissStats.test.ts', 4],
