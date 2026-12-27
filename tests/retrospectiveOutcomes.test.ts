@@ -103,11 +103,20 @@ test('paired evaluation rejects label or identity mismatches and bootstrap is de
   assert.throws(() => pairedComparison(rows, [...other].reverse()), /identity mismatch/)
   assert.throws(() => pairedComparison(rows, other.map(s => ({ ...s, outcome: 0 }))), /identity mismatch/)
   assert.throws(() => pairedComparison(rows, []), /Invalid paired cohort/)
-  assert.deepEqual(pairedComparison(rows, rows).eventBootstrap.percentile95.brier, [0, 0])
+  assert.deepEqual(pairedComparison(rows, rows).eventBootstrap?.percentile95.brier, [0, 0])
 })
 
 test('invalid candidate settings and empty evaluation cohorts fail closed', () => {
   assert.throws(() => replayOutcomes([], { ...candidates[0], k: NaN }), /Invalid candidate/)
   assert.throws(() => replayOutcomes([], { ...candidates[0], halfLife: -1 }), /Invalid candidate/)
   assert.throws(() => evaluateOutcomes([]), /Empty scoring cohort/)
+})
+
+test('one event cannot provide a paired event bootstrap even with multiple series', () => {
+  const rows = replayOutcomes([series('a', '2025-02-01'), series('b', '2025-02-01')], candidates[0])
+  for (const sample of [rows.slice(0, 1), rows]) {
+    const result = pairedComparison(sample, sample)
+    assert.equal(result.selected.count, sample.length)
+    assert.equal(result.eventBootstrap, null)
+  }
 })

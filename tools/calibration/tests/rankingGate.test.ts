@@ -128,3 +128,24 @@ test('ranking-accuracy-protocol.json and select-ranking-model.ts support rolling
     await rm(root, { recursive: true, force: true })
   }
 })
+
+for (const games of [1, 5]) {
+  test(`one cross-region series with ${games} game(s) cannot establish promotion`, () => {
+    const sample = (prob: number) => {
+      const data = exportWithEvents(6, 0, prob)
+      const row = data.rows[0]
+      data.rows = [
+        ...data.rows.slice(1),
+        ...Array.from({ length: games }, (_, i) => ({
+          ...row, id: `cross-${i}`, leagueB: 'LPL', segments: ['cross-region'],
+        })),
+      ]
+      return data
+    }
+    const result = compareEvaluationExports(sample(0.5), sample(0.72), 200)
+    assert.equal(result.global.confidence95.status, 'estimated')
+    assert.equal(result.crossRegion.confidence95.status, 'unavailable')
+    assert.equal(result.passed, false)
+    assert.equal(result.superiority.promotionEligible, false)
+  })
+}

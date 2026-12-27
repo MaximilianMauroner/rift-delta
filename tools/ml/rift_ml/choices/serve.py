@@ -16,7 +16,7 @@ from threadpoolctl import threadpool_limits
 
 from .build_paths import BuildPathObservation, compare_alternatives, first_differing_slot
 from .estimator import PatchPool, _factorize, estimate, estimate_direct_batch, shrink
-from .extract import composition, decision_count, extract, read_shards
+from .extract import composition, extract, read_shards
 from .runes import CellIndex, matchup_effect
 from .transfer import (
     COMPOSITION_WIDTH,
@@ -1824,7 +1824,7 @@ def fit_choices_parquet(
 
         used_native_partition = False
         shards = read_shards(parquet_path)
-        if shards is not None and sum(n for _, n in shards.values()) == decision_count(parquet_path):
+        if shards is not None:
             for key, (file, rows) in shards.items():
                 shard_paths[key] = file
                 rks_counts[key] = rows

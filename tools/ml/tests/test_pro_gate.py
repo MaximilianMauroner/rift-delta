@@ -25,3 +25,16 @@ def test_later_loss_cannot_reselect_earlier_forecasts(monkeypatch):
 
     games[0]["end_ms"] = games[1]["creation_ms"]
     assert publish.p1_gate(games)[0][1][1]["p"] == 0.6
+
+
+def test_style_gate_requires_independent_series():
+    import numpy as np
+    from rift_ml.pro.draft_and_style import gate
+
+    games = [dict(year=2026, series_id="one") for _ in range(5)]
+    def lift():
+        return gate(games, np.zeros(5), np.ones(5), np.ones(5, dtype=bool))["2026"]
+
+    assert lift() == {"games": 5, "lift": 1.0, "ci95": None}
+    games[-1]["series_id"] = "two"
+    assert lift()["ci95"] == [1.0, 1.0]

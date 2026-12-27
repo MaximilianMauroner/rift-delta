@@ -778,23 +778,30 @@ def _check_shards(root):
 
 
 def read_shards(path):
-    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None if it has no shards.
+    """`{(role, kind, slot): (file, rows)}` for a shards-only extraction.
 
     Raises `DecisionFilesError` unless every file is the one its manifest describes. A new
     extraction replaces the folder, so do not extract to a path that is still being read.
     """
     root = shards_dir(path)
-    return _check_shards(root) if root.exists() else None
+    if not root.exists():
+        return None
+    if Path(path).is_file():
+        raise DecisionFilesError(
+            f"Cannot tell which decisions are current. Remove {path} to use the shards, "
+            f"or remove {root} to use the combined file."
+        )
+    return _check_shards(root)
 
 
 def decision_count(path):
     """Rows in a decisions file, or in its shards when only those were written."""
+    shards = read_shards(path)
+    if shards is not None:
+        return sum(rows for _, rows in shards.values())
     if Path(path).is_file():
         return pq.ParquetFile(path).metadata.num_rows
-    shards = read_shards(path)
-    if shards is None:
-        raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
-    return sum(rows for _, rows in shards.values())
+    raise FileNotFoundError(f"{path} and its shards are missing. Extract the decisions first.")
 
 
 def export_catalog(ddragon, kits, out):
@@ -839,7 +846,7 @@ def extract_native(
     shards = shards_dir(out)
     staging = shards.with_name(shards.name + ".partial")
     run = uuid.uuid4().hex
-    # Output left by an earlier run would describe other decisions, and readers prefer shards.
+    # Readers reject ambiguous output, so remove both formats before extracting either one.
     out.unlink(missing_ok=True)
     (shards / "manifest.json").unlink(missing_ok=True)
     for folder in (shards, staging):
@@ -894,9 +901,9 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
     global _EXTRACT_CTX
     lake = Path(lake)
     matches = _read_matches(lake)
-    match_by_id = {m["match_id"]: m for m in matches}
+    position = {m["match_id"]: i for i, m in enumerate(matches)}
     oof_rows = _read_oof(oof_c2) if oof_c2 else defaultdict(list)
-    wanted = set(oof_rows) if oof_c2 else set(match_by_id)
+    wanted = position.keys() & oof_rows.keys() if oof_c2 else set(position)
 
     skills_by_match = defaultdict(dict)
     history = pq.read_table(
@@ -942,6 +949,10 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
                 if e_next is not None and e_next[0] == mid:
                     me = e_next[1]
                     e_next = next(e_iter, None)
+                # Only wanted groups reach us. A group left behind can never be consumed.
+                for name, group in (("frames", f_next), ("events", e_next)):
+                    if group is not None and position[group[0]] <= position[mid]:
+                        raise ValueError(f"{name} out of match order at {group[0]}")
                 chunk.append(
                     (
                         m,
@@ -958,18 +969,20 @@ def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
                 yield chunk
 
         _EXTRACT_CTX = (ddragon, kits, stores)
-        n_workers = workers or min(8, os.cpu_count() or 1)
-        if n_workers > 1:
-            with ProcessPoolExecutor(max_workers=n_workers) as pool:
-                results = _bounded_map(pool, _extract_chunk_worker, iter_chunks(256), 2 * n_workers)
-                for idx, batch_out in enumerate(results, 1):
-                    decisions.extend(batch_out)
-                    if idx % 40 == 0:
-                        print(f"[c3] extracted {idx * 256} matches -> {len(decisions)} decisions", flush=True)
-        else:
-            for chunk in iter_chunks(256):
-                decisions.extend(_extract_chunk_worker(chunk))
-        _EXTRACT_CTX = None
+        try:
+            n_workers = workers or min(8, os.cpu_count() or 1)
+            if n_workers > 1:
+                with ProcessPoolExecutor(max_workers=n_workers) as pool:
+                    results = _bounded_map(pool, _extract_chunk_worker, iter_chunks(256), 2 * n_workers)
+                    for idx, batch_out in enumerate(results, 1):
+                        decisions.extend(batch_out)
+                        if idx % 40 == 0:
+                            print(f"[c3] extracted {idx * 256} matches -> {len(decisions)} decisions", flush=True)
+            else:
+                for chunk in iter_chunks(256):
+                    decisions.extend(_extract_chunk_worker(chunk))
+        finally:
+            _EXTRACT_CTX = None
         return decisions, kits
 
     frames = defaultdict(list)

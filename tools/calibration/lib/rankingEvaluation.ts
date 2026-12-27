@@ -196,8 +196,9 @@ function clusterIntervals(pairs: Pair[], key: 'eventId' | 'seriesId', iterations
       eventWeights.set(eventId, 1 / Math.max(1, seriesInEvent))
     }
     const bySeries = [...groupEvaluationBy(pairs, (pair) => pair.next.seriesId).values()]
-    const units = bySeries.length >= 2 ? bySeries : pairs.map((pair) => [pair])
-    const aggregates = units.map((unit) => {
+    if (bySeries.length < 2) return { status: 'unavailable' as const, clusters: grouped.length,
+      reason: 'fewer-than-two-independent-series' }
+    const aggregates = bySeries.map((unit) => {
       const weight = eventWeights.get(unit[0].next.eventId) ?? 1
       return {
         count: unit.length * weight,

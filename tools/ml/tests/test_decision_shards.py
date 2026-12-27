@@ -66,3 +66,28 @@ def test_combined_file_still_counts_without_shards(tmp_path):
     path = tmp_path / "c3_decisions.parquet"
     pq.write_table(pa.table({"slot": [1] * 5}), path)
     assert read_shards(path) is None and decision_count(path) == 5
+
+
+def test_reject_ambiguous_decisions_even_with_equal_row_counts(tmp_path):
+    from rift_ml.specialists import _load_legendary_slot1_arrays
+
+    def table(item):
+        row = dict(match="test", player="fixture", champion=1, role="TOP", patch="16.24",
+                   win=True, kind="legendary", slot=1, action=[item], ts=1, available_gold=1,
+                   inventory_gold=0, component_gold=0, inventory=[1], kills=0, plates=0,
+                   monsters=0, lead=0, damage="magic", enemy=[0] * 3, ally=[0] * 3, z0=0, skill=0)
+        return pa.Table.from_pylist([row])
+
+    pq.write_table(pa.table({"match_id": ["test"]}), tmp_path / "matches.parquet")
+    path = tmp_path / "decisions.parquet"
+    root = _write(path, {("TOP", "legendary", 1): 1}, seal=False)
+    label = {SHARD_LABEL: b"run1|TOP|legendary|1"}
+    pq.write_table(table(1001).replace_schema_metadata(label), root / "part-0.parquet")
+    _seal_shards(root, "run1")
+    assert _load_legendary_slot1_arrays(path, tmp_path)["action0"].tolist() == [1001]
+    pq.write_table(table(2002), path)
+    for read in (read_shards, decision_count, lambda p: _load_legendary_slot1_arrays(p, tmp_path)):
+        with pytest.raises(DecisionFilesError) as error:
+            read(path)
+        message = str(error.value)
+        assert f"Remove {path} " in message and f"remove {root} " in message

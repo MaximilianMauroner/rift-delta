@@ -215,6 +215,12 @@ export function pairedComparison(selected: Prediction[], control: Prediction[]) 
     total.count++; total.brier += a.brier - b.brier; total.logLoss += a.logLoss - b.logLoss
     clusters.set(row.event, total)
   }
+  const a = scores(selected), b = scores(control)
+  const comparison = { selected: a, control: b, delta: { brier: a.brier - b.brier, logLoss: a.logLoss - b.logLoss } }
+  // Bootstrap units are events, even when one event covers several series.
+  if (clusters.size < 2 || new Set(selected.map(row => row.id)).size < 2) {
+    return { ...comparison, eventBootstrap: null }
+  }
   const groups = [...clusters.entries()].sort(([a], [b]) => compare(a, b)).map(([, value]) => value)
   let seed = 20261026
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296 }
@@ -228,8 +234,7 @@ export function pairedComparison(selected: Prediction[], control: Prediction[]) 
     draws.brier.push(brier / count); draws.logLoss.push(logLoss / count)
   }
   const interval = (values: number[]) => { values.sort((a, b) => a - b); return [values[49], values[1949]] }
-  const a = scores(selected), b = scores(control)
-  return { selected: a, control: b, delta: { brier: a.brier - b.brier, logLoss: a.logLoss - b.logLoss },
+  return { ...comparison,
     eventBootstrap: { seed: 20261026, draws: 2000, percentile95: { brier: interval(draws.brier), logLoss: interval(draws.logLoss) } } }
 }
 

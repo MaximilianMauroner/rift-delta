@@ -652,12 +652,21 @@ class _PackedEntityLookup:
                     self.champ_vecs[pi, cid] = vec
                     self.comp_vecs[pi, cid] = entities._composition(p, cid)
         self.act_vecs = np.zeros((n_p, len(options), 6), dtype=np.float64)
+        self.available = np.ones((n_p, len(options)), dtype=bool)
         for pi, p in enumerate(patch_list):
             for oi, opt in enumerate(options):
+                # The packed vocabulary spans patches. Only item actions depend on the catalog.
+                if kind not in ("runes", "spells") and any(
+                    item not in entities.vectors[p, "item"] for item in opt or ()
+                ):
+                    self.available[pi, oi] = False
+                    continue
                 self.act_vecs[pi, oi] = entities.action(p, kind, opt)
 
     def design(self, sub, context=True, controls=True):
         p_idx = sub["patch_idx"]
+        if not self.available[p_idx, sub["action_idx"]].all():
+            raise ValueError("Observed action unavailable on its patch")
         c_ids = sub["champion"]
         c = self.champ_vecs[p_idx, c_ids]
         a = self.act_vecs[p_idx, sub["action_idx"]]
