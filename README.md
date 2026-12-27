@@ -83,10 +83,10 @@ Production cadence, activation, provider collection, bucket changes, deployment 
 The refresh builds the Pro pages with the Transparent Power Index unless `RANKING_PRO_MODEL_SHA256` names a trained P1 file in the ranking bucket. Each step below changes production and needs its own authorization.
 
 1. Upload the file with `pnpm exec tsx scripts/pro-model-release.ts upload <pro.json>`. The command stores the file under its SHA-256 digest and prints the variable to set. Nothing uses the file yet.
-2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service and run one refresh with `RANKING_FORCE_REFRESH=true`. Remove the force variable afterwards.
-3. To go back, remove `RANKING_PRO_MODEL_SHA256` and run one forced refresh again.
+2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service and run one refresh with `RANKING_FORCE_REFRESH=true`. Remove the force variable afterwards. Without the forced run, the switch waits until new matches or the daily audit cause a rebuild, up to about a day.
+3. To go back, remove `RANKING_PRO_MODEL_SHA256` and run one forced refresh again. The same delay applies without it.
 
-A missing or damaged file stops the refresh before it downloads anything, and the current pages stay live. With P1, every refresh with new games rebuilds all pages. New games appear in the match list, but they change no team's Power until P1 is retrained and the new file is uploaded and selected.
+A missing or damaged file stops the refresh before it downloads any match data, and the current pages stay live. With P1, every refresh with new games rebuilds all pages. New games appear in the match list, but they change no team's Power until P1 is retrained and the new file is uploaded and selected.
 
 ## Run the native local data service
 

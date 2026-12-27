@@ -72,9 +72,15 @@ test('the refresh accepts only the exact Pro file it was told to use', async () 
   assert.equal(await loadProModel({ env: {}, config, client: client(body) }), undefined)
   assert.equal(await loadProModel({ env: { [PRO_MODEL_ENV]: '' }, config, client: client(body) }), undefined)
   assert.deepEqual(keys, [])
-  assert.equal((await loadProModel({ env: { [PRO_MODEL_ENV]: digest }, config, client: client(body) }))?.modelConfigHash, 'pro-a')
+  assert.equal((await loadProModel({ env: { [PRO_MODEL_ENV]: digest }, config, client: client(body) }))?.modelConfigHash, digest, 'every new file counts as a new model')
   assert.deepEqual(keys, [`rankings/pro-models/${digest}.json`])
   await assert.rejects(loadProModel({ env: { [PRO_MODEL_ENV]: digest }, config, client: client(Buffer.from('{}')) }), /does not match/)
+  const good = proFile(['Alpha'], 'pro-a')
+  for (const broken of [{ rulesVersion: proRulesVersion }, { ...good, teams: {} }, { ...good, history: undefined }, { ...good, quadrature: [] }, { ...good, asOfMs: Date.now() + 1e9 }]) {
+    const bytes = Buffer.from(JSON.stringify(broken))
+    const env = { [PRO_MODEL_ENV]: createHash('sha256').update(bytes).digest('hex') }
+    await assert.rejects(loadProModel({ env, config, client: client(bytes) }), /Invalid Pro snapshot/)
+  }
   await assert.rejects(loadProModel({ env: { [PRO_MODEL_ENV]: 'latest' }, config, client: client(body) }), /SHA-256/)
   await assert.rejects(loadProModel({ env: { [PRO_MODEL_ENV]: digest }, config, client: undefined }), /bucket/)
 })
@@ -89,6 +95,7 @@ test('forced refreshes publish the Pro ratings and go back to the built-in ones'
     const digest = await uploadProModel(file, { config, client })
     const rawDir = join(root, 'raw')
     let run = 0
+    let downloads = 0
     const refresh = async (env: Record<string, string>) => {
       run += 1
       const owner = 'refresh'
@@ -104,6 +111,7 @@ test('forced refreshes publish the Pro ratings and go back to the built-in ones'
           RANKING_REFRESH_LEASE_KEY: leaseKey, RANKING_REFRESH_LEASE_OWNER: owner, RANKING_REFRESH_PROMOTION_ETAG: lease.etag, ...env,
         },
         run: async (_command: string, args: string[]) => {
+          downloads += 1
           const outDir = args[args.indexOf('--out-dir') + 1]!
           const csv = join(outDir, '2026.csv')
           await mkdir(outDir, { recursive: true })
@@ -123,12 +131,23 @@ test('forced refreshes publish the Pro ratings and go back to the built-in ones'
       const active = await readActiveContentAddressedGeneration({ config, client })
       return active.found ? (active.manifest.model as { version: string }).version : undefined
     }
+    const liveHash = async () => {
+      const active = await readActiveContentAddressedGeneration({ config, client })
+      return active.found ? (active.manifest.model as { configHash: string }).configHash : undefined
+    }
     await refresh({})
     assert.equal(await live(), builtIn)
+    const downloaded = downloads
     await assert.rejects(refresh({ [PRO_MODEL_ENV]: 'f'.repeat(64) }))
+    assert.equal(downloads, downloaded, 'a missing Pro file downloads nothing')
     assert.equal(await live(), builtIn, 'a missing Pro file publishes nothing')
     assert.equal((await refresh({ [PRO_MODEL_ENV]: digest })).incrementalAction, 'publish-full')
     assert.equal(await live(), 'p1-state-space-v1')
+    // Same trained weights, other content: only the file digest tells them apart.
+    await writeFile(file, JSON.stringify({ ...proFile(['Gen.G', 'T1'], 'pro-a'), edge: 0.01 }))
+    const second = await uploadProModel(file, { config, client })
+    assert.equal((await refresh({ [PRO_MODEL_ENV]: second })).incrementalAction, 'publish-full')
+    assert.equal(await liveHash(), second)
     assert.equal((await refresh({})).incrementalAction, 'publish-full')
     assert.equal(await live(), builtIn)
   } finally { await rm(root, { recursive: true, force: true }) }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseProPublication } from '../src/domains/rankings/build.ts'
+import { assertProPublication, parseProPublication } from '../src/domains/rankings/build.ts'
 import { bucketConfigFromEnv, bucketKey, createBucketClient, uploadFile, type BucketClient, type BucketStorageConfig } from './railway-bucket.mjs'
 
 /** Digest of the Pro file that sets Power. Unset it to publish the built-in ratings again. */
@@ -11,6 +11,12 @@ export const PRO_MODEL_ENV = 'RANKING_PRO_MODEL_SHA256'
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const releaseKey = (digest: string) => `pro-models/${digest}.json`
+
+function parseUsable(bytes: Buffer) {
+  const pro = parseProPublication(bytes.toString('utf8'))
+  assertProPublication(pro, Date.now())
+  return pro
+}
 
 /** Fails instead of falling back, so a missing or damaged file never swaps the published ratings. */
 export async function loadProModel({ env = process.env, config, client }: {
@@ -25,13 +31,14 @@ export async function loadProModel({ env = process.env, config, client }: {
   const object = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: bucketKey(config, releaseKey(digest)) })) as { Body: { transformToByteArray(): Promise<Uint8Array> } }
   const bytes = Buffer.from(await object.Body.transformToByteArray())
   if (sha256(bytes) !== digest) throw new Error(`The stored Pro file does not match ${PRO_MODEL_ENV}`)
-  return parseProPublication(bytes.toString('utf8'))
+  // The file's own hash covers only the trained weights. Its digest makes every new file a new model.
+  return { ...parseUsable(bytes), modelConfigHash: digest }
 }
 
 /** Stores the file under its digest. Nothing uses it until PRO_MODEL_ENV names that digest. */
 export async function uploadProModel(path: string, { config, client }: { config: BucketStorageConfig; client: BucketClient }) {
   const bytes = await readFile(path)
-  parseProPublication(bytes.toString('utf8'))
+  parseUsable(bytes)
   const digest = sha256(bytes)
   await uploadFile(client, config, path, releaseKey(digest), { digest })
   return digest
