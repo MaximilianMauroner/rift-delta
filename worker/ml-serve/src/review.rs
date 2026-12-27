@@ -335,6 +335,73 @@ fn pregame_inputs(replay: &Replay, any_history: bool) -> ApiResult<(Value, f64)>
     Ok((shown, py::num(scoring)?))
 }
 
+fn decisive_moments(
+    curve: &[Value],
+    frame_times: impl Iterator<Item = i64>,
+    events: &[crate::lake::EventRow],
+    swings: &HashMap<usize, (f64, f64)>,
+) -> ApiResult<Vec<(f64, Value)>> {
+    let point = |v: &Value, key: &str| -> ApiResult<f64> { py::num(py::item(v, key)?) };
+    // The curve keeps the last frame for each display second. Older saved
+    // curves can have points without a corresponding frame.
+    let ends: HashMap<_, _> = frame_times.map(|ms| (ms.div_euclid(1000), ms)).collect();
+    let boundary = |v: &Value| -> ApiResult<i64> {
+        let second = py::intlike(py::item(v, "second")?)?;
+        Ok(ends
+            .get(&second)
+            .copied()
+            .unwrap_or_else(|| second.saturating_mul(1000)))
+    };
+    let mut moments = Vec::new();
+    for w in curve.windows(2) {
+        let (prev, here) = (&w[0], &w[1]);
+        let (lo, hi) = (boundary(prev)?, boundary(here)?);
+        let mut relevant: Vec<(usize, f64)> = events
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| swings.contains_key(i) && lo < e.timestamp_ms && e.timestamp_ms <= hi)
+            .map(|(i, _)| (i, (swings[&i].1 - swings[&i].0).abs()))
+            .collect();
+        relevant.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        let deaths = relevant
+            .iter()
+            .filter(|(i, _)| events[*i].event_type == "CHAMPION_KILL")
+            .map(|(_, d)| *d);
+        // `100 * max(deaths, default=0)` stays the int 0 without kills.
+        let death_cost = deaths.fold(None::<f64>, |m, d| {
+            Some(m.map_or(d, |m| if d > m { d } else { m }))
+        });
+        let cross: Vec<String> = relevant
+            .iter()
+            .skip(1)
+            .take(3)
+            .map(|(i, _)| title(&events[*i]))
+            .collect();
+        let cross = if cross.is_empty() {
+            "No other recorded objective or kill".to_string()
+        } else {
+            cross.join(", ")
+        };
+        let delta = 100.0 * (point(here, "blueProb")? - point(prev, "blueProb")?);
+        moments.push((
+            delta,
+            json!({
+                "second": py::item(here, "second")?.clone(),
+                "title": relevant.first().map(|(i, _)| title(&events[*i])).unwrap_or_else(|| "State change".into()),
+                "deltaPp": float(delta),
+                "deathCostPp": death_cost.map_or(json!(0), |d| float(100.0 * d)),
+                "crossMap": cross,
+            }),
+        ));
+    }
+    moments.sort_by(|a, b| {
+        b.0.abs()
+            .partial_cmp(&a.0.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(moments)
+}
+
 /// `ratings.review.review(model, lake, mid, replay, catalog, duo, rows)`.
 pub fn review(
     model: &Ratings,
@@ -405,58 +472,12 @@ pub fn review(
         player.insert("purchases".into(), Value::Array(purchases));
         players.push(Value::Object(player));
     }
-    let mut moments = Vec::new();
-    for w in curve.windows(2) {
-        let (prev, here) = (&w[0], &w[1]);
-        let (lo, hi) = (point(prev, "second")?, point(here, "second")?);
-        let mut relevant: Vec<(usize, f64)> = rows
-            .events
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| {
-                swings.contains_key(i)
-                    && lo < e.timestamp_ms as f64 / 1000.0
-                    && e.timestamp_ms as f64 / 1000.0 <= hi
-            })
-            .map(|(i, _)| (i, (swings[&i].1 - swings[&i].0).abs()))
-            .collect();
-        relevant.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        let deaths = relevant
-            .iter()
-            .filter(|(i, _)| rows.events[*i].event_type == "CHAMPION_KILL")
-            .map(|(_, d)| *d);
-        // `100 * max(deaths, default=0)` stays the int 0 without kills.
-        let death_cost = deaths.fold(None::<f64>, |m, d| {
-            Some(m.map_or(d, |m| if d > m { d } else { m }))
-        });
-        let cross: Vec<String> = relevant
-            .iter()
-            .skip(1)
-            .take(3)
-            .map(|(i, _)| title(&rows.events[*i]))
-            .collect();
-        let cross = if cross.is_empty() {
-            "No other recorded objective or kill".to_string()
-        } else {
-            cross.join(", ")
-        };
-        let delta = 100.0 * (point(here, "blueProb")? - point(prev, "blueProb")?);
-        moments.push((
-            delta,
-            json!({
-                "second": py::item(here, "second")?.clone(),
-                "title": relevant.first().map(|(i, _)| title(&rows.events[*i])).unwrap_or_else(|| "State change".into()),
-                "deltaPp": float(delta),
-                "deathCostPp": death_cost.map_or(json!(0), |d| float(100.0 * d)),
-                "crossMap": cross,
-            }),
-        ));
-    }
-    moments.sort_by(|a, b| {
-        b.0.abs()
-            .partial_cmp(&a.0.abs())
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let moments = decisive_moments(
+        curve,
+        rows.frames.iter().map(|f| f.timestamp_ms),
+        &rows.events,
+        &swings,
+    )?;
     let mut out = Map::new();
     out.insert("matchId".into(), mid.clone());
     out.insert("scope".into(), json!("C5 · C2 replay"));
@@ -842,6 +863,43 @@ fn recorded_starters_keep_their_ids() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_frame_boundaries_include_the_final_kill_once() {
+        let curve = [
+            curve_point(0, 0.25),
+            curve_point(60, 0.5),
+            curve_point(120, 0.625),
+        ];
+        for (times, timestamp_ms, expected) in [
+            (vec![0, 60500, 120500], 60250, 60),
+            (vec![0, 60500, 120500], 120250, 120),
+            (vec![0, 60100, 60900, 120500], 60900, 60),
+            (vec![0, 60100, 60900, 120500], 60901, 120),
+        ] {
+            let mut kill = crate::lake::EventRow::default();
+            kill.timestamp_ms = timestamp_ms;
+            kill.event_type = "CHAMPION_KILL".into();
+            let swings = HashMap::from([(0, (0.25, 0.5))]);
+            let moments = decisive_moments(&curve, times.into_iter(), &[kill], &swings).unwrap();
+            assert_eq!(moments.len(), 2);
+            for ((_, m), second) in moments.iter().zip([60, 120]) {
+                assert_eq!(m["second"], second);
+                assert_eq!(
+                    m["title"],
+                    if second == expected {
+                        "CHAMPION_KILL"
+                    } else {
+                        "State change"
+                    }
+                );
+                assert_eq!(
+                    m["deathCostPp"].as_f64(),
+                    Some(if second == expected { 25.0 } else { 0.0 })
+                );
+            }
+        }
+    }
 
     #[test]
     fn scores_use_the_full_prediction_even_without_earlier_games() {

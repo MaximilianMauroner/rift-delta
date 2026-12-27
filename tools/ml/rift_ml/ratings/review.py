@@ -129,12 +129,17 @@ def review(model, lake, mid, replay, catalog, duo=None, rows=None):
                 purchases=purchases,
             )
         )
+    # The last frame in a display second supplies its probability. Saved
+    # curves without a matching frame still use the recorded second.
+    ends = {f["timestamp_ms"] // 1000: f["timestamp_ms"] for f in frames}
     moments = []
     for prev, point in zip(curve, curve[1:]):
+        lo = ends.get(prev["second"], prev["second"] * 1000)
+        hi = ends.get(point["second"], point["second"] * 1000)
         relevant = [
             e
             for e in events
-            if "after" in e and prev["second"] < e["timestamp_ms"] / 1000 <= point["second"]
+            if "after" in e and lo < e["timestamp_ms"] <= hi
         ]
         relevant.sort(key=lambda e: -abs(e["after"] - e["before"]))
         deaths = [
