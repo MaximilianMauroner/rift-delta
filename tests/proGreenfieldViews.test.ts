@@ -185,6 +185,24 @@ test('the visible list explains missing chances once and omits an empty Chance c
   assert.doesNotMatch(renderLedger(single), /unavailable/)
 })
 
+test('Power explains a series win with a displayed loss on either side', () => {
+  const match = ledgerRow('split', 5)
+  const note = /Power counts every game\. A favourite can win the series and still lose Power\./
+  match.seriesWinsB = 2
+  assert.doesNotMatch(renderLedger(match), note)
+  match.impact = { unit: 'series-applied', teamA: -49, teamB: 48 }
+  assert.match(renderLedger(match), note)
+  match.impact = { unit: 'series-applied', teamA: -0.2, teamB: 0.2 }
+  assert.doesNotMatch(renderLedger(match), note)
+  match.seriesWinsA = 2
+  match.seriesWinsB = 3
+  match.winnerId = 'b'
+  match.impact = { unit: 'series-applied', teamA: 5, teamB: -6 }
+  assert.match(renderLedger(match), note)
+  match.seriesWinsB = 2
+  assert.doesNotMatch(renderLedger(match), note)
+})
+
 test('draft grading preserves sides and restrictions, excludes results and refuses mismatched turns', () => {
   const match: DraftGame = {
     id: 'g', date: '2026-01-01', event: 'event', phase: 'phase', league: 'LCK', region: 'LCK', patch: '26.1',

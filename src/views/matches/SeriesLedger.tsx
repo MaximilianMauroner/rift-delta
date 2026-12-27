@@ -119,6 +119,7 @@ function SeriesRow({ series, change, showChance, day, firstOfDay, expanded, onTo
   const match = series.summary
   const winner = seriesWinner(match)
   const chances = seriesChances(change)
+  const winnerLostPower = change.kind === 'applied' && winner && Math.round(winner === 'A' ? change.teamA : change.teamB) < 0
   const upset = change.kind === 'applied' && change.upset
   const noDelta = change.kind === 'held' ? 'Power held until the series ends' : 'Power change not available'
   const flags = <>
@@ -136,6 +137,7 @@ function SeriesRow({ series, change, showChance, day, firstOfDay, expanded, onTo
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
+          {winnerLostPower ? <p className="sl-power-note">Power counts every game. A favourite can win the series and still lose Power.</p> : null}
           <p className="sl-meta">{seriesContext(series)}{eventWeights && change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
         </div>
         <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
