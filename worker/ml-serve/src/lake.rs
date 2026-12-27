@@ -129,6 +129,7 @@ impl Frame {
 }
 
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct EventRow {
     pub timestamp_ms: i64,
     pub frame_idx: i64,
