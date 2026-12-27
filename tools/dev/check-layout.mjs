@@ -9,7 +9,6 @@ const roots = new Set([
   'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
   'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json', 'tsconfig.test.json',
   'Dockerfile.refresh', 'Dockerfile.refresh.dockerignore', 'Dockerfile.pro-train', 'Dockerfile.pro-train.dockerignore',
-  'railway.toml', 'railway.refresh.toml', 'railway.pro-train.toml',
   'src', 'scripts', 'tools', 'tests', 'worker', 'ops', 'data', 'public', 'docs',
 ])
 export function trackedPathError(path) {

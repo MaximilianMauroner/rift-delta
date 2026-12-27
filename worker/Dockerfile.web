@@ -1,4 +1,4 @@
-# Production web image (Railway builds this file; see railway.toml).
+# Production web image (Railway builds this file; see the service settings in README.md).
 #
 # The image always ships the native model sidecar: /opt/rift-ml/bin/rift-ml-serve plus the
 # pinned ONNX Runtime in /opt/rift-ml/lib. By default both are built here (stages ml-build,

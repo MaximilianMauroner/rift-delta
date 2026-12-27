@@ -65,7 +65,17 @@ The report joins the account's games with the published aggregate in `public/dat
 
 ## Railway services
 
-The web and refresh service definitions are in `railway.toml` and `railway.refresh.toml`. To check the web service image locally:
+Build, start and schedule settings live on the Railway services themselves, not in this repository. Do not add a `railway.toml` or `railway.json`: Railway stops reading them on 2027-01-01, and until then a file in the root overrides the settings of every service connected to this repository.
+
+| Service | Build | Start | Other |
+| --- | --- | --- | --- |
+| `web` | `worker/Dockerfile.web` | `node scripts/start-serving.mjs` | health check `/api/live` (300 s), restart on failure up to 10 times |
+| `ranking-refresh` | Railpack, build command `pnpm run typecheck` | `node scripts/refresh-once.mjs` | cron `0 * * * *`, never restart |
+| `pro-train` | `Dockerfile.pro-train` | image default | cron `40 0 * * *`, never restart |
+
+The web image contains the native model sidecar and a pinned ONNX Runtime and sets `MODEL_INFERENCE_MODE=lazy`, so local inference needs no extra service variable. Set the service variable `ML_RUNTIME_IMAGE` to a prebuilt `worker/Dockerfile.ml-runtime` image pinned by `@sha256` digest to skip compiling it.
+
+To check the web service image locally:
 
 ```sh
 docker build -f worker/Dockerfile.web -t rift-delta-web .
@@ -90,13 +100,13 @@ The refresh builds the Pro pages with the Transparent Power Index unless `RANKIN
 
 **Scheduled P1 retraining (every 3 days)**
 
-A separate Railway cron service (`railway.pro-train.toml`, `Dockerfile.pro-train`) retrains only the P1 Pro model from the retained raw match files in the live bucket generation (no provider downloads):
+A separate Railway cron service (`pro-train`, built from `Dockerfile.pro-train`) retrains only the P1 Pro model from the retained raw match files in the live bucket generation (no provider downloads):
 
 - The cron fires daily at 00:40 UTC and reads only `pro-models/current.json`. If fewer than 71 hours have passed since `trainedAt`, it exits immediately with `"result":"unchanged"`. A rejected or failed run retries the next day. The daily rebuild keeps its hour from day to day unless a run fails, so check that hour with `railway cron list -s ranking-refresh` and move the cron if training no longer comes shortly before it.
 - If the live generation's raw match files match those of the last trained file, it exits without training.
 - Before selecting a new file, `scripts/pro-train.ts` checks publication integrity, value ranges, matching results, lost games and teams, the end date, shared-game pre-game prediction stability, and shared-game log loss and accuracy against the current file. The first run has no pointer and compares with the P1 file behind the live pages. Any failure exits non-zero and leaves `pro-models/current.json` unchanged.
 - On pass, it uploads the file under `pro-models/<sha256>.json` first, then conditionally updates `pro-models/current.json` (`If-Match` / `If-None-Match`).
-- Turn on: deploy the `pro-train` cron service with `railway.pro-train.toml` and the ranking bucket variables (`BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT`, optional `RANKING_BUCKET_PREFIX`), let one run publish `pro-models/current.json`, then set `RANKING_PRO_MODEL_SHA256=auto` on `ranking-refresh` and redeploy. With `auto`, a newly trained pointer waits for the next daily rebuild (hourly runs stay cheap and do not read the pointer).
+- Turn on: deploy the `pro-train` cron service with the settings in the table above and the ranking bucket variables (`BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `REGION`, `ENDPOINT`, optional `RANKING_BUCKET_PREFIX`), let one run publish `pro-models/current.json`, then set `RANKING_PRO_MODEL_SHA256=auto` on `ranking-refresh` and redeploy. With `auto`, a newly trained pointer waits for the next daily rebuild (hourly runs stay cheap and do not read the pointer).
 - Turn off: set `RANKING_PRO_MODEL_SHA256` on `ranking-refresh` back to a pinned SHA-256 digest (to freeze the current model) or remove `RANKING_PRO_MODEL_SHA256` (to return to the Transparent Power Index), then redeploy or do a forced run. Pause or remove the `pro-train` cron service to stop retraining.
 - See the last result: inspect `railway logs -s pro-train` for the single-line `PRO_TRAIN_METRIC` JSON summary (`result`, `seconds`, `peakMemoryBytes`, `games`, `throughMs`, `digest`, `reason`), or read `pro-models/current.json` in the ranking bucket.
 
