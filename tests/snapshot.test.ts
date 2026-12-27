@@ -1537,6 +1537,8 @@ test('P1 uses only matched pregame chances for Bo1 across matches, upsets and hi
   assert.equal(recent.find(row => row.date === '2026-03-01')!.expectedWinProbability, 0.35)
   assert.equal(recent.find(row => row.date === '2026-01-10')!.expectedWinProbability, undefined)
   assert.equal(gen.rollingMovement?.biggestUpsetWin?.expectedWinProbability, 0.35)
+  assert.equal(gen.rollingMovement?.biggestUpsetWin?.chanceSource, 'p1-pregame')
+  assert.equal(recent.find(row => row.date === '2026-03-01')!.chanceSource, 'p1-pregame')
   const games = Object.values(createMatchHistoryArtifacts(data).pages[data.defaultSnapshotKey]).flatMap(page => page.matches)
   const game = games.find(row => row.id === 'second')!
   assert.equal(game.teamA.name === 'Gen.G' ? game.impact.expectedTeamA : game.impact.expectedTeamB, 0.35)
@@ -1545,6 +1547,7 @@ test('P1 uses only matched pregame chances for Bo1 across matches, upsets and hi
   assert.equal(games.find(row => row.id === 'first')!.impact.chanceSource, undefined)
   const series = createTeamHistory(data).series[teamStandingKey(gen)]
   const context = series.points.find(point => point[0] === '2026-03-01')![3]!.model!
+  assert.equal(context.chanceSource, 'p1-pregame')
   assert.deepEqual([context.e, context.r, context.w], [0.35, undefined, undefined])
 })
 

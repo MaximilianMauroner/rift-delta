@@ -185,8 +185,7 @@ test('the visible list explains missing chances once and omits an empty Chance c
   assert.match(mixed, />Chance</)
   assert.match(mixed, /60%/)
   assert.equal(mixed.match(/>Pre-match chances are unavailable for some series\.</g)?.length, 1)
-  assert.equal(mixed.match(/title="Pre-match chances are unavailable for some series\.">–/g)?.length, 2)
-  assert.doesNotMatch(mixed, /Pre-match chance unavailable/)
+  assert.equal(mixed.match(/title="Pre-match chance unavailable for this series\."><span aria-hidden="true">–<[/]span><span class="sr-only">Pre-match chance unavailable for this series\./g)?.length, 2)
   assert.doesNotMatch(renderLedger(single), /unavailable/)
 })
 

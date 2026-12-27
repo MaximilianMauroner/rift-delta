@@ -656,6 +656,7 @@ function compactTeamHistoryModelContext(
   const expected = finiteNumber(entries.at(-1)?.recordedSeriesWinProbability)
   const components = compactTeamHistoryComponents(entries.at(-1)?.ratingComponents)
   const context: PublicTeamHistoryModelContext = {
+    chanceSource: entries.at(-1)?.recordedChanceSource,
     e: roundOptional(expected, 3, { keepZero: true }),
     r: roundOptional(update?.neutralResultResidual, 3, { keepZero: true }),
     w: roundOptional(update?.eventWeight, 3, { keepZero: true }),
@@ -2677,6 +2678,7 @@ function rollingUpsetWin(
         event: latest.event,
         opponent: latest.opponent,
         expectedWinProbability,
+        ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource } : {}),
         ratingDelta: Math.round(group.entries.reduce((sum, point) => sum + point.delta, 0)),
       }]
     })

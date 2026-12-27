@@ -759,3 +759,38 @@ function artifactMeta() {
     modelConfigHash: 'test-config',
   }
 }
+
+test('P1 reads only marked chances on the board, recent matches and history, preserving earlier models', () => {
+  const standing = publicStanding()
+  const match = standing.recentMatches[0]
+  match.expectedWinProbability = 0.29
+  standing.rollingMovement = {
+    status: 'missing-baseline', currentRating: 1500, currentRank: 1, scoredSeries: 1, rankPoints: [],
+    biggestUpsetWin: { date: match.date, event: match.event, opponent: match.opponent, expectedWinProbability: 0.29, ratingDelta: 10 },
+  }
+  const modelVersion = 'p1-state-space-v1'
+  const board = rankingShard({ modelVersion, standings: [standing] })
+  const history = teamHistoryShard({ modelVersion })
+  const context = history.series.Example__LCK__EX.points[0][3]!
+  context.seriesState = 'completed'
+  context.model = { e: 0.29, r: 0.66, w: 1.9, c: [1500, 10, 5, 0, 0] }
+  const parsed = parsePublicRankingShard(board).standings[0]
+  assert.equal(parsed.rollingMovement?.biggestUpsetWin, undefined)
+  assert.equal(parsed.recentMatches[0].expectedWinProbability, undefined)
+  const detail = parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]!
+  assert.deepEqual([detail.model?.e, detail.model?.r, detail.model?.w], [undefined, undefined, undefined])
+  assert.deepEqual(detail.model?.c, context.model.c)
+  assert.equal(parsePublicRankingShard({ ...board, modelVersion: 'legacy' }).standings[0].recentMatches[0].expectedWinProbability, 0.29)
+  assert.equal(parsePublicTeamHistoryShard({ ...history, modelVersion: 'legacy' }).series.Example__LCK__EX.points[0][3]?.model?.e, 0.29)
+  match.chanceSource = 'p1-pregame'
+  standing.rollingMovement.biggestUpsetWin!.chanceSource = 'p1-pregame'
+  context.model.chanceSource = 'p1-pregame'
+  const verified = parsePublicRankingShard(board).standings[0]
+  assert.equal(verified.rollingMovement?.biggestUpsetWin?.expectedWinProbability, 0.29)
+  assert.equal(verified.recentMatches[0].expectedWinProbability, 0.29)
+  assert.equal(parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]?.model?.e, 0.29)
+  match.games = 2
+  context.seriesState = 'unknown'
+  assert.equal(parsePublicRankingShard(board).standings[0].recentMatches[0].expectedWinProbability, undefined)
+  assert.equal(parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]?.model?.e, undefined)
+})
