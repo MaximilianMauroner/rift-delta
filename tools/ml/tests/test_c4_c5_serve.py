@@ -118,13 +118,17 @@ def test_antisymmetry(catalog):
     model, boards = random_value(catalog)
     assert model.layout.tolist() == [8, 19] and model.interactions
     board = torch.as_tensor(boards)
-    logits = model(board)
-    assert logits.abs().min() > 0
-    torch.testing.assert_close(model(board[:, [*range(5, 10), *range(5)]]), -logits, rtol=0, atol=1e-6)
-    for block in (model.main, model.interaction):
-        torch.testing.assert_close(block(board[:, [*range(5, 10), *range(5)]]), -block(board), rtol=0, atol=1e-6)
+    swapped = board.roll(5, dims=1)
+    assert model(board).abs().min() > 0
     # An unrevealed slot contributes nothing, so an empty board is exactly even.
     assert model.predict(np.zeros((1, 10), int))[0] == 0.5
+    # Swapping sides reorders the interaction reductions. Allow PyTorch's
+    # float32 relative tolerance, then check the same weights in double precision.
+    for block in (model, model.main, model.interaction):
+        torch.testing.assert_close(block(swapped), -block(board), rtol=1.3e-6, atol=1e-6)
+    model.double()
+    for block in (model, model.main, model.interaction):
+        torch.testing.assert_close(block(swapped), -block(board), rtol=0, atol=1e-12)
 
 
 def test_manifest_round_trip(catalog, tmp_path):
