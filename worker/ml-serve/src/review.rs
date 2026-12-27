@@ -94,8 +94,7 @@ pub fn world_replay(
     };
     for event in &rows.events {
         let idx = event.frame_idx;
-        let raw: Value = serde_json::from_slice(&event.raw_json)
-            .map_err(|e| invalid(format!("JSONDecodeError: {e}")))?;
+        let raw = event.event_json()?;
         if previous != Some(idx) && idx != 0 {
             anchor = frame_at(idx)?;
             gold = frames[anchor].players[0];

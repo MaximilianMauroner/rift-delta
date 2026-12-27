@@ -88,6 +88,7 @@ pub struct MatchRow {
 
 /// A frame row or a replayed snapshot. Missing values are NaN, as `np.asarray(..., float32)` reads `None`.
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub struct Frame {
     pub frame_idx: i64,
     pub timestamp_ms: i64,
@@ -147,6 +148,11 @@ pub struct EventRow {
     pub pos_y: Option<i64>,
     pub gold_delta: Option<i64>,
     pub raw_json: Vec<u8>,
+    has_timestamp: bool,
+    level: Option<i64>,
+    before_id: Option<i64>,
+    after_id: Option<i64>,
+    ward_type: Option<String>,
 }
 
 /// `lake.timeline.is_nexus_position`: nexus turrets sit in the base corners of mid lane.
@@ -170,6 +176,68 @@ fn is_nexus_position(
 }
 
 impl EventRow {
+    /// Match lake.timeline.event_json. A complete raw event retains information
+    /// absent from slim columns, including a champion kill's shutdown bounty.
+    pub fn event_json(&self) -> crate::error::ApiResult<serde_json::Value> {
+        use crate::error::invalid;
+        use serde_json::{Value, json};
+
+        if !self.raw_json.is_empty() {
+            let raw: Value = serde_json::from_slice(&self.raw_json)
+                .map_err(|e| invalid(format!("JSONDecodeError: {e}")))?;
+            if !raw.is_object() {
+                return Err(invalid("Expected an event object"));
+            }
+            if raw.get("timestamp").is_some() && raw.get("type").is_some() {
+                return Ok(raw);
+            }
+        }
+        if !self.has_timestamp || self.event_type.is_empty() {
+            return Err(invalid("Slim event needs timestamp_ms and event_type"));
+        }
+        let mut event = json!({
+            "timestamp": self.timestamp_ms, "type": self.event_type,
+            "participantId": self.participant_id, "itemId": self.item_id,
+            "beforeId": self.before_id, "afterId": self.after_id,
+            "killerId": self.killer_id, "victimId": self.victim_id,
+            "buildingType": self.building_type, "laneType": self.lane_type,
+            "monsterType": self.monster_type, "monsterSubType": self.monster_subtype,
+            "wardType": self.ward_type, "level": self.level,
+        });
+        event.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+        if let Some(ids) = self.assisting_ids.as_ref().filter(|v| !v.is_empty()) {
+            event["assistingParticipantIds"] = json!(ids);
+        }
+        if let Some(team) = self.team_id {
+            let key = if self.event_type == "ELITE_MONSTER_KILL" {
+                "killerTeamId"
+            } else {
+                "teamId"
+            };
+            event[key] = json!(team);
+        }
+        if self.event_type == "ITEM_UNDO"
+            && let Some(gold) = self.gold_delta
+        {
+            event["goldGain"] = json!(gold);
+        }
+        if let (Some(x), Some(y)) = (self.pos_x, self.pos_y) {
+            event["position"] = json!({"x": x, "y": y});
+        }
+        if self.event_type == "BUILDING_KILL"
+            && self.building_type.as_deref() == Some("TOWER_BUILDING")
+        {
+            let nexus = is_nexus_position(
+                self.team_id,
+                self.lane_type.as_deref(),
+                self.pos_x,
+                self.pos_y,
+            );
+            event["towerType"] = json!(if nexus { "NEXUS_TURRET" } else { "LANE_TURRET" });
+        }
+        Ok(event)
+    }
+
     /// `lake.timeline.row_structure_code(row)`: the counter an event increments, if any.
     pub fn structure_code(&self) -> Option<usize> {
         let team = self.team_id.filter(|t| *t == 100 || *t == 200);
@@ -1388,6 +1456,10 @@ fn read_events(batch: &RecordBatch) -> Result<Vec<EventRow>> {
             None => Ok(vec![None; batch.num_rows()]),
         }
     };
+    let level = optional_ints("level")?;
+    let before = optional_ints("before_id")?;
+    let after = optional_ints("after_id")?;
+    let ward = optional_strings("ward_type")?;
     let lane = optional_strings("lane_type")?;
     let pos_x = optional_ints("pos_x")?;
     let pos_y = optional_ints("pos_y")?;
@@ -1426,7 +1498,16 @@ fn read_events(batch: &RecordBatch) -> Result<Vec<EventRow>> {
             pos_x: pos_x[i],
             pos_y: pos_y[i],
             gold_delta: gold[i],
-            raw_json: raw_bytes[i].clone(),
+            raw_json: if raw.is_null(i) {
+                Vec::new()
+            } else {
+                raw_bytes[i].clone()
+            },
+            has_timestamp: ts[i].is_some(),
+            level: level[i],
+            before_id: before[i],
+            after_id: after[i],
+            ward_type: ward[i].clone(),
         });
     }
     Ok(out)
@@ -1541,3 +1622,79 @@ pub fn read_probabilities(path: &Path) -> Result<HashMap<String, f64>> {
 
 #[allow(dead_code)]
 fn _types(_: &Float32Array, _: &Float64Array, _: &Int32Array, _: &Int64Array) {}
+
+#[cfg(test)]
+mod slim_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn slim_events_replay_like_full_events() {
+        let numbers = |v: [Option<i64>; 3]| Arc::new(Int64Array::from(v.to_vec())) as ArrayRef;
+        let strings = |v: [Option<&str>; 3]| Arc::new(StringArray::from(v.to_vec())) as ArrayRef;
+        let batch = RecordBatch::try_from_iter([
+            ("timestamp_ms", numbers([Some(100), Some(200), Some(300)])),
+            ("frame_idx", numbers([Some(1); 3])),
+            ("event_idx", numbers([Some(0), Some(1), Some(2)])),
+            (
+                "event_type",
+                strings([
+                    Some("LEVEL_UP"),
+                    Some("ITEM_PURCHASED"),
+                    Some("CHAMPION_KILL"),
+                ]),
+            ),
+            ("participant_id", numbers([Some(6), Some(1), None])),
+            ("team_id", numbers([None; 3])),
+            ("item_id", numbers([None, Some(1001), None])),
+            ("level", numbers([Some(9), None, None])),
+            ("killer_id", numbers([None, None, Some(1)])),
+            ("victim_id", numbers([None, None, Some(6)])),
+            (
+                "assisting_ids",
+                Arc::new(ListArray::from_iter_primitive::<Int64Type, _, _>([
+                    None,
+                    None,
+                    Some(vec![Some(2)]),
+                ])) as ArrayRef,
+            ),
+            ("building_type", strings([None; 3])),
+            ("monster_type", strings([None; 3])),
+            ("monster_subtype", strings([None; 3])),
+            ("gold_delta", numbers([None; 3])),
+            (
+                "raw_json",
+                Arc::new(BinaryArray::from(vec![
+                    Some(b"".as_slice()),
+                    None,
+                    Some(b"{}"),
+                ])) as ArrayRef,
+            ),
+        ])
+        .unwrap();
+        let mut events = read_events(&batch).unwrap();
+        let store = HashMap::new();
+        let mut state = crate::timeline::LiveState::new(&store);
+        for (row, expected) in events.iter().zip([
+            json!({"timestamp":100,"type":"LEVEL_UP","participantId":6,"level":9}),
+            json!({"timestamp":200,"type":"ITEM_PURCHASED","participantId":1,"itemId":1001}),
+            json!({"timestamp":300,"type":"CHAMPION_KILL","killerId":1,"victimId":6,"assistingParticipantIds":[2]}),
+        ]) {
+            let event = row.event_json().unwrap();
+            assert_eq!(event, expected);
+            state.apply(&event).unwrap();
+        }
+        let snapshot = state.snapshot_onto(&Frame::default(), 300.0, &[0.0; 10], &[0.0; 10]);
+        assert_eq!(snapshot.players[RESPAWN][5], 28.0);
+        assert_eq!(snapshot.players[7][1], 1.0);
+        let kill = &mut events[2];
+        let full = json!({"timestamp":300,"type":"CHAMPION_KILL","shutdownBounty":500});
+        kill.raw_json = serde_json::to_vec(&full).unwrap();
+        assert_eq!(kill.event_json().unwrap(), full);
+        kill.raw_json = b"{".to_vec();
+        assert!(kill.event_json().is_err());
+        kill.raw_json.clear();
+        kill.has_timestamp = false;
+        assert!(kill.event_json().is_err());
+    }
+}
