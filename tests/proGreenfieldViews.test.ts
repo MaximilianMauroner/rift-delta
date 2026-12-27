@@ -154,7 +154,7 @@ test('accuracy counts only pinned pre-play receipts and retains missing months',
 function ledgerRow(id: string, bestOf: number): DraftGame {
   return {
     id, seriesId: id, date: '2026-03-01', event: 'MSI 2026', league: 'MSI',
-    bestOf, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
+    bestOf, gameNumber: 1, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
     teamA: { id: 'a', name: 'Alpha', code: 'A' }, teamB: { id: 'b', name: 'Beta', code: 'B' },
     impact: { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4 }, source: { provider: 'seed' },
   } as DraftGame
@@ -176,6 +176,11 @@ test('the visible list explains missing chances once and omits an empty Chance c
   assert.match(stored, />Power</)
 
   single.impact = { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4, chanceSource: 'p1-pregame' }
+  const duplicate = renderToStaticMarkup(createElement(SeriesList, {
+    series: [{ id: single.id, summary: single, games: [single, single] }],
+    stateSpace: true, expanded: new Set<string>(), onToggle() {}, publication: 'fixture',
+  }))
+  assert.doesNotMatch(duplicate, />Chance<|60%/)
   const mixed = renderLedger(single, multi)
   assert.match(mixed, />Chance</)
   assert.match(mixed, /60%/)

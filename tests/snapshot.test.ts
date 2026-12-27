@@ -2836,3 +2836,28 @@ test('P1 tournament files agree with their index and rank teams at each cutoff',
   const undated = createStaticRankingData({ ...input, pro: { ...pro, history: undefined } })
   assert.deepEqual(undated.tournamentMovements, {})
 })
+
+test('two games tied in a fallback Bo1 never publish the second game forecast', () => {
+  const matches = [1, 2].map(gameNumber => ({
+    ...checkpointMatch('game' + gameNumber, '2026-03-01', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', gameNumber === 1 ? 'Gen.G' : 'T1'),
+    sourceGameId: 'game' + gameNumber, officialMatchId: 'series', bestOf: 1 as const, gameNumber,
+  }))
+  const data = createStaticRankingData({
+    matches, teams, rosters: {}, generatedAt: '2026-03-02T00:00:00Z',
+    pro: {
+      modelVersion: 'p1-state-space-v1', modelConfigHash: 'p1-fixture',
+      throughMs: 0, asOfMs: 0, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]],
+      teams: {}, priorDefault: { predictiveRating: 1500, predictiveUncertainty: 50, league: 'LCK', rawLogit: 0, leagueVariance: 0 },
+      gamePredictions: { game1: ['Gen.G', 0.486561], game2: ['Gen.G', 0.572788] },
+    },
+  })
+  const games = Object.values(createMatchHistoryArtifacts(data).pages[data.defaultSnapshotKey]).flatMap(page => page.matches)
+  const final = games.find(game => game.id === 'game2')!
+  assert.deepEqual([final.bestOf, final.seriesState, final.seriesWinsA, final.seriesWinsB], [1, 'unknown', 1, 1])
+  assert.equal(final.impact.chanceSource, undefined)
+  assert.equal(final.impact.expectedTeamA, undefined)
+  assert.equal(final.impact.expectedTeamB, undefined)
+  for (const team of data.snapshots[data.defaultSnapshotKey].standings) {
+    assert.ok(team.history.every(point => point.recordedSeriesWinProbability === undefined))
+  }
+})

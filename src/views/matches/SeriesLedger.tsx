@@ -54,7 +54,7 @@ function byDay(series: MatchSeries[]) {
 }
 
 export function SeriesList({ series, expanded, onToggle, publication, stateSpace = false }: SeriesListProps) {
-  const changes = new Map(series.map(entry => [entry, seriesRatingChange(entry.summary, stateSpace)]))
+  const changes = new Map(series.map(entry => [entry, seriesRatingChange(entry.summary, stateSpace, entry.games.length)]))
   const available = [...changes.values()].filter(change => change.kind === 'applied' && change.chance !== undefined).length
   const showChance = available > 0
   return (
