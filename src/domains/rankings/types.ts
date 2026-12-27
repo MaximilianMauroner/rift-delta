@@ -105,6 +105,7 @@ export type PlayerAppearanceSummary = {
 export type SourceTrace = {
   provider?: MatchRecord['sourceProvider']
   gameId?: string
+  gameNumber?: number
   matchId?: string
   officialEventId?: string
   officialMatchId?: string

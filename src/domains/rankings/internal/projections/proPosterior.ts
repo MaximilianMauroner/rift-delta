@@ -72,7 +72,7 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
 
 function preSeriesChance(point: TeamHistoryPoint, team: string, pro: ProPublication) {
   // Later games already reflect earlier results. Only a Bo1 game forecast is a series forecast.
-  if (point.source.bestOf !== 1 || point.source.seriesState !== 'completed' || !point.source.gameId) return undefined
+  if (point.source.bestOf !== 1 || point.source.gameNumber !== 1 || point.source.seriesState !== 'completed' || !point.source.gameId) return undefined
   if (point.source.seriesOutcome !== (point.result === 'W' ? 1 : 0)) return undefined
   const entry = pro.gamePredictions?.[point.source.gameId]
   if (!entry || !Number.isFinite(entry[1]) || entry[1] < 0 || entry[1] > 1) return undefined

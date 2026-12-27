@@ -60,7 +60,7 @@ export function seriesRatingChange(match: PublicMatchHistoryEntry, stateSpace = 
   const expected = chanceSide === 'A' ? expectedTeamA : expectedTeamB
   // The model version alone cannot distinguish a replay chance in an older P1 file.
   const verified = !stateSpace || (match.bestOf === 1 && match.seriesState === 'completed'
-    && gameCount === 1 && match.seriesWinsA + match.seriesWinsB === 1
+    && gameCount === 1 && match.gameNumber === 1 && match.seriesWinsA + match.seriesWinsB === 1
     && match.impact.chanceSource === 'p1-pregame')
   const chance = verified && typeof expected === 'number' && expected >= 0 && expected <= 1 ? expected : undefined
   return {

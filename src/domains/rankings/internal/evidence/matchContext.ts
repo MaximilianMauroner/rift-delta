@@ -26,6 +26,7 @@ export function sourceTraceFor(
   return {
     provider: match.sourceProvider,
     gameId: match.sourceGameId,
+    gameNumber: match.gameNumber,
     matchId: match.sourceMatchId,
     officialEventId: match.officialEventId,
     officialMatchId: match.officialMatchId,
