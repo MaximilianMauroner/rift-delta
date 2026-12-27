@@ -28,9 +28,9 @@ def test_locked_runes_match_direct_builds(tmp_path, monkeypatch, side):
         (path / "fixture.json").write_text("{}")
         write_manifest(path, slot)
     monkeypatch.setattr(serving, "load_slot", lambda *args: Choices())
-    monkeypatch.setattr(serving, "recommend", lambda *args: {})
+    monkeypatch.setattr(serving, "recommend", lambda *args, champions: {})
     monkeypatch.setattr(serving, "personalize", lambda body, kit: (body, {}))
-    monkeypatch.setattr(serving, "load_kit_catalog", lambda *a, **k: SimpleNamespace(items={}))
+    monkeypatch.setattr(serving, "load_kit_catalog", lambda *a, **k: SimpleNamespace(items={}, champions={10, 11, 12}))
     monkeypatch.setattr(builds, "analogs", lambda *args: [])
     client = TestClient(serving.create_app(tmp_path))
     board = dict(blue=[{}] * 5, red=[{}] * 5, userSide=side, userPickSlot=1,
@@ -46,4 +46,5 @@ def test_locked_runes_match_direct_builds(tmp_path, monkeypatch, side):
         direct = client.post("/api/coach/builds/evaluate", json=dict(
             champion=10, patch="16.24", role="MIDDLE", enemyTeam=[11, 12], laneOpponent=expected))
         draft = client.post("/api/coach/draft/recommend", json=board)
+        assert direct.status_code == draft.status_code == 200
         assert draft.json()["postLock"] == builds.setup(direct.json(), 10)

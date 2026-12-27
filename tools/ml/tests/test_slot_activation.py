@@ -31,7 +31,7 @@ def test_slot_activation(tmp_path, monkeypatch, switch):
         return score
 
     monkeypatch.setattr(serving, "load_slot", load)
-    monkeypatch.setattr(serving, "recommend", lambda score, request: {"score": score})
+    monkeypatch.setattr(serving, "recommend", lambda score, request, *, champions: {"score": score})
     monkeypatch.setattr(serving, "personalize", lambda body, kit: (body, {}))
     client = TestClient(serving.create_app(tmp_path))
     health = client.get("/api/models/health").json()["slots"][slot]
@@ -41,4 +41,5 @@ def test_slot_activation(tmp_path, monkeypatch, switch):
         assert (health, result.status_code) == (dict(checkpoint=False, sha256={}), 503)
     else:
         assert health["sha256"] == serving.verify_manifest(a)["sha256"]
+        assert result.status_code == 200
         assert result.json()["score"] == 0.2
