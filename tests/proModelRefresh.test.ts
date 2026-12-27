@@ -173,6 +173,7 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
     }
     const remote = new Map<string, { value: unknown; etag: string }>()
     let etagSeq = 0
+    let failingRead = ''
     const putRemote = (key: string, value: unknown) => {
       const etag = `"e${++etagSeq}"`
       remote.set(key, { value: structuredClone(value), etag })
@@ -215,6 +216,7 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
         assertLease: async () => ({ lease: { owner: 'o', fencingToken: 1 }, etag: leaseEtag }),
         releaseLease: async () => ({ released: true }),
         readBucketJson: async (key: string) => {
+          if (failingRead === key) throw new Error('simulated bucket read failure')
           const hit = remote.get(key)
           return hit ? { found: true, value: structuredClone(hit.value), etag: hit.etag } : { found: false }
         },
@@ -245,6 +247,14 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
     assert.equal((deferred.state as { acknowledged: Record<string, unknown> }).acknowledged.m1, undefined, 'waiting game must not be marked published')
     assert.equal((deferred.metrics as { work: { broadFetches: number; fullBuilds: number } }).work.broadFetches, 0)
     assert.equal((deferred.metrics as { work: { fullBuilds: number } }).work.fullBuilds, 0)
+
+    // A failed bucket read says nothing about the published model, so it must not start a rebuild.
+    for (const key of ['raw/refresh-state.json', 'active-generation.json', 'generations/gen-1/manifest.json']) {
+      failingRead = key
+      await runOnce({ at: '2026-07-01T01:30:00.000Z', env: { [PRO_MODEL_ENV]: digestA } })
+      assert.equal(childCalls.length, 0, `a failed read of ${key} must not start a rebuild`)
+    }
+    failingRead = ''
 
     // 2. Forced run rebuilds immediately.
     await runOnce({

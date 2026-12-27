@@ -826,7 +826,6 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
         const bucketPublish = await publishRankingArtifacts({
           publicDataDir: incrementalBuild?.build?.publicDataDir ?? publicDataDir,
           rawDir,
-          fullSnapshotPath: incrementalBuild?.action === 'publish-incremental' ? undefined : output,
           manifestPath,
           statePath,
           config: bucketConfig,

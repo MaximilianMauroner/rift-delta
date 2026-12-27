@@ -174,7 +174,7 @@ def series_predictions(games, rows):
         prob = state_space.series_probability(
             r["z"], best_of, r["edge"], g.get("side_known_preplay", False)
         )
-        exported[g["gameid"]] = [g["teamname"][10], int(best_of), round(float(prob), 6)]
+        exported[g["gameid"]] = [g["teamname"][-2], int(best_of), round(float(prob), 6)]
     return exported
 
 

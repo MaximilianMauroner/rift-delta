@@ -322,6 +322,10 @@ export async function runRefreshOnce(options = {}) {
         readRemote,
         config,
         client,
+      }).catch((error) => {
+        // A failed read says nothing about the published model, so it must not start a full rebuild.
+        logger.warn(`Pro model check failed; waiting for the next run: ${error instanceof Error ? error.message : String(error)}`)
+        return { needed: false }
       })
       if (proImmediate.needed) {
         shouldRunChild = true
@@ -748,17 +752,17 @@ export function isDailyAuditDue(env, value, now) {
 async function checkProImmediateRebuild({ proModelDigest, refreshStatePath, readRemote, config, client }) {
   const [localRefreshState, remoteRefreshState] = await Promise.all([
     readJsonIfExists(refreshStatePath),
-    readRemote('raw/refresh-state.json', { config, client }).catch(() => ({ found: false })),
+    readRemote('raw/refresh-state.json', { config, client }),
   ])
   if (localRefreshState?.pendingPublication || remoteRefreshState?.value?.pendingPublication) {
     return { needed: true, reason: 'pending-publication-repair', forceRebuild: false }
   }
-  const active = await readRemote('active-generation.json', { config, client }).catch(() => ({ found: false }))
+  const active = await readRemote('active-generation.json', { config, client })
   const generationId = active?.found && typeof active.value?.generationId === 'string' ? active.value.generationId : ''
   if (!generationId) {
     return { needed: true, reason: 'no-active-generation', forceRebuild: true }
   }
-  const manifest = await readRemote(`generations/${generationId}/manifest.json`, { config, client }).catch(() => ({ found: false }))
+  const manifest = await readRemote(`generations/${generationId}/manifest.json`, { config, client })
   const model = manifest?.found ? manifest.value?.model : undefined
   if (!model || model.version !== 'p1-state-space-v1' || model.configHash !== proModelDigest) {
     return { needed: true, reason: 'pro-model-changed', forceRebuild: true }

@@ -333,6 +333,8 @@ def test_covariance_filter_tightens_composite_variance():
     diag_within = sum(model.state(k, t_days)[1] for k in keys[1:])
     # Joint covariance captures negative team-player correlation, tightening composite variance.
     assert within_var < diag_within * 0.7
+    assert total_var >= within_var >= 0.0
+    assert league_var >= 0.0
 
 
 def test_series_predictions_exports_confirmed_game1_only():
@@ -371,5 +373,3 @@ def test_series_predictions_exports_confirmed_game1_only():
         1,
         round(ss.series_probability(0.25, 1, 0.08, True), 6),
     ]
-    assert total_var >= within_var >= 0.0
-    assert league_var >= 0.0

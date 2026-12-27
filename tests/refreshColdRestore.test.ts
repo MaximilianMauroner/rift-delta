@@ -75,7 +75,7 @@ test('fenced shadow ingestion keeps full authority when checkpoint comparison di
   const active = await readActiveContentAddressedGeneration({ config, client })
   assert.ok(active.found)
   assert.equal(active.manifest.generationId, result.generationId)
-  assert.equal(client.objects.has('rankings/artifacts/latest-full.json'), true)
+  assert.equal(client.objects.has('rankings/artifacts/latest-full.json'), false)
 })
 
 for (const localState of ['legacy', 'corrupt', 'unreadable', 'pending local', 'pending bucket'] as const) {
