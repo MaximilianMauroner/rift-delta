@@ -2,7 +2,7 @@
 FROM node:24-bookworm-slim AS node-deps
 WORKDIR /app
 RUN corepack enable
-COPY package.json pnpm-lock.yaml ./
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 
 FROM python:3.13-slim-bookworm
@@ -44,8 +44,7 @@ COPY tools/ml/rift_ml/contracts ./tools/ml/rift_ml/contracts
 COPY tools/ml/rift_ml/lake/__init__.py tools/ml/rift_ml/lake/pro.py ./tools/ml/rift_ml/lake/
 COPY tools/ml/rift_ml/pro ./tools/ml/rift_ml/pro
 
-RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin protrain \
-  && chown -R protrain:protrain /app
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin protrain
 
 ENV OPENBLAS_NUM_THREADS=1 \
     OMP_NUM_THREADS=1 \

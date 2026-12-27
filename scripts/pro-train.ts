@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { assertProPublication, parseProPublication } from '../src/domains/rankings/build.ts'
+import { canonicalTeamNameFor } from '../src/domains/rankings/internal/evidence/teamIdentity.ts'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
 
 type ProPublication = ReturnType<typeof parseProPublication>
@@ -50,6 +51,15 @@ export const PRO_MODEL_CHECK_LIMITS = {
   maxRating: 4000,
   /** 1-sigma predictive uncertainty above 1000 Elo indicates a broken variance update (typical range 20..300). */
   maxUncertainty: 1000,
+  /**
+   * Oracle sometimes deletes duplicate or voided games. Losing up to 0.5% of the known games is a correction,
+   * losing more means a truncated archive. A strict "never fewer games" rule would block every training in a break.
+   */
+  maxMissingGameShare: 0.005,
+  /** Deleting the newest game moves the end of the data back. Three days covers one match weekend. */
+  maxThroughRollbackMs: 3 * 24 * 60 * 60_000,
+  /** The match files know nearly every result. Below 90% the files and the model do not belong together, so nothing can be scored. */
+  minScoredGameShare: 0.9,
   /** Allow at most 2% of previously known teams to vanish (covers rare team renames or upstream removals without hiding a truncated archive). */
   maxMissingTeamShare: 0.02,
   /**
@@ -128,14 +138,17 @@ export function matchFilesDigest(receipt: RawSourceReceipt): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
 }
 
-/** Extracts blue-side win labels (1 = blue won, 0 = red won) from reconstructed Oracle CSV games. */
-export function extractOracleBlueOutcomes(reconstructed: Pick<ReconstructedRawSources, 'oracle'>): Map<string, 0 | 1> {
-  const outcomes = new Map<string, 0 | 1>()
+export type OracleOutcome = { blueWon: 0 | 1; red: string | undefined }
+
+/** The blue-side result and the red team of every Oracle game, as the match files state them now. */
+export function extractOracleOutcomes(reconstructed: Pick<ReconstructedRawSources, 'oracle'>): Map<string, OracleOutcome> {
+  const outcomes = new Map<string, OracleOutcome>()
   for (const entry of reconstructed.oracle) {
     const indexes = Object.fromEntries(entry.source.header.map((name, i) => [name.trim().toLowerCase(), i]))
     const sideIdx = indexes.side
     const posIdx = indexes.position
     const resultIdx = indexes.result
+    const teamIdx = indexes.teamname
     if (sideIdx === undefined || resultIdx === undefined) continue
     for (const game of entry.source.games) {
       let blueRow: string[] | undefined
@@ -149,8 +162,9 @@ export function extractOracleBlueOutcomes(reconstructed: Pick<ReconstructedRawSo
       }
       if (!blueRow) continue
       const raw = blueRow[resultIdx]?.trim()
-      if (raw === '1') outcomes.set(game.gameId, 1)
-      else if (raw === '0') outcomes.set(game.gameId, 0)
+      const redRow = game.rows.find((row) => row[sideIdx]?.trim().toLowerCase() === 'red')
+      const red = teamIdx === undefined ? undefined : redRow?.[teamIdx]?.trim()
+      if (raw === '1' || raw === '0') outcomes.set(game.gameId, { blueWon: raw === '1' ? 1 : 0, red })
     }
   }
   return outcomes
@@ -252,7 +266,7 @@ export function validateProCandidate({
   candidateText: string
   nowMs: number
   current?: ProPublication
-  gameOutcomes?: Map<string, 0 | 1>
+  gameOutcomes: Map<string, OracleOutcome>
   limits?: ProModelCheckLimits
 }): { ok: true; candidate: ProPublication; summary: ProModelCheckSummary } | { ok: false; reason: string; detail: string; summary: ProModelCheckSummary } {
   let candidate: ProPublication
@@ -287,6 +301,12 @@ export function validateProCandidate({
     }
   }
 
+  const scorable = Object.keys(candidate.gamePredictions ?? {}).filter((gameId) => gameOutcomes.has(gameId)).length
+  if (gameOutcomes.size === 0 || scorable < limits.minScoredGameShare * Math.max(candidateGames, gameOutcomes.size)) {
+    const detail = `only ${scorable} of ${candidateGames} predicted and ${gameOutcomes.size} finished games match`
+    return { ok: false, reason: 'games-unmatched', detail, summary: { ...base, reason: 'games-unmatched', detail } }
+  }
+
   if (!current) {
     return { ok: true, candidate, summary: { ...base, passed: true } }
   }
@@ -295,32 +315,29 @@ export function validateProCandidate({
   const currentGames = Object.keys(currentPredictions).length
   base.previousGames = currentGames
 
-  if (candidateGames < currentGames) {
-    const detail = `candidate has ${candidateGames} games, fewer than current ${currentGames}`
+  const candidatePredictions = candidate.gamePredictions ?? {}
+  const sharedIds = Object.keys(currentPredictions).filter((gameId) => Object.hasOwn(candidatePredictions, gameId))
+  base.sharedGames = sharedIds.length
+  const missingGames = currentGames - sharedIds.length
+  if (missingGames > limits.maxMissingGameShare * currentGames) {
+    const detail = `candidate lost ${missingGames} of ${currentGames} known games`
     return { ok: false, reason: 'games-decreased', detail, summary: { ...base, reason: 'games-decreased', detail } }
   }
 
-  if (candidate.throughMs < current.throughMs) {
+  if (candidate.throughMs < current.throughMs - limits.maxThroughRollbackMs) {
     const detail = `candidate throughMs ${candidate.throughMs} precedes current ${current.throughMs}`
     return { ok: false, reason: 'through-ms-regressed', detail, summary: { ...base, reason: 'through-ms-regressed', detail } }
   }
 
   const currentTeams = Object.keys(current.teams)
-  const missingTeams = currentTeams.filter((team) => !Object.hasOwn(candidate.teams, team)).length
+  const candidateTeams = new Set(Object.keys(candidate.teams).map(canonicalTeamNameFor))
+  const missingTeams = currentTeams.filter((team) => !candidateTeams.has(canonicalTeamNameFor(team))).length
   const missingTeamShare = currentTeams.length > 0 ? missingTeams / currentTeams.length : 0
   base.missingTeams = missingTeams
   base.missingTeamShare = Number(missingTeamShare.toFixed(6))
   if (missingTeamShare > limits.maxMissingTeamShare) {
     const detail = `${missingTeams}/${currentTeams.length} (${(missingTeamShare * 100).toFixed(2)}%) previously known teams missing`
     return { ok: false, reason: 'missing-teams', detail, summary: { ...base, reason: 'missing-teams', detail } }
-  }
-
-  const candidatePredictions = candidate.gamePredictions ?? {}
-  const sharedIds = Object.keys(currentPredictions).filter((gameId) => Object.hasOwn(candidatePredictions, gameId))
-  base.sharedGames = sharedIds.length
-  if (currentGames > 0 && sharedIds.length === 0) {
-    const detail = 'no overlapping games between current and candidate publications'
-    return { ok: false, reason: 'no-shared-games', detail, summary: { ...base, reason: 'no-shared-games', detail } }
   }
 
   let absDiffSum = 0
@@ -334,15 +351,20 @@ export function validateProCandidate({
   const clip = (p: number) => Math.min(1 - eps, Math.max(eps, p))
 
   for (const gameId of sharedIds) {
-    const [curBlue, curP] = currentPredictions[gameId]!
-    const [candBlue, rawCandP] = candidatePredictions[gameId]!
-    const candP = candBlue === curBlue ? rawCandP : 1 - rawCandP
+    const [curBlue, rawCurP] = currentPredictions[gameId]!
+    const [candBlue, candP] = candidatePredictions[gameId]!
+    const result = gameOutcomes.get(gameId)
+    // The result and the new prediction both use today's sides. Turn the old one only if its blue team is
+    // the red team now. Any other new name is a renamed team on the same side.
+    const swapped = result?.red !== undefined && canonicalTeamNameFor(curBlue) !== canonicalTeamNameFor(candBlue)
+      && canonicalTeamNameFor(curBlue) === canonicalTeamNameFor(result.red)
+    const curP = swapped ? 1 - rawCurP : rawCurP
     const diff = Math.abs(candP - curP)
     absDiffSum += diff
     if (diff > limits.sharedPredictionOutlierDiff) outliers += 1
 
-    const outcome = gameOutcomes?.get(gameId)
-    if (outcome !== undefined) {
+    if (result) {
+      const outcome = result.blueWon
       scoredShared += 1
       const cCur = clip(curP)
       const cCand = clip(candP)
@@ -633,7 +655,7 @@ export async function runProTrain(options: RunProTrainOptions = {}): Promise<{
       destinationDir: rawDir,
       generatedAt: nowIso,
     })
-    const gameOutcomes = extractOracleBlueOutcomes(materialized)
+    const gameOutcomes = extractOracleOutcomes(materialized)
     // The first run has no pointer yet, so it compares with the P1 file behind the live pages.
     const baselineDigest = pointerState.found
       ? pointerState.pointer.sha256

@@ -20,6 +20,7 @@ import {
   defaultRunPythonTrainer,
   matchFilesDigest,
   runProTrain,
+  validateProCandidate,
   type ProTrainMetric,
 } from '../scripts/pro-train.ts'
 import {
@@ -423,7 +424,7 @@ test('the first scheduled run compares with the P1 file behind the live pages', 
       bucketConfig: BUCKET_CONFIG, bucketClient: client, now: () => new Date('2026-07-04T00:40:00.000Z'),
       logger: collectLogs().logger, readRawAuthority: async () => raw, runPython: fakeTrainer(makeProPublication(trained)),
     })
-    await assert.rejects(run(games.slice(0, 15)), (error: unknown) => error instanceof ProTrainRejectionError && error.reason === 'games-decreased')
+    await assert.rejects(run(games.slice(0, 19)), (error: unknown) => error instanceof ProTrainRejectionError && error.reason === 'games-decreased')
     assert.equal((await readProModelPointer({ config: BUCKET_CONFIG, client })).found, false)
     assert.equal((await run(games)).pointer?.previousSha256, live)
   } finally { await rm(dir, { recursive: true, force: true }) }
@@ -440,6 +441,32 @@ test('the trainer process never receives the bucket credentials', async () => {
     })
     assert.equal(result.proJsonPath, '||svc')
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('ordinary corrections pass: a renamed team, swapped sides, a deleted duplicate; unmatched games do not', () => {
+  const games: SyntheticGame[] = Array.from({ length: 400 }, (_, i) => ({
+    id: `g${i}`, date: '2026-06-01', blue: i % 10 === 0 ? 'Keyd Stars' : `Blue${i % 100}`, red: `Red${i % 100}`,
+    blueWon: i % 4 === 0 ? 0 : 1, prob: i % 4 === 0 ? 0.3 : 0.7,
+  }))
+  const current = makeProPublication(games)
+  const check = (next: SyntheticGame[], results = next) => validateProCandidate({
+    candidateText: JSON.stringify(makeProPublication(next)), nowMs: Date.parse('2026-07-04T00:00:00Z'), current,
+    gameOutcomes: new Map(results.map((g) => [g.id, { blueWon: g.blueWon, red: g.red }])),
+  })
+  for (const name of ['Vivo Keyd Stars', 'A Brand New Name']) {
+    const renamed = check(games.map((g) => ({ ...g, blue: g.blue === 'Keyd Stars' ? name : g.blue })))
+    assert.equal(renamed.ok, true, renamed.summary.detail)
+    assert.equal(renamed.summary.meanAbsPredictionDiff, 0)
+  }
+  const swapped = check(games.map((g, i) => (i < 40
+    ? { ...g, blue: g.red, red: g.blue, blueWon: g.blueWon === 1 ? 0 as const : 1 as const, prob: Number((1 - g.prob).toFixed(6)) } : g)))
+  assert.equal(swapped.ok, true, swapped.summary.detail)
+  assert.equal(swapped.summary.currentLogLoss, swapped.summary.candidateLogLoss)
+  assert.equal(check(games.slice(0, 399)).ok, true, 'one deleted duplicate is a correction')
+  assert.equal(check(games.slice(0, 390)).summary.reason, 'games-decreased')
+  assert.equal(check([...games.slice(0, 390), ...games.slice(0, 20).map((g) => ({ ...g, id: `new-${g.id}` }))]).summary.reason, 'games-decreased', 'new games must not hide lost ones')
+  assert.equal(check(games, []).summary.reason, 'games-unmatched')
+  assert.equal(check(games.slice(0, 20), games).summary.reason, 'games-unmatched')
 })
 
 test('every automatic rejection check fails non-zero and leaves pro-models/current.json untouched', async () => {
@@ -461,12 +488,12 @@ test('every automatic rejection check fails non-zero and leaves pro-models/curre
     {
       name: 'fewer games than current',
       expectedReason: 'games-decreased',
-      candidate: makeProPublication(baseGames.slice(0, 15), { throughMs: nextThroughMs }),
+      candidate: makeProPublication(baseGames.slice(0, 19), { throughMs: nextThroughMs }),
     },
     {
       name: 'throughMs moved backwards',
       expectedReason: 'through-ms-regressed',
-      candidate: makeProPublication(nextGames, { throughMs: baseThroughMs - 86_400_000 }),
+      candidate: makeProPublication(nextGames, { throughMs: baseThroughMs - 4 * 86_400_000 }),
     },
     {
       name: 'too many known teams missing',
