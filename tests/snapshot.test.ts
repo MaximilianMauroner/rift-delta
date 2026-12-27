@@ -2848,6 +2848,10 @@ test('P1 tournament files agree with their index and rank teams at each cutoff',
   assert.deepEqual([gen.startRating, gen.endRating, gen.ratingDelta], [1930, 1670, -260])
   assert.deepEqual([gen.startRank, gen.endRank, gen.rankMovement], [1, 2, -1])
   assert.equal(gen.points.find(point => point[3]?.result)?.[1], 1670)
+  // A P1 file may still use an old team name. The team must stay in the tournament.
+  const renamed = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).map(([team, value]) => [team === 'Gen.G' ? 'Gen.G Esports' : team, value]))
+  const aliased = createStaticRankingData({ ...input, pro: { ...pro, teams: renamed(pro.teams), history: renamed<Record<string, number>>(pro.history) } })
+  assert.ok(aliased.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'Gen.G'))
   const partial = { ...pro, history: { ...pro.history, T1: { '2026-07-10': 1700 } } }
   const missing = createStaticRankingData({ ...input, pro: partial })
   assert.ok(!missing.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'T1'))

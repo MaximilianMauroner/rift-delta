@@ -1,4 +1,4 @@
-import { hasProPosterior, matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, resolveProTeam, type ProPublication } from './proPosterior.ts'
+import { canonicalRecordLookup, hasProPosterior, matchedGameProbabilities, posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, resolveProTeam, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -954,11 +954,12 @@ function createTournamentMovementShards({
   const cutoffModels = buildRankingModelsAtCutoffs(calendarMatches, teams, [...cutoffSpecs.values()], rankingOptions)
 
   if (pro) {
+    const proHistory = canonicalRecordLookup(pro.history)
     for (const [key, cutoff] of cutoffModels) {
       const asOfDate = cutoffSpecs.get(key)!.endDate
       // Exclude teams with no dated evidence yet. A current rating would leak later results.
       const dated = cutoff.standings.filter(({ team }) =>
-        Object.entries(pro.history?.[team] ?? {}).some(([date, value]) => date <= asOfDate && Number.isFinite(value)))
+        Object.entries(proHistory.get(canonicalTeamNameFor(team)) ?? {}).some(([date, value]) => date <= asOfDate && Number.isFinite(value)))
       const projected = posteriorStandings(dated, pro, generatedAt, { asOfDate })
       cutoffModels.set(key, { ...cutoff, standings: rankedScopedStandings(projected) })
     }

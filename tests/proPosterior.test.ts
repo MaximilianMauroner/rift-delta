@@ -299,6 +299,25 @@ describe('proPosterior history and checkpoints', () => {
     assert.equal(checkpoint.find((s) => s.team === 'Gen.G')!.uncertainty, 38)
   })
 
+  it('keeps past ranks of teams that are inactive today and puts only P1-unknown teams last', () => {
+    const row = { predictiveRating: 1500, predictiveUncertainty: 40, league: 'LCK', leagueVariance: 0.2, rawLogit: 0 }
+    const pro: ProPublication = {
+      ...samplePro,
+      teams: { Retired: row, Active: row },
+      history: { Retired: { '2025-03-01': 2100 }, Active: { '2025-03-01': 1600 } },
+      uncertaintyHistory: undefined, gameHistory: undefined,
+      priorDefault: { ...row, league: 'unknown', predictiveRating: 1900 },
+    }
+    const retired = makeStanding('Retired', [makePoint('2025-03-01', 2100, 1)])
+    retired.eligibility = { ...retired.eligibility, eligible: false }
+    const projected = posteriorStandings([
+      retired,
+      makeStanding('Active', [makePoint('2025-03-01', 1600, 2)]),
+      makeStanding('Unknown Roster', [makePoint('2025-03-01', 1900, 3)]),
+    ], pro, '2026-12-15T21:00:00Z')
+    assert.deepEqual(projected.map(({ team, history }) => [team, history[0].rank]), [['Retired', 1], ['Active', 2], ['Unknown Roster', 3]])
+  })
+
   it('keeps Dplus KIA rated even when pro.json keys its alias and leaves unknown P1 teams unranked below rated teams', () => {
     const pro: ProPublication = {
       ...samplePro,

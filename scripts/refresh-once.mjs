@@ -754,8 +754,9 @@ async function checkProImmediateRebuild({ proModelDigest, refreshStatePath, read
     readJsonIfExists(refreshStatePath),
     readRemote('raw/refresh-state.json', { config, client }),
   ])
+  // The rebuild itself reads only the local state, so a repair recorded in the bucket must force it.
   if (localRefreshState?.pendingPublication || remoteRefreshState?.value?.pendingPublication) {
-    return { needed: true, reason: 'pending-publication-repair', forceRebuild: false }
+    return { needed: true, reason: 'pending-publication-repair', forceRebuild: true }
   }
   const active = await readRemote('active-generation.json', { config, client })
   const generationId = active?.found && typeof active.value?.generationId === 'string' ? active.value.generationId : ''

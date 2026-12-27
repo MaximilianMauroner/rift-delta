@@ -805,4 +805,18 @@ test('P1 reads only marked chances on the board, recent matches and history, pre
   context.seriesState = 'unknown'
   assert.equal(parsePublicRankingShard(board).standings[0].recentMatches[0].expectedWinProbability, undefined)
   assert.equal(parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]?.model?.e, undefined)
+  const series = { bestOf: 3 as const, gameNumber: 3, games: 3, wins: 2, losses: 1 }
+  Object.assign(match, series, { chanceSource: 'p1-pregame-series' })
+  Object.assign(context, series, { seriesState: 'completed' })
+  context.model.chanceSource = 'p1-pregame-series'
+  standing.rollingMovement.biggestUpsetWin!.chanceSource = 'p1-pregame-series'
+  const readSeries = () => {
+    const row = parsePublicRankingShard(board).standings[0]
+    return [row.recentMatches[0].expectedWinProbability, row.rollingMovement?.biggestUpsetWin?.expectedWinProbability,
+      parsePublicTeamHistoryShard(history).series.Example__LCK__EX.points[0][3]?.model?.e]
+  }
+  assert.deepEqual(readSeries(), [0.29, 0.29, 0.29])
+  Object.assign(match, { games: 1, wins: 1, losses: 0 })
+  Object.assign(context, { games: 1, wins: 1, losses: 0 })
+  assert.deepEqual(readSeries(), [undefined, 0.29, undefined], 'an undecided series shows no chance')
 })

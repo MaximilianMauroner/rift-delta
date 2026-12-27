@@ -279,6 +279,7 @@ test('with RANKING_PRO_MODEL_SHA256 set, hourly new games wait for the daily reb
       env: { [PRO_MODEL_ENV]: digestA },
     })
     assert.equal(childCalls.length, 3, 'pending publication repair must rebuild at once')
+    assert.equal(childCalls[2]!.forceRefresh, 'true', 'a repair recorded only in the bucket must not end as unchanged')
     putRemote('raw/refresh-state.json', { schemaVersion: 1, status: 'refreshed' })
 
     // 5. Daily rebuild due at +24h: fails -> retried next hour -> succeeds and updates audit timestamp.

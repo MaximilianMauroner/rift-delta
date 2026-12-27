@@ -206,7 +206,7 @@ function projectHistoryPoints(
   })
 }
 
-function canonicalRecordLookup<T>(record: Record<string, T> | undefined) {
+export function canonicalRecordLookup<T>(record: Record<string, T> | undefined) {
   const byCanonical = new Map<string, T>()
   if (!record) return byCanonical
   for (const [key, value] of Object.entries(record)) {
@@ -240,7 +240,7 @@ function unratedProEligibility(eligibility: TeamStanding['eligibility']): TeamSt
   }
 }
 
-function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
+function recomputeHistoryRanks(standings: TeamStanding[], pro: ProPublication): TeamStanding[] {
   const dates = new Set<string>()
   for (const standing of standings) {
     for (const point of standing.history) dates.add(point.date)
@@ -248,7 +248,8 @@ function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
   if (dates.size === 0) return standings
   const sortedDates = [...dates].sort(compareCodeUnits)
   const latestRating = new Map<string, number>()
-  const eligibleByTeam = new Map(standings.map((standing) => [standing.team, standing.eligibility.eligible]))
+  // Current eligibility must not rewrite past ranks. Only teams P1 cannot rate sort last.
+  const rated = new Set(standings.filter(({ team }) => hasProPosterior(pro, team)).map(({ team }) => team))
   const byTeamDate = new Map<string, Map<string, number>>()
   for (const standing of standings) {
     const map = new Map<string, number>()
@@ -263,7 +264,7 @@ function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
     }
     const ranked = [...latestRating.entries()]
       .sort(([leftTeam, left], [rightTeam, right]) =>
-        Number(Boolean(eligibleByTeam.get(rightTeam))) - Number(Boolean(eligibleByTeam.get(leftTeam)))
+        Number(rated.has(rightTeam)) - Number(rated.has(leftTeam))
         || right - left
         || compareCodeUnits(leftTeam, rightTeam))
     const map = new Map<string, number>()
@@ -318,7 +319,7 @@ export function posteriorStandings(
       ratingComponents: { leagueAnchor: initialTeamRating, teamStableOffset: rating - initialTeamRating,
         rosterPriorOffset: 0, momentum: 0, contextAdjustment: 0, uncertainty } }
   })
-  return pro.history ? recomputeHistoryRanks(mapped) : mapped
+  return pro.history ? recomputeHistoryRanks(mapped, pro) : mapped
 }
 
 export function posteriorLeagues(
