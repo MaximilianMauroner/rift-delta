@@ -656,6 +656,7 @@ function compactTeamHistoryModelContext(
   const expected = finiteNumber(entries.at(-1)?.recordedSeriesWinProbability)
   const components = compactTeamHistoryComponents(entries.at(-1)?.ratingComponents)
   const context: PublicTeamHistoryModelContext = {
+    chanceSource: entries.at(-1)?.recordedChanceSource,
     e: roundOptional(expected, 3, { keepZero: true }),
     r: roundOptional(update?.neutralResultResidual, 3, { keepZero: true }),
     w: roundOptional(update?.eventWeight, 3, { keepZero: true }),
@@ -1676,11 +1677,12 @@ function matchImpactLookup(standings: TeamStanding[]) {
     }
     for (const [seriesId, points] of groups) {
       const update = latestInformativeRatingUpdate(points)
-      const expected = finiteNumber(points.at(-1)?.recordedSeriesWinProbability)
+      const latest = points.at(-1)
+      const expected = latest?.recordedChanceSource && points.length !== 1 ? undefined : finiteNumber(latest?.recordedSeriesWinProbability)
       const displayDelta = sumTimelineRatingDeltas(points)
       lookup.set(seriesImpactKey(canonicalTeamNameFor(standing.team), seriesId), {
         delta: Number(displayDelta.toFixed(1)),
-        ...(typeof expected === 'number' ? { expected: Number(expected.toFixed(3)), chanceSource: points.at(-1)?.recordedChanceSource } : {}),
+        ...(typeof expected === 'number' ? { expected: Number(expected.toFixed(3)), chanceSource: latest?.recordedChanceSource } : {}),
         ...(typeof update?.eventWeight === 'number' ? { eventWeight: Number(update.eventWeight.toFixed(3)) } : {}),
       })
     }
@@ -2676,6 +2678,7 @@ function rollingUpsetWin(
         event: latest.event,
         opponent: latest.opponent,
         expectedWinProbability,
+        ...(latest.recordedChanceSource ? { chanceSource: latest.recordedChanceSource } : {}),
         ratingDelta: Math.round(group.entries.reduce((sum, point) => sum + point.delta, 0)),
       }]
     })

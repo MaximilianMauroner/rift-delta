@@ -1537,6 +1537,8 @@ test('P1 uses only matched pregame chances for Bo1 across matches, upsets and hi
   assert.equal(recent.find(row => row.date === '2026-03-01')!.expectedWinProbability, 0.35)
   assert.equal(recent.find(row => row.date === '2026-01-10')!.expectedWinProbability, undefined)
   assert.equal(gen.rollingMovement?.biggestUpsetWin?.expectedWinProbability, 0.35)
+  assert.equal(gen.rollingMovement?.biggestUpsetWin?.chanceSource, 'p1-pregame')
+  assert.equal(recent.find(row => row.date === '2026-03-01')!.chanceSource, 'p1-pregame')
   const games = Object.values(createMatchHistoryArtifacts(data).pages[data.defaultSnapshotKey]).flatMap(page => page.matches)
   const game = games.find(row => row.id === 'second')!
   assert.equal(game.teamA.name === 'Gen.G' ? game.impact.expectedTeamA : game.impact.expectedTeamB, 0.35)
@@ -1545,6 +1547,7 @@ test('P1 uses only matched pregame chances for Bo1 across matches, upsets and hi
   assert.equal(games.find(row => row.id === 'first')!.impact.chanceSource, undefined)
   const series = createTeamHistory(data).series[teamStandingKey(gen)]
   const context = series.points.find(point => point[0] === '2026-03-01')![3]!.model!
+  assert.equal(context.chanceSource, 'p1-pregame')
   assert.deepEqual([context.e, context.r, context.w], [0.35, undefined, undefined])
 })
 
@@ -2835,4 +2838,29 @@ test('P1 tournament files agree with their index and rank teams at each cutoff',
   assert.ok(!missing.tournamentMovements['msi:2026']?.teams.some(row => row.team === 'T1'))
   const undated = createStaticRankingData({ ...input, pro: { ...pro, history: undefined } })
   assert.deepEqual(undated.tournamentMovements, {})
+})
+
+test('two games tied in a fallback Bo1 never publish the second game forecast', () => {
+  const matches = [1, 2].map(gameNumber => ({
+    ...checkpointMatch('game' + gameNumber, '2026-03-01', 'LCK 2026 Spring', 'LCK', 'Gen.G', 'T1', gameNumber === 1 ? 'Gen.G' : 'T1'),
+    sourceGameId: 'game' + gameNumber, officialMatchId: 'series', bestOf: 1 as const, gameNumber,
+  }))
+  const data = createStaticRankingData({
+    matches, teams, rosters: {}, generatedAt: '2026-03-02T00:00:00Z',
+    pro: {
+      modelVersion: 'p1-state-space-v1', modelConfigHash: 'p1-fixture',
+      throughMs: 0, asOfMs: 0, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]],
+      teams: {}, priorDefault: { predictiveRating: 1500, predictiveUncertainty: 50, league: 'LCK', rawLogit: 0, leagueVariance: 0 },
+      gamePredictions: { game1: ['Gen.G', 0.486561], game2: ['Gen.G', 0.572788] },
+    },
+  })
+  const games = Object.values(createMatchHistoryArtifacts(data).pages[data.defaultSnapshotKey]).flatMap(page => page.matches)
+  const final = games.find(game => game.id === 'game2')!
+  assert.deepEqual([final.bestOf, final.seriesState, final.seriesWinsA, final.seriesWinsB], [1, 'unknown', 1, 1])
+  assert.equal(final.impact.chanceSource, undefined)
+  assert.equal(final.impact.expectedTeamA, undefined)
+  assert.equal(final.impact.expectedTeamB, undefined)
+  for (const team of data.snapshots[data.defaultSnapshotKey].standings) {
+    assert.ok(team.history.every(point => point.recordedSeriesWinProbability === undefined))
+  }
 })

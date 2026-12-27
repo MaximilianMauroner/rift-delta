@@ -34,6 +34,7 @@ type SeriesListProps = {
 
 type TeamResult = 'won' | 'lost' | 'level'
 
+const MISSING_CHANCE = 'Pre-match chance unavailable for this series.'
 const CHANCE_NOTE = 'Pre-match chances are unavailable for some series.'
 const MISSING_NOTE = 'Power changes for this series do not reconcile.'
 
@@ -54,12 +55,12 @@ function byDay(series: MatchSeries[]) {
 }
 
 export function SeriesList({ series, expanded, onToggle, publication, stateSpace = false }: SeriesListProps) {
-  const changes = new Map(series.map(entry => [entry, seriesRatingChange(entry.summary, stateSpace)]))
+  const changes = new Map(series.map(entry => [entry, seriesRatingChange(entry.summary, stateSpace, entry.games.length)]))
   const available = [...changes.values()].filter(change => change.kind === 'applied' && change.chance !== undefined).length
   const showChance = available > 0
   return (
     <div className="sl" data-chance={showChance}>
-      {available < series.length ? <p className="text-xs text-muted">{showChance ? CHANCE_NOTE : 'Pre-match chances are unavailable for these series.'}</p> : null}
+      {available < series.length ? <p className="px-4 pt-3 text-xs text-muted">{showChance ? CHANCE_NOTE : 'Pre-match chances are unavailable for these series.'}</p> : null}
       {eventRuns(series).map((run) => (
         <section key={run.key} className="sl-event" aria-label={matchEventLabel(run.event)}>
           <h3 className="sl-event-head">
@@ -159,7 +160,11 @@ function TeamLine({ showChance, team, result, score, chance, delta, noDelta, ups
           <Zap aria-hidden="true" /><span aria-hidden="true">{chance}</span>
         </span>
       ) : (
-        <span className="sl-team-chance" title={chance === undefined ? CHANCE_NOTE : undefined}>{chance === undefined ? '–' : <>{chance}<span className="sr-only"> pre-match chance,</span></>}</span>
+        <span className="sl-team-chance" title={chance === undefined ? MISSING_CHANCE : undefined}>
+          {chance === undefined
+            ? <><span aria-hidden="true">–</span><span className="sr-only">{MISSING_CHANCE}</span></>
+            : <>{chance}<span className="sr-only"> pre-match chance,</span></>}
+        </span>
       )}
       <b className="sl-team-score"><span className="sr-only">Score </span>{score}</b>
       {delta === undefined ? <span className="sl-team-delta text-muted"><span aria-hidden="true">–</span><span className="sr-only">{noDelta}</span></span> : <RatingDelta delta={delta} />}

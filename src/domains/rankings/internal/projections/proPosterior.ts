@@ -72,7 +72,8 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
 
 function preSeriesChance(point: TeamHistoryPoint, team: string, pro: ProPublication) {
   // Later games already reflect earlier results. Only a Bo1 game forecast is a series forecast.
-  if (point.source.bestOf !== 1 || !point.source.gameId) return undefined
+  if (point.source.bestOf !== 1 || point.source.seriesState !== 'completed' || !point.source.gameId) return undefined
+  if (point.source.seriesOutcome !== (point.result === 'W' ? 1 : 0)) return undefined
   const entry = pro.gamePredictions?.[point.source.gameId]
   if (!entry || !Number.isFinite(entry[1]) || entry[1] < 0 || entry[1] > 1) return undefined
   const blue = canonicalTeamNameFor(entry[0])
@@ -92,9 +93,14 @@ function projectHistoryPoints(
   fallbackUncertainty: number,
 ): TeamHistoryPoint[] {
   if (history.length === 0) return history
+  const counts = new Map<string, number>()
+  for (const { source } of history) {
+    if (source.seriesId) counts.set(source.seriesId, (counts.get(source.seriesId) ?? 0) + 1)
+  }
   let previous = initialTeamRating
   return history.map((point) => {
-    const chance = preSeriesChance(point, team, pro)
+    const chance = point.source.seriesId && counts.get(point.source.seriesId) === 1
+      ? preSeriesChance(point, team, pro) : undefined
     const projected = {
       ...point,
       recordedSeriesWinProbability: chance,

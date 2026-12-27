@@ -15,6 +15,7 @@ export type ArtifactMeta = {
 export type ProviderAliasMap = Partial<Record<'oracles-elixir' | 'leaguepedia-cargo' | 'manual', string[]>>
 
 export type PublicRecentMatch = {
+  chanceSource?: 'p1-pregame'
   date: string
   event: string
   opponent: string
@@ -48,6 +49,7 @@ export type PublicTeamRollingMovement = {
 }
 
 export type PublicRollingUpsetWin = {
+  chanceSource?: 'p1-pregame'
   date: string
   event: string
   opponent: string
@@ -389,6 +391,7 @@ export type PublicTeamHistoryPointContext = {
 }
 
 export type PublicTeamHistoryModelContext = {
+  chanceSource?: 'p1-pregame'
   e?: number
   r?: number
   v?: number
