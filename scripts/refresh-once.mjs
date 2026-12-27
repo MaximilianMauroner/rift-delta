@@ -41,6 +41,11 @@ import {
   createRefreshRolloutEvidence,
   publishRolloutEvidence,
 } from './rollout-evidence.mjs'
+import {
+  PRO_MODEL_AUTO,
+  PRO_MODEL_ENV,
+  resolveProModelDigest,
+} from './pro-model-release.ts'
 
 export async function runRefreshOnce(options = {}) {
   const env = options.env ?? process.env
@@ -303,7 +308,8 @@ export async function runRefreshOnce(options = {}) {
     }
 
     const dailyAuditDue = isDailyAuditDue(env, state, now())
-    const proModelDigest = typeof env.RANKING_PRO_MODEL_SHA256 === 'string' ? env.RANKING_PRO_MODEL_SHA256.trim() : ''
+    const proModelSetting = typeof env[PRO_MODEL_ENV] === 'string' ? env[PRO_MODEL_ENV].trim() : ''
+    const isAutoProModel = proModelSetting === PRO_MODEL_AUTO
     let cause = refreshTriggerCause(state, { correctionAuditDue: dailyAuditDue, manual, now: now() })
     const affectedIds = duePendingMatchIds(state, now())
     const affectedDate = pendingAffectedDate(state, affectedIds)
@@ -315,9 +321,10 @@ export async function runRefreshOnce(options = {}) {
     let forceRebuildForPro = false
     let proDeferred = false
 
-    if (proModelDigest && !manual && !dailyAuditDue) {
+    if (proModelSetting && !manual && !dailyAuditDue) {
       const proImmediate = await checkProImmediateRebuild({
-        proModelDigest,
+        proModelDigest: isAutoProModel ? null : proModelSetting,
+        isAuto: isAutoProModel,
         refreshStatePath,
         readRemote,
         config,
@@ -354,6 +361,12 @@ export async function runRefreshOnce(options = {}) {
           result: 'running',
           freshness: { detectedAt: pendingDetectedAt(state, dueMatchIds) },
         })))
+        // Resolve "auto" once per refresh run and pass the concrete SHA-256 to the child so one run never mixes two models.
+        let childEnv = env
+        if (proModelSetting) {
+          const resolvedProModelDigest = await resolveProModelDigest({ env, config, client, readRemote })
+          childEnv = { ...env, [PRO_MODEL_ENV]: resolvedProModelDigest }
+        }
         await heartbeat.runExclusive(async () => {
           if (heartbeat.error) throw heartbeat.error
           const renewed = await (options.renewLease ?? renewBucketLease)(leaseKey, authority, {
@@ -373,7 +386,7 @@ export async function runRefreshOnce(options = {}) {
           let childError
           try {
             await launchChild({
-              env,
+              env: childEnv,
               reconciliationPath,
               metricsPath: childMetricsPath,
               runId,
@@ -749,7 +762,7 @@ export function isDailyAuditDue(env, value, now) {
   return new Date(now).getTime() - new Date(value.lastSuccessfulDailyAuditAt ?? 0).getTime() >= intervalMs
 }
 
-async function checkProImmediateRebuild({ proModelDigest, refreshStatePath, readRemote, config, client }) {
+async function checkProImmediateRebuild({ proModelDigest, isAuto = false, refreshStatePath, readRemote, config, client }) {
   const [localRefreshState, remoteRefreshState] = await Promise.all([
     readJsonIfExists(refreshStatePath),
     readRemote('raw/refresh-state.json', { config, client }),
@@ -762,6 +775,10 @@ async function checkProImmediateRebuild({ proModelDigest, refreshStatePath, read
   const generationId = active?.found && typeof active.value?.generationId === 'string' ? active.value.generationId : ''
   if (!generationId) {
     return { needed: true, reason: 'no-active-generation', forceRebuild: true }
+  }
+  // In "auto" mode, a new pointer waits for the once-a-day rebuild and hourly probes stay cheap without reading the pointer.
+  if (isAuto) {
+    return { needed: false, reason: 'pro-model-daily-cadence', forceRebuild: false }
   }
   const manifest = await readRemote(`generations/${generationId}/manifest.json`, { config, client })
   const model = manifest?.found ? manifest.value?.model : undefined

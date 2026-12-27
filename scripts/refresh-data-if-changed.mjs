@@ -365,7 +365,7 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
       durationMs: monotonicNow() - hashingStarted,
       output: { fileCount: fingerprint.files.length },
     })
-    const proModelDigest = env[PRO_MODEL_ENV]?.trim() || null
+    const proModelDigest = pro?.modelConfigHash ?? (env[PRO_MODEL_ENV]?.trim() || null)
     const modelChanged = (previousState?.publishedProModelSha256 ?? null) !== proModelDigest
     const repairRequired = Boolean(previousState?.pendingPublication)
     const changed = force || repairRequired || modelChanged || previousState?.publishedFingerprint !== fingerprint.fingerprint

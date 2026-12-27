@@ -1,0 +1,7 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.pro-train"
+
+[deploy]
+cronSchedule = "23 2 * * *"
+restartPolicyType = "NEVER"
