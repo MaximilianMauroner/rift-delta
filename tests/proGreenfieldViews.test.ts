@@ -149,6 +149,22 @@ test('accuracy counts only pinned pre-play receipts and retains missing months',
   assert.equal(scored.calibration, 0.5)
 })
 
+test('a series without a verified chance says so beside the score', () => {
+  for (const bestOf of [3, 5] as const) {
+    const summary = {
+      id: 'series-final', seriesId: 's', date: '2026-03-01', event: 'MSI 2026', league: 'MSI',
+      bestOf, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
+      teamA: { id: 'a', name: 'Alpha', code: 'A' }, teamB: { id: 'b', name: 'Beta', code: 'B' },
+      impact: { unit: 'series-applied', teamA: 3, teamB: -3 }, source: { provider: 'seed' },
+    } as DraftGame
+    const html = renderToStaticMarkup(createElement(SeriesList, {
+      series: [{ id: 's', summary, games: [summary] }], expanded: new Set<string>(), onToggle() {}, publication: 'fixture',
+    }))
+    assert.match(html, /Pre-match chance unavailable/)
+    assert.doesNotMatch(html, /data-upset/)
+  }
+})
+
 test('draft grading preserves sides and restrictions, excludes results and refuses mismatched turns', () => {
   const match: DraftGame = {
     id: 'g', date: '2026-01-01', event: 'event', phase: 'phase', league: 'LCK', region: 'LCK', patch: '26.1',

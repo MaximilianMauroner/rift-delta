@@ -4,7 +4,7 @@ import { resolveCanonicalSeries, type CanonicalSeries } from '../evidence/series
 import { canonicalTeamNameFor } from '../evidence/teamIdentity.ts'
 import { teamIdFor } from '../published/schema.ts'
 
-export type SeriesImpact = { delta: number; expected?: number; eventWeight?: number }
+export type SeriesImpact = { delta: number; expected?: number; chanceSource?: PublicMatchHistoryEntry['impact']['chanceSource']; eventWeight?: number }
 
 const UNKNOWN_PICKS: ChampionPicks = [null, null, null, null, null]
 
@@ -34,6 +34,7 @@ function seriesImpact(a?: SeriesImpact, b?: SeriesImpact): PublicMatchHistoryEnt
   if (!a && !b) return { unit: 'held' }
   return {
     unit: 'series-applied',
+    ...(a?.chanceSource && a.chanceSource === b?.chanceSource ? { chanceSource: a.chanceSource } : {}),
     ...(a && { teamA: a.delta }),
     ...(a?.expected !== undefined && { expectedTeamA: a.expected }),
     ...(a && { eventWeight: a.eventWeight }),
