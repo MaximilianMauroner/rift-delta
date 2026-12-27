@@ -716,6 +716,11 @@ def ratings(lake, ddragon, root, oof, matches, data):
     split = n_held // 2
     cal_idx = np.arange(held_start, held_start + split, dtype=np.int64)
     test_idx = np.arange(held_start + split, n_elig, dtype=np.int64)
+    # Purge before fetching full replays so the impact grid and performance
+    # pillars see the same games completed before the first test lobby.
+    cal_idx = cal_idx[elig_end[cal_idx] < elig_creation[test_idx[0]]]
+    if not len(cal_idx):
+        raise ValueError("No calibration games completed before the test cutoff")
     sample_mids = [elig_mids[int(i)] for i in (*cal_idx[:12], *test_idx[:12])]
     (
         id_to_idx,
@@ -846,9 +851,8 @@ def ratings(lake, ddragon, root, oof, matches, data):
             else:
                 error.append(abs(q - p - sum(ledger.values())))
     train_idx = np.flatnonzero(elig_end < elig_creation[held_start])
-    cal_purged_idx = cal_idx[elig_end[cal_idx] < elig_creation[held_start + split]]
     x_tr, y_tr, _ = sample_arrays(train_idx)
-    x_cal, y_cal, _ = sample_arrays(cal_purged_idx)
+    x_cal, y_cal, _ = sample_arrays(cal_idx)
     model = Ratings.fit_arrays(x_tr, y_tr, x_cal, y_cal, grid)
     model.export(root / "c5_ratings")
     x_te, y_te, _ = sample_arrays(test_idx)

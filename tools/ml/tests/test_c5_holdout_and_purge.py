@@ -73,3 +73,11 @@ def test_sparse_timelines_use_exact_world_holdout(tmp_path, monkeypatch, arrow):
 def test_reject_unverifiable_world_holdout(tmp_path, monkeypatch, options):
     with pytest.raises(ValueError, match="holdout"):
         _probe(tmp_path, monkeypatch, **options)
+
+
+def test_purge_before_sampling_impact_grid(tmp_path, monkeypatch):
+    def run(sentinel):
+        return _probe(tmp_path, monkeypatch, count=300, first=0, overlap=270, sentinel=sentinel)
+    requested, replayed, grid = run(0.1)
+    assert grid == run(0.9)[2]
+    assert requested == replayed == [f"m{i}" for i in (*range(271, 283), *range(285, 297))]
