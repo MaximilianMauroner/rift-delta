@@ -47,6 +47,9 @@
    column; the flags and the opened games indent by them so they line up
    under the team names. */
 .sl-event { --sl-mark: 1.5rem; --sl-date: 6.5rem; --sl-chance: 3rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
+.sl[data-chance="false"] .sl-event { --sl-chance: 0px; }
+.sl[data-chance="false"] .sl-team { grid-template-columns: var(--sl-mark) minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
+.sl[data-chance="false"] .sl-event-cols { grid-template-columns: minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
 .sl-event + .sl-event { border-top: 1px solid var(--line); }
 .sl-team {
   display: grid;

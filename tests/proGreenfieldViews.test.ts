@@ -151,20 +151,38 @@ test('accuracy counts only pinned pre-play receipts and retains missing months',
   assert.equal(scored.calibration, 0.5)
 })
 
-test('a series without a verified chance says so beside the score', () => {
-  for (const bestOf of [3, 5] as const) {
-    const summary = {
-      id: 'series-final', seriesId: 's', date: '2026-03-01', event: 'MSI 2026', league: 'MSI',
-      bestOf, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
-      teamA: { id: 'a', name: 'Alpha', code: 'A' }, teamB: { id: 'b', name: 'Beta', code: 'B' },
-      impact: { unit: 'series-applied', teamA: 3, teamB: -3 }, source: { provider: 'seed' },
-    } as DraftGame
-    const html = renderToStaticMarkup(createElement(SeriesList, {
-      series: [{ id: 's', summary, games: [summary] }], expanded: new Set<string>(), onToggle() {}, publication: 'fixture',
-    }))
-    assert.match(html, /Pre-match chance unavailable/)
-    assert.doesNotMatch(html, /data-upset/)
-  }
+function ledgerRow(id: string, bestOf: number): DraftGame {
+  return {
+    id, seriesId: id, date: '2026-03-01', event: 'MSI 2026', league: 'MSI',
+    bestOf, seriesState: 'completed', seriesWinsA: Math.ceil(bestOf / 2), seriesWinsB: 0, winnerId: 'a',
+    teamA: { id: 'a', name: 'Alpha', code: 'A' }, teamB: { id: 'b', name: 'Beta', code: 'B' },
+    impact: { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4 }, source: { provider: 'seed' },
+  } as DraftGame
+}
+
+function renderLedger(...rows: DraftGame[]) {
+  return renderToStaticMarkup(createElement(SeriesList, {
+    series: rows.map(summary => ({ id: summary.id, summary, games: [summary] })),
+    stateSpace: true, expanded: new Set<string>(), onToggle() {}, publication: 'fixture',
+  }))
+}
+
+test('the visible list explains missing chances once and omits an empty Chance column', () => {
+  const single = ledgerRow('single', 1)
+  const multi = ledgerRow('multi', 3)
+  const stored = renderLedger(single, multi, ledgerRow('long', 5))
+  assert.equal(stored.match(/Pre-match chances are unavailable/g)?.length, 1)
+  assert.doesNotMatch(stored, />Chance<|sl-team-chance|data-upset|60%/)
+  assert.match(stored, />Power</)
+
+  single.impact = { unit: 'series-applied', teamA: 3, teamB: -3, expectedTeamA: 0.6, expectedTeamB: 0.4, chanceSource: 'p1-pregame' }
+  const mixed = renderLedger(single, multi)
+  assert.match(mixed, />Chance</)
+  assert.match(mixed, /60%/)
+  assert.equal(mixed.match(/>Pre-match chances are unavailable for some series\.</g)?.length, 1)
+  assert.equal(mixed.match(/title="Pre-match chances are unavailable for some series\.">–/g)?.length, 2)
+  assert.doesNotMatch(mixed, /Pre-match chance unavailable/)
+  assert.doesNotMatch(renderLedger(single), /unavailable/)
 })
 
 test('draft grading preserves sides and restrictions, excludes results and refuses mismatched turns', () => {
