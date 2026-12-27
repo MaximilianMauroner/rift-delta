@@ -778,11 +778,14 @@ def _check_shards(root):
 
 
 def read_shards(path):
-    """`{(role, kind, slot): (file, rows)}` beside ``path``, or None if it has no shards.
+    """`{(role, kind, slot): (file, rows)}` for a shards-only extraction.
 
     Raises `DecisionFilesError` unless every file is the one its manifest describes. A new
     extraction replaces the folder, so do not extract to a path that is still being read.
     """
+    # A combined file is the benchmark input. Sibling shards cannot prove they came from it.
+    if Path(path).is_file():
+        return None
     root = shards_dir(path)
     return _check_shards(root) if root.exists() else None
 
