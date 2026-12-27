@@ -52,6 +52,7 @@ export {
   type PublicMatchupModel,
   type PublicMatchupSideAssumption,
   estimatePublicMatchup,
+  fieldReferenceMatchup,
   gameWinChanceForGap,
 } from './internal/queries/publicMatchup.ts'
 export {
