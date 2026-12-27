@@ -82,9 +82,26 @@ Production cadence, activation, provider collection, bucket changes, deployment 
 
 The refresh builds the Pro pages with the Transparent Power Index unless `RANKING_PRO_MODEL_SHA256` names a trained P1 file in the ranking bucket. Each step below changes production and needs its own authorization.
 
-1. Upload the file with `pnpm exec tsx scripts/pro-model-release.ts upload <pro.json>`. The command stores the file under its SHA-256 digest and prints the variable to set. Nothing uses the file yet.
-2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service and run one refresh with `RANKING_FORCE_REFRESH=true`. Remove the force variable afterwards. Without the forced run, the switch waits until new matches or the daily audit cause a rebuild, up to about a day.
-3. To go back, remove `RANKING_PRO_MODEL_SHA256` and run one forced refresh again. The same delay applies without it.
+**Switch on, or replace the file**
+
+1. Upload the file with `railway run -s ranking-refresh -- pnpm exec tsx scripts/pro-model-release.ts upload <pro.json>`, which supplies the bucket credentials. The command stores the file under its SHA-256 digest and prints the variable to set. Nothing uses the file yet.
+2. Set `RANKING_PRO_MODEL_SHA256` on the refresh service to the printed digest.
+3. Do a forced run.
+
+**Go back to the Transparent Power Index**
+
+1. Remove `RANKING_PRO_MODEL_SHA256` from the refresh service.
+2. Do a forced run.
+
+**Forced run**
+
+1. Set `RANKING_FORCE_REFRESH=true` on the refresh service and wait for the new deployment.
+2. Start a run with `railway cron run --service ranking-refresh --yes`. The command returns at once. Follow the run with `railway logs -s ranking-refresh` until it prints `REFRESH_RUN_METRIC` with `"result":"completed"`.
+3. Remove `RANKING_FORCE_REFRESH`, then redeploy with `railway redeploy -s ranking-refresh --yes`. Removing a variable does not deploy by itself.
+
+Without a forced run, redeploy the service after changing the variable. The switch then waits until new matches or the daily audit cause a rebuild, up to about a day.
+
+The site can show the previous pages for a few minutes after a run, until its cache expires.
 
 A missing or damaged file stops the refresh before it downloads any match data, and the current pages stay live. With P1, every refresh with new games rebuilds all pages. New games appear in the match list, but they change no team's Power until P1 is retrained and the new file is uploaded and selected.
 
