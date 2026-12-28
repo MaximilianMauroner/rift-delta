@@ -395,7 +395,8 @@ function sideCheck(fitted: Fitted, options: ValidationOptions): PublishedValidat
     z: (share - 0.5) / Math.sqrt(0.25 / effGames),
     supportedCells: shifts.length,
     meanExpectedShift: mean(shifts) ?? 0,
-    maxExpectedShift: Math.max(0, ...shifts),
+    // One value per matchup cell. Spreading more than about 125,000 of them into Math.max overflows the call stack.
+    maxExpectedShift: shifts.reduce((max, shift) => Math.max(max, shift), 0),
     verdictChanges,
     clearPairsWithoutSide: clearCanonicalCells({ counted, inference: without }, options.minCellGames),
   }
