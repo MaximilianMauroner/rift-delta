@@ -845,6 +845,28 @@ test('a repeated rank lookup does not stand in for a sixth ranked player', async
   assert.equal(lobbyStratum.get('SIX'), 'SILVER_I')
 })
 
+test('rows after the NUL bytes of a machine crash still count, other damage stops the build', async t => {
+  const work = await mkdtemp(join(tmpdir(), 'champ-crash-lines-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  await mkdir(join(work, 'lobby-ranks'), { recursive: true })
+  await mkdir(join(work, 'samples'), { recursive: true })
+  const nul = '\0'.repeat(700)
+  const ranks = ['P1', 'P2', 'P3', 'P4', 'P5', 'P6'].map(puuid =>
+    JSON.stringify({ matchId: 'M', puuid, lagMs: 1000, entry: { tier: 'GOLD', rank: 'I' } }))
+  // The sixth player makes the lobby count, and is on the damaged line after a cut-off row.
+  ranks[5] = `{"matchId":"M","pu${nul}${ranks[5]}`
+  await writeFile(join(work, 'lobby-ranks', 'day.jsonl'), `${ranks.join('\n')}\n${nul}`)
+  const sample = (matchId: string) => JSON.stringify({ kind: 'archive', matchId, regime: 'history_backfill', tier: 'GOLD', division: 'I' })
+  await writeFile(join(work, 'samples', 'day.jsonl'), `${sample('A')}\n${nul}${sample('B')}\n${sample('C')}\n`)
+
+  const sources = await loadMatchRankSources(work)
+  assert.equal(sources.lobbyStratum.get('M'), 'GOLD_I')
+  assert.deepEqual([...sources.sampleStratum.keys()], ['A', 'B', 'C'])
+
+  await writeFile(join(work, 'samples', 'day.jsonl'), `${sample('A')}\n{"matchId":"B"\n`)
+  await assert.rejects(loadMatchRankSources(work), /day\.jsonl:2 is not JSON$/)
+})
+
 test('an unfinished search for the last ladder page keeps the previous estimate', async t => {
   const work = await mkdtemp(join(tmpdir(), 'champ-page-search-'))
   t.after(() => rm(work, { recursive: true, force: true }))
