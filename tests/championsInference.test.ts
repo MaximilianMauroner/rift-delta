@@ -642,6 +642,39 @@ test('recount gives the same counts as a fresh count with the same winners', () 
   assert.deepEqual(recount(table, layout, winner), countTable(table, { winner }))
 })
 
+test('equal match weights count the same player clusters as an unweighted table', () => {
+  const build = (weight: number) => {
+    const random = seededRandom(7)
+    const builder = createMatchTableBuilder()
+    for (let game = 0; game < 400; game++) {
+      builder.add({
+        matchId: `w-${game}`,
+        scope: demoDataset.scope,
+        startedAt: new Date(Date.parse('2026-10-01T00:00:00Z') + game * 60_000).toISOString(),
+        durationSeconds: 1800,
+        winnerTeamId: random() < 0.5 ? 100 : 200,
+        weight,
+        participants: Array.from({ length: 10 }, (_, slot): Participant => ({
+          participantId: String(slot + 1),
+          teamId: slot < 5 ? 100 : 200,
+          championId: (slot % 5 + 1) * 100 + Math.floor(random() * 3),
+          role: ROLES[slot % 5]!,
+          won: false,
+          playerKey: `p${slot}-${Math.floor(random() * 10)}`,
+        })),
+      })
+    }
+    return countTable(builder.finish())
+  }
+  // Weighted tables look clusters up in maps and unweighted ones sort them, so the two check each other.
+  const plain = build(1)
+  const weighted = build(2)
+  assert.ok(plain.cells.length > 32)
+  assert.ok(plain.cells.some(cell => cell.focalSumN2 > cell.games))
+  assert.deepEqual(weighted.cells.map(cell => cell.focalSumN2), plain.cells.map(cell => cell.focalSumN2))
+  assert.deepEqual(weighted.cells.map(cell => cell.focalSumU2), plain.cells.map(cell => cell.focalSumU2! * 4))
+})
+
 test('published lane spreads keep per-champion values in every role, and cross-role rows only where the pair separates champions', () => {
   const random = seededRandom(31)
   const matches = Array.from({ length: 3000 }, (_, game): ChampionMatch => {

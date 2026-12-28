@@ -258,6 +258,28 @@ class GrowableFloat64 {
   }
 }
 
+/**
+ * Maps a (cell, player) pair to a cluster index. One JavaScript Map holds at most 2^24 (16.8 million) entries and
+ * a 30-day period reached half of that in December 2026, so the pairs are spread over several maps by cell.
+ */
+class CellClusterIndex {
+  private readonly parts = Array.from({ length: 32 }, () => new Map<number, number>())
+  private readonly playerSpace: number
+  constructor(playerSpace: number) {
+    this.playerSpace = playerSpace
+  }
+
+  /** Returns the stored index, or stores and returns `next` for a new pair. */
+  getOrAdd(cell: number, player: number, next: number): number {
+    const part = this.parts[cell % this.parts.length]!
+    const key = cell * this.playerSpace + player
+    const index = part.get(key)
+    if (index !== undefined) return index
+    part.set(key, next)
+    return next
+  }
+}
+
 export function countTable(table: MatchTable, options: CountOptions = {}): CountedTable {
   const winner = options.winner ?? table.winner
   const include = options.include
@@ -394,7 +416,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
   const cellIndex = new Map<number, number>()
   const cells: CellCount[] = []
   const cellIncidence = hasWeights ? null : new GrowableFloat64()
-  const cellClusterMap = hasWeights ? new Map<number, number>() : null
+  const cellClusters = hasWeights ? new CellClusterIndex(playerSpace) : null
   const ccCell: number[] = []
   const ccN: number[] = []
   const ccU: number[] = []
@@ -449,14 +471,11 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
         if (focalTeam) c.weightedFocalRedGames! += wg
         c.sumWeight2! += wg2
         if (isMulti) {
-          const cpKey = cell * playerSpace + focalPlayer
           if (cellIncidence) {
-            cellIncidence.push(cpKey)
+            cellIncidence.push(cell * playerSpace + focalPlayer)
           } else {
-            let ci = cellClusterMap!.get(cpKey)
-            if (ci === undefined) {
-              ci = ccCell.length
-              cellClusterMap!.set(cpKey, ci)
+            const ci = cellClusters!.getOrAdd(cell, focalPlayer, ccCell.length)
+            if (ci === ccCell.length) {
               ccCell.push(cell)
               ccN.push(0)
               ccU.push(0)
