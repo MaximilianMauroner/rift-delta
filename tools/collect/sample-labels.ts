@@ -3,9 +3,10 @@
  * schema `riot-match-sample-v1`) so offline pipelines can report and filter by regime and tier.
  * The labels live outside the match envelopes; see tools/collect/README.md.
  */
-import { existsSync, statSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { createReadStream, existsSync, statSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 
 export const SAMPLE_SCHEMA_VERSION = 'riot-match-sample-v1'
 export const UNKNOWN_LABEL = 'unknown'
@@ -41,6 +42,34 @@ export function findSamplesDir(archivePath: string): string | null {
 }
 
 /**
+ * Streams the rows of an append-only collector file (`samples/*.jsonl`, `lobby-ranks/*.jsonl`). Read these files
+ * only through this function. A hard stop of the machine can leave a run of NUL bytes where unsaved data was, and
+ * the collector then appends its next row to the same line. JSON never contains a raw NUL, so the row after the
+ * last one is complete. Any other damage throws.
+ */
+export async function* readCollectorRows(path: string): AsyncGenerator<{ value: unknown; lineNumber: number }> {
+  const name = basename(path)
+  let lineNumber = 0
+  let damaged = 0
+  for await (const line of createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity })) {
+    lineNumber++
+    const lastNul = line.lastIndexOf('\0')
+    if (lastNul >= 0) damaged++
+    const text = line.slice(lastNul + 1)
+    if (!text.trim()) continue
+    let value: unknown
+    try {
+      value = JSON.parse(text)
+    } catch {
+      // The row holds player identifiers, so the message names only its place.
+      throw new Error(`${name}:${lineNumber} is not JSON`)
+    }
+    yield { value, lineNumber }
+  }
+  if (damaged) console.warn(`${name}: skipped NUL bytes from a machine crash in ${damaged} line(s)`)
+}
+
+/**
  * Indexes `kind: "archive"` rows by matchId. A rediscovery row never relabels a match:
  * the archive row names the attribution the collector used when it stored the match.
  */
@@ -49,14 +78,13 @@ export async function readSampleLabels(samplesDir: string | null): Promise<Sampl
   if (!samplesDir) return { dir: null, labels }
   const files = (await readdir(samplesDir)).filter((name) => name.endsWith('.jsonl')).sort()
   for (const name of files) {
-    const text = await readFile(join(samplesDir, name), 'utf8')
-    for (const [index, line] of text.split('\n').entries()) {
-      if (!line.trim()) continue
-      const row = parseSampleRow(line, `${name}:${index + 1}`)
+    for await (const { value, lineNumber } of readCollectorRows(join(samplesDir, name))) {
+      const where = `${name}:${lineNumber}`
+      const row = parseSampleRow(value, where)
       if (row.kind !== 'archive') continue
       const previous = labels.get(row.matchId)
       if (previous && previous.regime !== row.label.regime) {
-        throw new Error(`${name}:${index + 1} relabels ${row.matchId} from ${previous.regime} to ${row.label.regime}`)
+        throw new Error(`${where} relabels ${row.matchId} from ${previous.regime} to ${row.label.regime}`)
       }
       labels.set(row.matchId, row.label)
     }
@@ -64,13 +92,7 @@ export async function readSampleLabels(samplesDir: string | null): Promise<Sampl
   return { dir: samplesDir, labels }
 }
 
-function parseSampleRow(line: string, where: string): { kind: string; matchId: string; label: SampleLabel } {
-  let raw: unknown
-  try {
-    raw = JSON.parse(line)
-  } catch {
-    throw new Error(`${where} is not JSON`)
-  }
+function parseSampleRow(raw: unknown, where: string): { kind: string; matchId: string; label: SampleLabel } {
   const row = raw as Record<string, unknown>
   if (row.schemaVersion !== SAMPLE_SCHEMA_VERSION) throw new Error(`${where} has schema ${String(row.schemaVersion)}, expected ${SAMPLE_SCHEMA_VERSION}`)
   if (typeof row.matchId !== 'string' || typeof row.regime !== 'string' || typeof row.kind !== 'string') {

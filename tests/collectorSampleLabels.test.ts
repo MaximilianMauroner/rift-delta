@@ -86,3 +86,16 @@ test('a sample file that relabels an archived match is rejected', async (t) => {
   await writeFile(join(dir, 'a.jsonl'), `${sampleRow('NA1_9', 'forward_stratified', 'GOLD')}\n${sampleRow('NA1_9', 'retrospective_stratified', 'GOLD')}\n`)
   await assert.rejects(readSampleLabels(dir), /relabels NA1_9/)
 })
+
+test('labels after the NUL bytes of a machine crash are kept, other damage is rejected', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sample-labels-crash-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const nul = '\0'.repeat(700)
+  const file = join(dir, 'a.jsonl')
+  await writeFile(file, `${sampleRow('NA1_1', 'forward_stratified', 'GOLD')}\n${nul}${sampleRow('NA1_2', 'forward_stratified', 'IRON')}\n${nul}`)
+  const { labels } = await readSampleLabels(dir)
+  assert.deepEqual([...labels.keys()], ['NA1_1', 'NA1_2'])
+
+  await writeFile(file, `${sampleRow('NA1_1', 'forward_stratified', 'GOLD')}\n{"kind":"arch\n`)
+  await assert.rejects(readSampleLabels(dir), /^Error: a\.jsonl:2 is not JSON$/)
+})

@@ -32,12 +32,12 @@
  */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
+import { readCollectorRows } from '../collect/sample-labels.ts'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import type { PublishedWeighting } from '../../src/domains/champions/published.ts'
 import type { Archive, StoredGame } from './games.ts'
@@ -298,32 +298,6 @@ interface ActiveSeedEntry {
 }
 
 /**
- * Streams the rows of an append-only collector file. A hard stop of the machine can leave a run of NUL bytes
- * where unsaved data was, and the collector then appends its next row to the same line. JSON never contains a
- * raw NUL, so the row after the last one is complete. Any other damage still stops the build.
- */
-async function* readCollectorRows(path: string): AsyncGenerator<unknown> {
-  let lineNumber = 0
-  let damaged = 0
-  for await (const line of createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity })) {
-    lineNumber++
-    const lastNul = line.lastIndexOf('\0')
-    if (lastNul >= 0) damaged++
-    const text = line.slice(lastNul + 1)
-    if (!text.trim()) continue
-    let row: unknown
-    try {
-      row = JSON.parse(text)
-    } catch {
-      // The row holds player identifiers, so the message names only its place.
-      throw new Error(`${path}:${lineNumber} is not JSON`)
-    }
-    yield row
-  }
-  if (damaged) console.warn(`${path}: skipped NUL bytes from a machine crash in ${damaged} line(s)`)
-}
-
-/**
  * Streams lobby-ranks/*.jsonl and samples/*.jsonl once per platform archive.
  * Reads state.json "seeds" so unfinished (still-active) seeds are excluded from forwardAppearances
  * and transitionCounts, matching the finished-seed denominator `seedsPolled`.
@@ -358,7 +332,7 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
   if (existsSync(lobbyRanksDir)) {
     const files = (await readdir(lobbyRanksDir)).filter(f => f.endsWith('.jsonl')).sort()
     for (const file of files) {
-      for await (const value of readCollectorRows(join(lobbyRanksDir, file))) {
+      for await (const { value } of readCollectorRows(join(lobbyRanksDir, file))) {
         const row = value as {
           matchId?: unknown
           puuid?: unknown
@@ -439,7 +413,7 @@ export async function loadMatchRankSources(archiveDir: string): Promise<MatchRan
   if (existsSync(samplesDir)) {
     const files = (await readdir(samplesDir)).filter(f => f.endsWith('.jsonl')).sort()
     for (const file of files) {
-      for await (const value of readCollectorRows(join(samplesDir, file))) {
+      for await (const { value } of readCollectorRows(join(samplesDir, file))) {
         const row = value as {
           kind?: unknown
           matchId?: unknown
