@@ -136,7 +136,6 @@ func TestIndexRecountsWhenACacheFileIsMissing(t *testing.T) {
 }
 
 func TestSnapshotAndKeyRotation(t *testing.T) {
-	keyRetryDelay = 0
 	now := time.Now().UTC()
 	root := writeFixture(t, now)
 	state := t.TempDir()
@@ -196,11 +195,10 @@ func TestSnapshotAndKeyRotation(t *testing.T) {
 	}
 }
 
-func TestNewKeyIsRetriedUntilRiotKnowsIt(t *testing.T) {
-	keyRetryDelay = 0
+func TestKeyRiotDoesNotKnowYetCanBeRepeated(t *testing.T) {
 	calls := 0
 	riot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls++; calls < 3 {
+		if calls++; calls == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
 			w.Write([]byte(`{"status":{"message":"Unknown apikey","status_code":401}}`))
 		}
@@ -208,13 +206,14 @@ func TestNewKeyIsRetriedUntilRiotKnowsIt(t *testing.T) {
 	defer riot.Close()
 	m := New(Config{Root: t.TempDir(), StateDir: t.TempDir()})
 	m.keyCheckURL = riot.URL
-	if err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333"); err != nil || calls != 3 {
+	const key = "RGAPI-33333333-3333-3333-3333-333333333333"
+	// web/src/key.test.ts expects the same text.
+	const want = "Riot does not accept this key yet (HTTP 401: Unknown apikey). Key unchanged."
+	if err := m.checkKey(context.Background(), key); err == nil || err.Error() != want || calls != 1 {
 		t.Fatalf("err = %v after %d calls", err, calls)
 	}
-	calls = -10
-	err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 401: Unknown apikey") || calls != -6 {
-		t.Fatalf("err = %v after %d calls", err, calls+10)
+	if err := m.checkKey(context.Background(), key); err != nil {
+		t.Fatal(err)
 	}
 }
 

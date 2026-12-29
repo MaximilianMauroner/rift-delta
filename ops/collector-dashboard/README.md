@@ -22,8 +22,9 @@ from the registry does not stop the underlying collector.
 
 Fleet calls `run snapshot` every minute. It stores the latest report in its local
 database. The dashboard reads that snapshot through the sandbox bridge.
-The key form sends the new key on stdin to `run key`. Only a successful key
-change restarts collectors. The existing five-minute timer calls `run index`.
+The key form sends the new key on stdin to `run key`. Riot can take
+minutes to activate a new key, so the open page repeats the check for up to five
+minutes. Only a successful key change restarts collectors. The existing five-minute timer calls `run index`.
 
 The command reads collector state under `~/work/rift-delta`. It reuses the
 existing index, key fingerprint and rate counters in `~/.local/state/fleet-hub`.

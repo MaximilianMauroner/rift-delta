@@ -108,38 +108,28 @@ func (m *Module) rotateKey(ctx context.Context, in keyRequest) (any, error) {
 		"fingerprint": fingerprint(key)}, nil
 }
 
-// keyRetryDelay spaces the checks of a key Riot does not know yet: a newly
-// regenerated development key can take a few seconds to become valid.
-var keyRetryDelay = 4 * time.Second
+// keyNotActive starts the error for a key Riot does not know yet. A newly regenerated
+// key can take minutes to become valid, so the page repeats the command while it sees
+// this text (web/src/key.ts). Fleet Hub passes only the error text to the page.
+const keyNotActive = "Riot does not accept this key yet"
 
+// checkKey asks Riot once. Waiting here would hit Fleet Hub's 20-second command limit
+// and block the dashboard's refreshes.
 func (m *Module) checkKey(ctx context.Context, key string) error {
-	var status int
-	var reason string
-	for attempt := 0; attempt < 4; attempt++ {
-		if attempt > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(keyRetryDelay):
-			}
-		}
-		var err error
-		status, reason, err = m.askRiot(ctx, key)
-		if err != nil {
-			return Reject(http.StatusBadGateway, "Could not reach Riot. Key unchanged. Try again later.")
-		}
-		if status == http.StatusOK {
-			return nil
-		}
-		if status != http.StatusUnauthorized && status != http.StatusForbidden {
-			return Reject(http.StatusBadGateway, "Riot returned HTTP %d. Key unchanged. Try again later.", status)
-		}
+	status, reason, err := m.askRiot(ctx, key)
+	if err != nil {
+		return Reject(http.StatusBadGateway, "Could not reach Riot. Key unchanged. Try again later.")
 	}
-	if reason == "" {
-		reason = http.StatusText(status)
+	switch status {
+	case http.StatusOK:
+		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		if reason == "" {
+			reason = http.StatusText(status)
+		}
+		return Reject(http.StatusBadRequest, "%s (HTTP %d: %s). Key unchanged.", keyNotActive, status, reason)
 	}
-	return Reject(http.StatusBadRequest, "Riot rejected the key (HTTP %d: %s). Key unchanged. "+
-		"Copy the newest key from developer.riotgames.com; after Regenerate, wait a minute and try again.", status, reason)
+	return Reject(http.StatusBadGateway, "Riot returned HTTP %d. Key unchanged. Try again later.", status)
 }
 
 // askRiot makes one status request and returns the HTTP status and Riot's reason.

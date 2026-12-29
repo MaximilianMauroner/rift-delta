@@ -448,6 +448,29 @@ dialog::backdrop {
 dialog .section-title {
   margin: 0;
 }
+dialog .waiting progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-bottom: 8px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--edge);
+}
+dialog .waiting progress::-webkit-progress-bar {
+  background: var(--edge);
+}
+dialog .waiting progress::-webkit-progress-value {
+  background: var(--blue);
+}
+dialog .waiting progress::-moz-progress-bar {
+  background: var(--blue);
+}
+dialog .waiting small {
+  color: var(--dim);
+}
 dialog .actions {
   margin-top: 22px;
 }

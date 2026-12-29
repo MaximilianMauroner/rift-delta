@@ -1,13 +1,35 @@
-import { useState, useRef, type FormEvent } from 'react'
+import { useEffect, useState, useRef, type FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
 import { useAction, useSnapshot } from './api'
+import { waitLimit } from './key'
 import { bytes, duration, num, stamp, sum, type Collector, type Rift, regionColors } from './model'
 import { Bars, Count, Dialog, Health, Page } from './ui'
 import { Flow } from './Flow'
 
+function Waiting({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  return (
+    <div className="waiting">
+      <p role="status">
+        Waiting for Riot to activate the key. This can take a few minutes. Keep this page open; the key
+        saves by itself.
+      </p>
+      <progress max={waitLimit / 1000} value={seconds} aria-label="Time waited" />
+      <small>
+        {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} of {waitLimit / 60000}:00
+      </small>
+    </div>
+  )
+}
+
 function KeyDialog({ info, close }: { info?: Rift['key']; close: () => void }) {
   const input = useRef<HTMLInputElement>(null)
-  const { submit, pending: busy, error, message } = useAction()
+  const { submit, stop, pending: busy, waitingSince, error, message } = useAction()
   function save(event: FormEvent) {
     event.preventDefault()
     const field = input.current!
@@ -49,18 +71,22 @@ function KeyDialog({ info, close }: { info?: Rift['key']; close: () => void }) {
               disabled={busy}
             />
           </label>
-          <p>Rift Delta checks the key with Riot, saves it and restarts the collectors.</p>
+          {waitingSince ? (
+            <Waiting since={waitingSince} />
+          ) : (
+            <p>Rift Delta checks the key with Riot, saves it and restarts the collectors.</p>
+          )}
           {error && (
             <p role="alert" className="bad">
               {error}
             </p>
           )}
           <div className="actions">
-            <button type="button" disabled={busy} onClick={close}>
-              Cancel
+            <button type="button" disabled={busy && !waitingSince} onClick={busy ? stop : close}>
+              {waitingSince ? 'Stop' : 'Cancel'}
             </button>
             <button className="primary" disabled={busy}>
-              {busy ? 'Checking…' : 'Save key'}
+              {waitingSince ? 'Waiting…' : busy ? 'Checking…' : 'Save key'}
             </button>
           </div>
         </form>
