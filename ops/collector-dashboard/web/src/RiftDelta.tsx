@@ -12,7 +12,7 @@ function Waiting({ since }: { since: number }) {
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [])
-  const seconds = Math.max(0, Math.floor((now - since) / 1000))
+  const seconds = Math.min(waitLimit / 1000, Math.max(0, Math.floor((now - since) / 1000)))
   return (
     <div className="waiting">
       <p role="status">
@@ -29,7 +29,7 @@ function Waiting({ since }: { since: number }) {
 
 function KeyDialog({ info, close }: { info?: Rift['key']; close: () => void }) {
   const input = useRef<HTMLInputElement>(null)
-  const { submit, stop, pending: busy, waitingSince, error, message } = useAction()
+  const { submit, stop, pending: busy, waitingSince, stopping, error, message } = useAction()
   function save(event: FormEvent) {
     event.preventDefault()
     const field = input.current!
@@ -82,8 +82,8 @@ function KeyDialog({ info, close }: { info?: Rift['key']; close: () => void }) {
             </p>
           )}
           <div className="actions">
-            <button type="button" disabled={busy && !waitingSince} onClick={busy ? stop : close}>
-              {waitingSince ? 'Stop' : 'Cancel'}
+            <button type="button" disabled={stopping || (busy && !waitingSince)} onClick={busy ? stop : close}>
+              {stopping ? 'Stopping…' : waitingSince ? 'Stop' : 'Cancel'}
             </button>
             <button className="primary" disabled={busy}>
               {waitingSince ? 'Waiting…' : busy ? 'Checking…' : 'Save key'}

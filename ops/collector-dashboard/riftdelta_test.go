@@ -195,25 +195,34 @@ func TestSnapshotAndKeyRotation(t *testing.T) {
 	}
 }
 
-func TestKeyRiotDoesNotKnowYetCanBeRepeated(t *testing.T) {
-	calls := 0
+func TestKeyCheckAsksOnceAndNamesTheReason(t *testing.T) {
+	calls, status, body := 0, 0, ""
 	riot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls++; calls == 1 {
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"status":{"message":"Unknown apikey","status_code":401}}`))
-		}
+		calls++
+		w.WriteHeader(status)
+		w.Write([]byte(body))
 	}))
 	defer riot.Close()
 	m := New(Config{Root: t.TempDir(), StateDir: t.TempDir()})
 	m.keyCheckURL = riot.URL
-	const key = "RGAPI-33333333-3333-3333-3333-333333333333"
-	// web/src/key.test.ts expects the same text.
-	const want = "Riot does not accept this key yet (HTTP 401: Unknown apikey). Key unchanged."
-	if err := m.checkKey(context.Background(), key); err == nil || err.Error() != want || calls != 1 {
-		t.Fatalf("err = %v after %d calls", err, calls)
-	}
-	if err := m.checkKey(context.Background(), key); err != nil {
-		t.Fatal(err)
+	// web/src/key.test.ts expects the 401 and 503 texts.
+	for _, c := range []struct {
+		status     int
+		body, want string
+	}{
+		{401, `{"status":{"message":"Unknown apikey"}}`, "Riot does not accept this key yet (HTTP 401: Unknown apikey). Key unchanged. Copy the newest key from developer.riotgames.com, or wait a minute and save it again."},
+		{403, "", "Riot rejected the key (HTTP 403: Forbidden). Key unchanged. Copy the newest key from developer.riotgames.com."},
+		{503, "", "Riot returned HTTP 503. Key unchanged. Try again later."},
+		{200, "", ""},
+	} {
+		calls, status, body = 0, c.status, c.body
+		got := ""
+		if err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333"); err != nil {
+			got = err.Error()
+		}
+		if got != c.want || calls != 1 {
+			t.Fatalf("HTTP %d: %q after %d calls", c.status, got, calls)
+		}
 	}
 }
 

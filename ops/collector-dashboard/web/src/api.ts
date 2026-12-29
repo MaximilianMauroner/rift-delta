@@ -52,12 +52,17 @@ export function useAction() {
   const [result, setResult] = useState<{
     pending: boolean
     waitingSince?: number
+    stopping?: boolean
     message?: string
     error?: string
   }>({ pending: false })
   const running = useRef<AbortController>(null)
-  const stop = () => running.current?.abort()
-  useEffect(() => stop, [])
+  // A check already sent can still save the key, so its answer decides what the page shows.
+  function stop() {
+    running.current?.abort()
+    setResult((now) => (now.pending ? { ...now, stopping: true } : now))
+  }
+  useEffect(() => () => running.current?.abort(), [])
   async function submit(key: string) {
     const controller = (running.current = new AbortController())
     const since = Date.now()
