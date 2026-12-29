@@ -136,7 +136,6 @@ func TestIndexRecountsWhenACacheFileIsMissing(t *testing.T) {
 }
 
 func TestSnapshotAndKeyRotation(t *testing.T) {
-	keyRetryDelay = 0
 	now := time.Now().UTC()
 	root := writeFixture(t, now)
 	state := t.TempDir()
@@ -196,25 +195,35 @@ func TestSnapshotAndKeyRotation(t *testing.T) {
 	}
 }
 
-func TestNewKeyIsRetriedUntilRiotKnowsIt(t *testing.T) {
-	keyRetryDelay = 0
-	calls := 0
+func TestKeyCheckAsksOnceAndNamesTheReason(t *testing.T) {
+	calls, status, body := 0, 0, ""
 	riot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if calls++; calls < 3 {
-			w.WriteHeader(http.StatusUnauthorized)
-			w.Write([]byte(`{"status":{"message":"Unknown apikey","status_code":401}}`))
-		}
+		calls++
+		w.WriteHeader(status)
+		w.Write([]byte(body))
 	}))
 	defer riot.Close()
 	m := New(Config{Root: t.TempDir(), StateDir: t.TempDir()})
 	m.keyCheckURL = riot.URL
-	if err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333"); err != nil || calls != 3 {
-		t.Fatalf("err = %v after %d calls", err, calls)
-	}
-	calls = -10
-	err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333")
-	if err == nil || !strings.Contains(err.Error(), "HTTP 401: Unknown apikey") || calls != -6 {
-		t.Fatalf("err = %v after %d calls", err, calls+10)
+	// web/src/key.test.ts expects the 401 and 503 texts.
+	for _, c := range []struct {
+		status     int
+		body, want string
+	}{
+		{401, `{"status":{"message":"Unknown apikey"}}`, "Riot does not accept this key yet (HTTP 401: Unknown apikey). Key unchanged. Copy the newest key from developer.riotgames.com, or wait a minute and save it again."},
+		{403, "", "Riot rejected the key (HTTP 403: Forbidden). Key unchanged. Copy the newest key from developer.riotgames.com."},
+		{503, "", "Riot returned HTTP 503. Key unchanged. Try again later."},
+		{429, "", "Riot returned HTTP 429. Key unchanged. Wait a few minutes and save it again."},
+		{200, "", ""},
+	} {
+		calls, status, body = 0, c.status, c.body
+		got := ""
+		if err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333"); err != nil {
+			got = err.Error()
+		}
+		if got != c.want || calls != 1 {
+			t.Fatalf("HTTP %d: %q after %d calls", c.status, got, calls)
+		}
 	}
 }
 

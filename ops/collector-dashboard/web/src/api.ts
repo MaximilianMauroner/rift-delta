@@ -1,5 +1,6 @@
 import { useQuery, QueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { saveWhenActive } from './key'
 import type { Rift } from './model'
 
 export const client = new QueryClient()
@@ -48,16 +49,35 @@ export function useSnapshot() {
 }
 
 export function useAction() {
-  const [result, setResult] = useState<{ pending: boolean; message?: string; error?: string }>({ pending: false })
+  const [result, setResult] = useState<{
+    pending: boolean
+    waitingSince?: number
+    stopping?: boolean
+    message?: string
+    error?: string
+  }>({ pending: false })
+  const running = useRef<AbortController>(null)
+  // A check already sent can still save the key, so its answer decides what the page shows.
+  function stop() {
+    running.current?.abort()
+    setResult((now) => (now.pending ? { ...now, stopping: true } : now))
+  }
+  useEffect(() => () => running.current?.abort(), [])
   async function submit(key: string) {
+    const controller = (running.current = new AbortController())
+    const since = Date.now()
     setResult({ pending: true })
     try {
-      const { message } = await call<{ message: string }>('key', { key })
+      const message = await saveWhenActive(
+        async () => (await call<{ message: string }>('key', { key })).message,
+        () => setResult({ pending: true, waitingSince: since }),
+        controller.signal,
+      )
       setResult({ pending: false, message })
     } catch (error) {
       setResult({ pending: false, error: error instanceof Error ? error.message : 'Key update failed.' })
     }
     void refresh()
   }
-  return { submit, ...result }
+  return { submit, stop, ...result }
 }
