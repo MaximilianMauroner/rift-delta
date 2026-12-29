@@ -123,10 +123,10 @@ func (m *Module) checkKey(ctx context.Context, key string) error {
 	if err != nil {
 		return Reject(http.StatusBadGateway, "Could not reach Riot. "+tryLater)
 	}
-	switch status {
-	case http.StatusOK:
+	switch {
+	case status == http.StatusOK:
 		return nil
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		if reason == "" {
 			reason = http.StatusText(status)
 		}
@@ -137,7 +137,11 @@ func (m *Module) checkKey(ctx context.Context, key string) error {
 		}
 		return Reject(http.StatusBadRequest, "%s (HTTP %d: %s). Key unchanged. %s", problem, status, reason, advice)
 	}
-	return Reject(http.StatusBadGateway, "Riot returned HTTP %d. "+tryLater, status)
+	if status >= http.StatusInternalServerError {
+		return Reject(http.StatusBadGateway, "Riot returned HTTP %d. "+tryLater, status)
+	}
+	// A rate limit or an unexpected answer must not be repeated every few seconds.
+	return Reject(http.StatusBadGateway, "Riot returned HTTP %d. Key unchanged. Wait a few minutes and save it again.", status)
 }
 
 // askRiot makes one status request and returns the HTTP status and Riot's reason.

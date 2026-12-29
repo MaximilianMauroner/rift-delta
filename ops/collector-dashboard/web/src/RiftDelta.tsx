@@ -17,7 +17,7 @@ function Waiting({ since }: { since: number }) {
     <div className="waiting">
       <p role="status">
         Waiting for Riot to activate the key. This can take a few minutes. Keep this page open; the key
-        saves by itself.
+        saves by itself. If this is not your newest key, press Stop.
       </p>
       <progress max={waitLimit / 1000} value={seconds} aria-label="Time waited" />
       <small>

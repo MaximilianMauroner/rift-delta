@@ -23,6 +23,12 @@ test('a Riot outage does not end a wait that has started', async () => {
   const { send } = riot(new Error(inactive), new Error(outage), new Error(inactive), 'Saved')
   expect(await saveWhenActive(send, () => {}, new AbortController().signal, fast)).toBe('Saved')
 })
+test('a rate limit ends the wait', async () => {
+  const limited = 'Riot returned HTTP 429. Key unchanged. Wait a few minutes and save it again.'
+  const { send, calls } = riot(new Error(inactive), new Error(limited), 'Saved')
+  await expect(saveWhenActive(send, () => {}, new AbortController().signal, fast)).rejects.toThrow(limited)
+  expect(calls()).toBe(2)
+})
 test('no check starts after the computer slept through the limit', async () => {
   const { send, calls } = riot(new Error(inactive), 'Saved')
   const wait = saveWhenActive(

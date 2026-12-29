@@ -213,6 +213,7 @@ func TestKeyCheckAsksOnceAndNamesTheReason(t *testing.T) {
 		{401, `{"status":{"message":"Unknown apikey"}}`, "Riot does not accept this key yet (HTTP 401: Unknown apikey). Key unchanged. Copy the newest key from developer.riotgames.com, or wait a minute and save it again."},
 		{403, "", "Riot rejected the key (HTTP 403: Forbidden). Key unchanged. Copy the newest key from developer.riotgames.com."},
 		{503, "", "Riot returned HTTP 503. Key unchanged. Try again later."},
+		{429, "", "Riot returned HTTP 429. Key unchanged. Wait a few minutes and save it again."},
 		{200, "", ""},
 	} {
 		calls, status, body = 0, c.status, c.body
