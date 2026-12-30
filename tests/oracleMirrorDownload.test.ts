@@ -17,19 +17,24 @@ function folderListing(files: Array<[id: string, name: string]>) {
     `<a href="https://drive.google.com/file/d/${id}/view?usp=drive_web"><div class="flip-entry-title">${name}</div></a>`).join('')
 }
 
-async function fakeDrive(options: { officialQuota: boolean; mirrorHasFile: boolean }) {
+async function fakeDrive(options: { officialQuota: boolean; mirrorHasFile: boolean; mirrorQuota?: boolean; officialListingFails?: boolean }) {
   const requests: string[] = []
   const server: Server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture')
     requests.push(url.pathname + url.search)
     const id = url.searchParams.get('id')
+    if (url.pathname === '/embeddedfolderview' && id === 'official-folder' && options.officialListingFails) {
+      response.statusCode = 404
+      return response.end('missing')
+    }
     if (url.pathname === '/embeddedfolderview') {
       response.setHeader('content-type', 'text/html')
       return response.end(id === 'official-folder'
         ? folderListing([['official-file', NAME]])
         : folderListing(options.mirrorHasFile ? [['mirror-file', NAME]] : [['mirror-other', '2025_other.csv']]))
     }
-    if (url.pathname === '/uc' && id === 'official-file' && options.officialQuota) {
+    if (url.pathname === '/uc' && ((id === 'official-file' && options.officialQuota)
+      || (id === 'mirror-file' && options.mirrorQuota))) {
       response.setHeader('content-type', 'text/html; charset=utf-8')
       return response.end(QUOTA_PAGE)
     }
@@ -58,34 +63,38 @@ async function download(base: string, mirror: string | undefined) {
   return { dir, manifest }
 }
 
-test('a quota-blocked official Oracle CSV is downloaded from the same-named mirror copy', async () => {
-  const drive = await fakeDrive({ officialQuota: true, mirrorHasFile: true })
-  const { dir, manifest } = await download(drive.base, 'mirror-folder')
-  try {
-    assert.equal(manifest.sources.oracle.status, 'downloaded')
-    assert.equal(manifest.sources.oracle.failedCount, 0)
-    assert.equal(manifest.sources.oracle.mirroredCount, 1)
-    assert.match(manifest.sources.oracle.mirrored[0].primaryError, /Quota exceeded/)
-    assert.equal(manifest.files.oracleCsv.length, 1)
-    assert.ok(manifest.files.oracleCsv[0].endsWith(`oracles-elixir/${NAME}`))
-    assert.equal(await readFile(manifest.files.oracleCsv[0], 'utf8'), CSV)
-    assert.ok(manifest.warnings.some((warning: string) => warning.includes('came from the mirror folder')))
-  } finally {
-    await drive.close()
-    await rm(dir, { recursive: true, force: true })
+test('the mirror copy is used first and the official file is not downloaded', async () => {
+  for (const officialListingFails of [false, true]) {
+    const drive = await fakeDrive({ officialQuota: false, mirrorHasFile: true, officialListingFails })
+    const { dir, manifest } = await download(drive.base, 'mirror-folder')
+    try {
+      assert.equal(manifest.sources.oracle.status, 'downloaded')
+      assert.equal(manifest.sources.oracle.failedCount, 0)
+      assert.equal(manifest.sources.oracle.mirroredCount, 1)
+      assert.equal(manifest.files.oracleCsv.length, 1)
+      assert.ok(manifest.files.oracleCsv[0].endsWith(`oracles-elixir/${NAME}`))
+      assert.equal(await readFile(manifest.files.oracleCsv[0], 'utf8'), CSV)
+      assert.ok(!drive.requests.some((request) => request.includes('official-file')))
+    } finally {
+      await drive.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 })
 
-test('the official file is preferred and the mirror is not read when it downloads', async () => {
-  const drive = await fakeDrive({ officialQuota: false, mirrorHasFile: true })
-  const { dir, manifest } = await download(drive.base, 'mirror-folder')
-  try {
-    assert.equal(manifest.sources.oracle.status, 'downloaded')
-    assert.equal(manifest.sources.oracle.mirroredCount, 0)
-    assert.ok(!drive.requests.some((request) => request.includes('mirror')))
-  } finally {
-    await drive.close()
-    await rm(dir, { recursive: true, force: true })
+test('the official file covers a missing or failing mirror copy', async () => {
+  for (const options of [{ mirrorHasFile: false }, { mirrorHasFile: true, mirrorQuota: true }]) {
+    const drive = await fakeDrive({ officialQuota: false, ...options })
+    const { dir, manifest } = await download(drive.base, 'mirror-folder')
+    try {
+      assert.equal(manifest.sources.oracle.status, 'downloaded')
+      assert.equal(manifest.sources.oracle.mirroredCount, 0)
+      assert.equal(manifest.files.oracleCsv.length, 1)
+      assert.equal(manifest.warnings.some((warning: string) => warning.includes('mirror download failed')), options.mirrorHasFile)
+    } finally {
+      await drive.close()
+      await rm(dir, { recursive: true, force: true })
+    }
   }
 })
 
