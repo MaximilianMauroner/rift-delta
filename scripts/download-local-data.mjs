@@ -6,6 +6,7 @@ import {
   fetchWithRetry,
   snapshotProviderFetchTelemetry,
 } from './provider-fetch-retry.mjs'
+import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
 
 const defaultOracleDriveFolderId = '1gLSw0RLjBbtaNy0dgnGQDAZOHIgCe-HH'
 const defaultOracleDriveFolderUrl = `https://drive.google.com/drive/folders/${defaultOracleDriveFolderId}`
@@ -34,10 +35,10 @@ const oracleUrls = readList(args.oracleCsvUrl ?? process.env.ORACLES_ELIXIR_CSV_
 const driveBaseUrl = String(args.oracleDriveBaseUrl ?? 'https://drive.google.com').replace(/\/+$/, '')
 // A publicly shared folder holding same-named copies of the Oracle's Elixir CSVs. A Drive
 // "make a copy" is not subject to the shared file's download quota, and the copy gets little
-// traffic, so it is the fallback when the official file returns "Quota exceeded".
+// traffic, while the official files often return "Quota exceeded". So the mirror is read first
+// and the official folder only covers files the mirror lacks or fails to serve.
 const oracleMirrorFolderId = stringOrUndefined(args.oracleMirrorFolderId ?? process.env.ORACLES_ELIXIR_MIRROR_FOLDER_ID)
 const oracleMirrorDownloads = []
-let oracleMirrorListing
 const oracleCsvPaths = []
 const oracleFailures = []
 const leaguepediaFailures = []
@@ -67,18 +68,24 @@ if (!skipOracle) {
 
   for (const [index, source] of selectedOracleSources.entries()) {
     const outputPath = resolve(oracleOutputPath(source, index, selectedOracleSources.length))
-    try {
-      await downloadCsv(source.url, outputPath)
-      oracleCsvPaths.push(outputPath)
-    } catch (error) {
-      const message = errorMessage(error)
-      const mirrored = await downloadOracleMirror(source.name, outputPath, message)
-      if (mirrored) {
+    const errors = []
+    for (const candidate of [source, source.official].filter(Boolean)) {
+      try {
+        await downloadCsv(candidate.url, outputPath)
         oracleCsvPaths.push(outputPath)
-        oracleMirrorDownloads.push({ source: source.name, url: mirrored.url, primaryError: message })
-        warnings.push(`Oracle source ${source.name} came from the mirror folder because the official download failed: ${message}`)
-        continue
+        if (candidate.source === 'google-drive-mirror') {
+          oracleMirrorDownloads.push({ source: source.name, url: candidate.url })
+        } else if (errors.length > 0) {
+          warnings.push(`Oracle source ${source.name} came from the official folder because the mirror download failed: ${errors[0]}`)
+        }
+        errors.length = 0
+        break
+      } catch (error) {
+        errors.push(errorMessage(error))
       }
+    }
+    if (errors.length > 0) {
+      const message = errors.length > 1 ? `mirror: ${errors[0]}; official: ${errors[1]}` : errors[0]
       oracleFailures.push({ source: source.name, url: source.url, error: message })
       warnings.push(`Oracle source ${source.name} was not downloaded: ${message}`)
     }
@@ -226,41 +233,35 @@ async function loadOracleSources() {
 
   if (skipOracleDrive) return []
 
+  const mirror = await listOracleMirror()
+  let official = []
   try {
-    return await discoverOracleDriveCsvs(oracleDriveFolderId)
+    official = await discoverOracleDriveCsvs(oracleDriveFolderId)
   } catch (error) {
     const message = errorMessage(error)
-    if (oracleMirrorFolderId) {
-      const mirror = await listOracleMirror().catch(() => [])
-      if (mirror.length > 0) {
-        warnings.push(`Oracle Google Drive discovery failed (${message}); using the mirror folder listing.`)
-        return mirror
-      }
-    }
-    oracleFailures.push({ source: 'Oracle Google Drive folder', url: oracleDriveFolderUrl, error: message })
     warnings.push(`Oracle Google Drive discovery failed: ${message}`)
-    return []
-  }
-}
-
-function listOracleMirror() {
-  oracleMirrorListing ??= discoverOracleDriveCsvs(oracleMirrorFolderId, 'google-drive-mirror')
-  return oracleMirrorListing
-}
-
-async function downloadOracleMirror(name, outputPath, primaryError) {
-  if (!oracleMirrorFolderId) return undefined
-  try {
-    const match = (await listOracleMirror()).find((file) => file.name === name)
-    if (!match) {
-      warnings.push(`Oracle mirror folder has no copy of ${name}.`)
-      return undefined
+    if (mirror.length === 0) {
+      oracleFailures.push({ source: 'Oracle Google Drive folder', url: oracleDriveFolderUrl, error: message })
     }
-    await downloadCsv(match.url, outputPath)
-    return match
+  }
+
+  if (mirror.length === 0) return official
+  const mirroredNames = new Set(mirror.map((file) => file.name))
+  return [
+    ...mirror.map((file) => ({ ...file, official: official.find((candidate) => candidate.name === file.name) })),
+    ...official.filter((file) => !mirroredNames.has(file.name)),
+  ].sort((left, right) => compareCodeUnits(left.name, right.name))
+}
+
+async function listOracleMirror() {
+  if (!oracleMirrorFolderId) return []
+  try {
+    const files = await discoverOracleDriveCsvs(oracleMirrorFolderId, 'google-drive-mirror')
+    if (files.length === 0) warnings.push('Oracle mirror folder lists no CSVs; using the official folder.')
+    return files
   } catch (error) {
-    warnings.push(`Oracle mirror download of ${name} failed after "${primaryError}": ${errorMessage(error)}`)
-    return undefined
+    warnings.push(`Oracle mirror folder discovery failed; using the official folder: ${errorMessage(error)}`)
+    return []
   }
 }
 
