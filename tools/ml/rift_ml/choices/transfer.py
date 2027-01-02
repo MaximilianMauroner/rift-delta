@@ -154,7 +154,16 @@ def _cell_sums(x, weight, ids, n_cells, block=32):
     return out
 
 
-def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
+def _unpack_nuisance_cache(nuisance_cache):
+    if len(nuisance_cache) == 5:
+        return nuisance_cache
+    n_mean, n_sd, nuisance, baseline = nuisance_cache
+    return n_mean, n_sd, nuisance, baseline, None
+
+
+def _fit_transfer_cuda(
+    x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache, gram_cache=None
+):
     import torch
     from .gpu_solve import _GPU_LOCK
 
@@ -164,21 +173,21 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
     baseline = z0
     nuisance = np.empty((len(x), 0))
     n_mean = n_sd = np.empty(0)
+    beta0 = None
     if controls is not None:
         if nuisance_cache is not None:
-            n_mean, n_sd, nuisance, baseline = nuisance_cache
+            n_mean, n_sd, nuisance, baseline, beta0 = _unpack_nuisance_cache(nuisance_cache)
         else:
             n_mean, n_sd = controls.mean(0), np.maximum(controls.std(0), 1e-8)
             nuisance = (controls - n_mean) / n_sd
             design = np.column_stack((np.ones(len(x)), nuisance))
             with _GPU_LOCK:
-                b0 = _logistic_cuda_locked(design, win, z0, 1.0, w, need_hessian=False)[0]
-            baseline = z0 + design @ b0
+                beta0 = _logistic_cuda_locked(design, win, z0, 1.0, w, need_hessian=False)[0]
+            baseline = z0 + design @ beta0
 
     p = expit(baseline)
     residual = win - p
     slope = p * (1 - p)
-    ids, n_cells = _factorize(cells)
     edges = [0, *(e for e in splits if e < x.shape[1]), x.shape[1]]
     slices = [(a, b) for a, b in pairwise(edges) if b > a]
     n_dense = len(slices)
@@ -190,32 +199,66 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
     swr = slope * w_res
     w2_res2 = w_res * w_res
 
+    cache_hit = (
+        gram_cache is not None
+        and gram_cache.get("n_rows") == len(x)
+        and gram_cache.get("slices", ())[:n_dense] == slices
+    )
+
     diagonal = []
     gram = np.empty((n_blocks, n_blocks))
     rhs = np.empty(n_blocks)
+    x_t = None
+    if cache_hit:
+        diagonal = list(gram_cache["diagonal"][:n_dense])
+        x_swr = gram_cache["x_swr"]
+        full_cross = gram_cache["full_cross"]
+        cell_x = gram_cache["cell_x"]
+        rhs_last = gram_cache["rhs_last"]
+        gram_last = gram_cache["gram_last"]
+    else:
+        ids, n_cells = _factorize(cells)
+        if n_dense:
+            with _GPU_LOCK:
+                x_t = _x_on_device(x, dev)
+                slope_t = torch.as_tensor(slope.astype(np.float32), device=dev)
+                w_t = torch.as_tensor(w.astype(np.float32), device=dev)
+                slope2_t = slope_t * slope_t
+                w_slope2_t = w_t * slope2_t
+                swr_t = torch.as_tensor(swr.astype(np.float32), device=dev)
+                ids_t = torch.as_tensor(ids.astype(np.int64), device=dev)
+
+                x_sq_t = x_t * x_t
+                diagonal = [
+                    (slope2_t * x_sq_t[:, a:b].sum(dim=1)).double().cpu().numpy() for a, b in slices
+                ]
+                del x_sq_t
+
+                x_swr = (x_t.T @ swr_t).double().cpu().numpy()
+                scale_t = slope_t * torch.sqrt(w_t) if weight is not None else slope_t
+                sx_t = x_t * scale_t.unsqueeze(1)
+                full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
+                del sx_t
+
+                cell_x = _cell_sums(x_t, w_slope2_t, ids_t, n_cells).cpu().numpy()
+                del slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
+        else:
+            x_swr = full_cross = cell_x = None
+        cell_swr = np.bincount(ids, weights=swr, minlength=n_cells)
+        rhs_last = float(np.sum(cell_swr * cell_swr) - slope2 @ w2_res2)
+        cell_diag = np.bincount(ids, weights=w_slope2, minlength=n_cells)
+        gram_last = float(np.sum(cell_diag * cell_diag) - w_slope2 @ w_slope2)
+        if gram_cache is not None and n_dense:
+            gram_cache["n_rows"] = len(x)
+            gram_cache["slices"] = slices
+            gram_cache["diagonal"] = list(diagonal)
+            gram_cache["x_swr"] = x_swr
+            gram_cache["full_cross"] = full_cross
+            gram_cache["cell_x"] = cell_x
+            gram_cache["rhs_last"] = rhs_last
+            gram_cache["gram_last"] = gram_last
+
     if n_dense:
-        with _GPU_LOCK:
-            x_t = _x_on_device(x, dev)
-            slope_t = torch.as_tensor(slope.astype(np.float32), device=dev)
-            w_t = torch.as_tensor(w.astype(np.float32), device=dev)
-            slope2_t = slope_t * slope_t
-            w_slope2_t = w_t * slope2_t
-            swr_t = torch.as_tensor(swr.astype(np.float32), device=dev)
-            ids_t = torch.as_tensor(ids.astype(np.int64), device=dev)
-
-            x_sq_t = x_t * x_t
-            diagonal = [(slope2_t * x_sq_t[:, a:b].sum(dim=1)).double().cpu().numpy() for a, b in slices]
-            del x_sq_t
-
-            x_swr = (x_t.T @ swr_t).double().cpu().numpy()
-            scale_t = slope_t * torch.sqrt(w_t) if weight is not None else slope_t
-            sx_t = x_t * scale_t.unsqueeze(1)
-            full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
-            del sx_t
-
-            cell_x = _cell_sums(x_t, w_slope2_t, ids_t, n_cells).cpu().numpy()
-            del slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
-
         for i, (a_i, b_i) in enumerate(slices):
             rhs[i] = float(np.sum(x_swr[a_i:b_i] ** 2) - diagonal[i] @ w2_res2)
             w_di = w * diagonal[i]
@@ -227,10 +270,8 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
             gram[-1, j] = gram[j, -1] = float(np.sum(cj * cj) - w_slope2 @ (w * diagonal[j]))
 
     diagonal.append(slope2)
-    cell_swr = np.bincount(ids, weights=swr, minlength=n_cells)
-    rhs[-1] = float(np.sum(cell_swr * cell_swr) - slope2 @ w2_res2)
-    cell_diag = np.bincount(ids, weights=w_slope2, minlength=n_cells)
-    gram[-1, -1] = float(np.sum(cell_diag * cell_diag) - w_slope2 @ w_slope2)
+    rhs[-1] = rhs_last
+    gram[-1, -1] = gram_last
 
     values, vectors = np.linalg.eigh(gram)
     keep = values > values.max() * 1e-10 if len(values) and values.max() > 0 else values > 1e-10
@@ -242,6 +283,24 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
     )
     variances = np.repeat(tau[:-1], [b - a for a, b in slices])
     selected = variances > 0
+    k = int(selected.sum())
+    if k == 0 and not need_hessian and beta0 is not None:
+        if x_t is not None:
+            del x_t
+        return TransferFit(
+            np.zeros(x.shape[1]),
+            float(tau[-1]),
+            None,
+            None,
+            residual,
+            selected,
+            float(beta0[0]),
+            n_mean,
+            n_sd,
+            beta0[1:],
+            tau[:-1],
+        )
+
     penalty = np.r_[0.0, 1 / variances[selected], np.ones(nuisance.shape[1])]
 
     def dense_z():
@@ -250,10 +309,13 @@ def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian
 
     with _GPU_LOCK:
         z_t = torch.empty((len(x), len(penalty)), dtype=torch.float32, device=dev)
-        k = int(selected.sum())
         z_t[:, 0] = 1.0
         if k:
+            if x_t is None:
+                x_t = _x_on_device(x, dev)
             z_t[:, 1 : 1 + k] = x_t[:, torch.from_numpy(np.flatnonzero(selected)).to(dev)]
+            del x_t
+        elif x_t is not None:
             del x_t
         if nuisance.shape[1]:
             z_t[:, 1 + k :] = torch.as_tensor(
@@ -582,6 +644,7 @@ def fit_transfer(
     *,
     need_hessian=True,
     nuisance_cache=None,
+    gram_cache=None,
 ):
     """Estimate block and cell variances by matching off-diagonal residual products.
 
@@ -602,7 +665,16 @@ def fit_transfer(
         if has_cuda:
             try:
                 return _fit_transfer_cuda(
-                    x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache
+                    x,
+                    win,
+                    z0,
+                    cells,
+                    controls,
+                    weight,
+                    splits,
+                    need_hessian,
+                    nuisance_cache,
+                    gram_cache=gram_cache,
                 )
             except (ValueError, np.linalg.LinAlgError):
                 pass
@@ -614,18 +686,19 @@ def fit_transfer(
     baseline = z0
     nuisance = np.empty((len(x), 0))
     n_mean = n_sd = np.empty(0)
+    beta0 = None
     if controls is not None:
         if nuisance_cache is not None:
-            n_mean, n_sd, nuisance, baseline = nuisance_cache
+            n_mean, n_sd, nuisance, baseline, beta0 = _unpack_nuisance_cache(nuisance_cache)
         else:
             n_mean, n_sd = controls.mean(0), np.maximum(controls.std(0), 1e-8)
             nuisance = (controls - n_mean) / n_sd
             design = np.column_stack((np.ones(len(x)), nuisance))
-            baseline = z0 + design @ logistic(design, win, z0, weight=w, need_hessian=False)[0]
+            beta0 = logistic(design, win, z0, weight=w, need_hessian=False)[0]
+            baseline = z0 + design @ beta0
     p = expit(baseline)
     residual = win - p
     slope = p * (1 - p)
-    ids, n_cells = _factorize(cells)
     edges = [0, *(e for e in splits if e < x.shape[1]), x.shape[1]]
     slices = [(a, b) for a, b in pairwise(edges) if b > a]
     n_dense = len(slices)
@@ -637,42 +710,64 @@ def fit_transfer(
     swr = slope * w_res
     w2_res2 = w_res * w_res
 
-    # Precompute per-block squared row norms and a single dense Gram matrix.
-    x_sq = x * x
-    diagonal = [slope2 * np.sum(x_sq[:, a:b], axis=1) for a, b in slices]
-    diagonal.append(slope2)
-    del x_sq
-
+    cache_hit = (
+        gram_cache is not None
+        and gram_cache.get("n_rows") == len(x)
+        and gram_cache.get("slices", ())[:n_dense] == slices
+    )
     gram = np.empty((n_blocks, n_blocks))
     rhs = np.empty(n_blocks)
+    if cache_hit:
+        diagonal = list(gram_cache["diagonal"][:n_dense])
+        x_swr = gram_cache["x_swr"]
+        full_cross = gram_cache["full_cross"]
+        cell_x = gram_cache["cell_x"]
+        rhs_last = gram_cache["rhs_last"]
+        gram_last = gram_cache["gram_last"]
+    else:
+        ids, n_cells = _factorize(cells)
+        x_sq = x * x
+        diagonal = [slope2 * np.sum(x_sq[:, a:b], axis=1) for a, b in slices]
+        del x_sq
+        if n_dense:
+            x_swr = x.T @ swr
+            sx = x * (slope * np.sqrt(w))[:, None] if weight is not None else x * slope[:, None]
+            low = dsyrk(1.0, sx, trans=1, lower=1)
+            full_cross = np.tril(low) + np.tril(low, -1).T
+            del sx, low
+            id_mat = csr_matrix((w_slope2, (ids, np.arange(len(ids)))), shape=(n_cells, len(ids)))
+            cell_x = id_mat @ x
+            del id_mat
+        else:
+            x_swr = full_cross = cell_x = None
+        cell_swr = np.bincount(ids, weights=swr, minlength=n_cells)
+        rhs_last = float(np.sum(cell_swr * cell_swr) - slope2 @ w2_res2)
+        cell_diag = np.bincount(ids, weights=w_slope2, minlength=n_cells)
+        gram_last = float(np.sum(cell_diag * cell_diag) - w_slope2 @ w_slope2)
+        if gram_cache is not None and n_dense:
+            gram_cache["n_rows"] = len(x)
+            gram_cache["slices"] = slices
+            gram_cache["diagonal"] = list(diagonal)
+            gram_cache["x_swr"] = x_swr
+            gram_cache["full_cross"] = full_cross
+            gram_cache["cell_x"] = cell_x
+            gram_cache["rhs_last"] = rhs_last
+            gram_cache["gram_last"] = gram_last
 
     if n_dense:
-        x_swr = x.T @ swr
-        sx = x * (slope * np.sqrt(w))[:, None] if weight is not None else x * slope[:, None]
-        low = dsyrk(1.0, sx, trans=1, lower=1)
-        full_cross = np.tril(low) + np.tril(low, -1).T
-        del sx, low
         for i, (a_i, b_i) in enumerate(slices):
             rhs[i] = float(np.sum(x_swr[a_i:b_i] ** 2) - diagonal[i] @ w2_res2)
             w_di = w * diagonal[i]
             for j, (a_j, b_j) in enumerate(slices[: i + 1]):
                 c_ij = full_cross[a_i:b_i, a_j:b_j]
                 gram[i, j] = gram[j, i] = float(np.sum(c_ij * c_ij) - w_di @ (w * diagonal[j]))
-        del full_cross
-
-        # Single sparse-dense pass for all identity x dense cross terms.
-        id_mat = csr_matrix((w_slope2, (ids, np.arange(len(ids)))), shape=(n_cells, len(ids)))
-        cell_x = id_mat @ x
-        del id_mat
         for j, (a_j, b_j) in enumerate(slices):
             cj = cell_x[:, a_j:b_j]
             gram[-1, j] = gram[j, -1] = float(np.sum(cj * cj) - w_slope2 @ (w * diagonal[j]))
-        del cell_x
 
-    cell_swr = np.bincount(ids, weights=swr, minlength=n_cells)
-    rhs[-1] = float(np.sum(cell_swr * cell_swr) - slope2 @ w2_res2)
-    cell_diag = np.bincount(ids, weights=w_slope2, minlength=n_cells)
-    gram[-1, -1] = float(np.sum(cell_diag * cell_diag) - w_slope2 @ w_slope2)
+    diagonal.append(slope2)
+    rhs[-1] = rhs_last
+    gram[-1, -1] = gram_last
 
     # Solve the constrained quadratic in the identifiable eigenspace.
     values, vectors = np.linalg.eigh(gram)
@@ -688,11 +783,25 @@ def fit_transfer(
     selected = variances > 0
     # The moment matrices are no longer needed during the logistic solve.
     del diagonal
+    k = int(selected.sum())
+    if k == 0 and not need_hessian and beta0 is not None:
+        return TransferFit(
+            np.zeros(x.shape[1]),
+            float(tau[-1]),
+            None,
+            None,
+            residual,
+            selected,
+            float(beta0[0]),
+            n_mean,
+            n_sd,
+            beta0[1:],
+            tau[:-1],
+        )
     z = np.column_stack((np.ones(len(x)), x[:, selected], nuisance))
     penalty = np.r_[0.0, 1 / variances[selected], np.ones(nuisance.shape[1])]
     beta, hessian, errors = logistic(z, win, z0, penalty, weight=w, need_hessian=need_hessian)
     weights = np.zeros(x.shape[1])
-    k = selected.sum()
     weights[selected] = beta[1 : 1 + k]
     return TransferFit(
         weights,
