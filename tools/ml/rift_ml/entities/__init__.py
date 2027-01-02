@@ -319,17 +319,21 @@ class Backbone(nn.Module):
         item_emb = self.encode("items")
         if torch.onnx.is_in_onnx_export():
             items = torch.bmm(item_emb[patch], query.unsqueeze(-1)).squeeze(-1)
+        elif item_emb.shape[0] == 1:
+            items = query @ item_emb[0].T
         else:
             p_cnt, i_cnt, d_dim = item_emb.shape
             all_scores = (query @ item_emb.reshape(p_cnt * i_cnt, d_dim).T).view(
                 patch.shape[0], p_cnt, i_cnt
             )
             items = all_scores[torch.arange(patch.shape[0], device=patch.device), patch]
-        items = items.masked_fill(~self.available[patch], -1e9)
+        neg_inf = -1e4 if items.dtype == torch.float16 else -1e9
+        items = items.masked_fill(~self.available[patch], neg_inf)
         choices = []
         for head in self.options.values():
             scores = query @ head.weight.T
-            choices.append(torch.cat([torch.full_like(scores[:, :1], -1e9), scores[:, 1:]], 1))
+            c_neg = -1e4 if scores.dtype == torch.float16 else -1e9
+            choices.append(torch.cat([torch.full_like(scores[:, :1], c_neg), scores[:, 1:]], 1))
         return (c, self.profile(c), items, *choices)
 
     @torch.no_grad()
@@ -515,17 +519,32 @@ def _train_on_packed(data, packed, n, epochs=10, seed=0, batch_size=512, device=
     eff_bs = batch_size
     lr = 0.004
     if use_cuda and n >= 200_000 and batch_size <= 1024:
-        eff_bs = 4096
-        lr = 0.008
+        eff_bs = 8192
+        lr = 0.011
     opt = torch.optim.AdamW(model.parameters(), lr=lr, fused=use_cuda)
+    use_bf16 = bool(
+        use_cuda
+        and torch.cuda.get_device_capability()[0] >= 8
+        and torch.cuda.is_bf16_supported()
+    )
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    use_scaler = use_cuda and not use_bf16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
     bs = min(eff_bs, max(128, n))
     for _ in range(epochs):
         perm = torch.randperm(n, device=dev)
         for start in range(0, n, bs):
-            losses = _packed_loss(model, packed, perm[start : start + bs])
             opt.zero_grad(set_to_none=True)
-            sum(losses.values()).backward()
-            opt.step()
+            with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+                losses = _packed_loss(model, packed, perm[start : start + bs])
+                loss = sum(losses.values())
+            if use_scaler:
+                scaler.scale(loss).backward()
+                scaler.step(opt)
+                scaler.update()
+            else:
+                loss.backward()
+                opt.step()
     return model.cpu().eval()
 
 

@@ -908,6 +908,26 @@ class _PackedGames:
                 )
                 return obj
 
+        if gpu:
+            # Split exceeds GPU headroom (e.g. 475k games on a 15 GiB T4). Return a zero-copy
+            # CPU view over the shared mmap so `train_neural` streams contiguous mega-chunks
+            # onto GPU without allocating a 15+ GiB CPU pin_memory copy or casting f32->f16 on CPU.
+            log.info(
+                "split %d games (%d rows, %.2f GiB) exceeds GPU headroom; using zero-copy CPU mmap view",
+                len(idx),
+                total_rows,
+                est_bytes / (1024**3),
+            )
+            part = _PackedGames._from_arrays(
+                sub_lens, self.offsets_np[idx], sub_ys, sub_champ, sub_static,
+                self.items_np, self.player_dyn_np, self.side_dyn_np,
+                self.aux_np if include_targets else None,
+                cont_dtype=self.cont_dtype, device="cpu",
+            )
+            if self.static_cont_np.dtype == np.float16:
+                part.role_votes = self.role_votes[idx]
+            return part
+
         if contiguous:
             r0 = int(self.offsets_np[idx[0]])
             r1 = r0 + total_rows
@@ -1745,14 +1765,21 @@ def train_neural(
     n_train = packed_train.n_games if packed_train is not None else len(train)
     n_fields = _N_FIELDS if packed_train is not None else train[0].x.shape[-1]
     eff_bs = batch_size
-    if gpu and epochs == 1 and batch_size == 32:
-        if n_train >= 45_000:
+    if gpu and batch_size == 32:
+        if n_train >= 120_000:
+            eff_bs = 256
+        elif n_train >= 45_000:
             eff_bs = 128
         elif n_train >= 25_000:
             eff_bs = 64
     model = World(data, n_fields, d, layers).to(device)
     ema = deepcopy(model).requires_grad_(False)
-    base_lr = 0.0008 * min(3.5, max(eff_bs, 1) / 32.0)
+    lr_mult = (
+        min(4.0, (max(eff_bs, 1) / 32.0) ** 0.75)
+        if eff_bs > 128
+        else min(3.5, max(eff_bs, 1) / 32.0)
+    )
+    base_lr = 0.0008 * lr_mult
     opt = torch.optim.AdamW(model.parameters(), lr=base_lr, fused=gpu)
     steps = epochs * ((n_train + eff_bs - 1) // eff_bs)
     lr = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
@@ -1770,6 +1797,10 @@ def train_neural(
     train_fn = packed_model
     if gpu and os.getenv("RIFT_ML_COMPILE", "1") != "0" and hasattr(torch, "compile"):
         try:
+            if not os.getenv("TORCHINDUCTOR_CACHE_DIR"):
+                cache_root = Path(os.getenv("RIFT_ML_MMAP_DIR") or tempfile.gettempdir()) / ".rift_inductor_cache"
+                cache_root.mkdir(parents=True, exist_ok=True)
+                os.environ["TORCHINDUCTOR_CACHE_DIR"] = str(cache_root)
             # Quantize T to multiples of 16 -> only 3-4 static compiled graphs (zero dynamic recompiles).
             train_fn = torch.compile(packed_model)
         except Exception as exc:
@@ -1788,138 +1819,95 @@ def train_neural(
     last = 0
     saved = None
     step = 0
+
+    def _run_step(inputs, y, aux, valid_rows):
+        nonlocal step
+        step += 1
+        opt.zero_grad(set_to_none=True)
+        with torch.autocast(device, dtype=dtype, enabled=gpu):
+            z = train_fn(*inputs).float()
+        vf = valid_rows.float()
+        loss = (
+            F.binary_cross_entropy_with_logits(z[..., 0], y, reduction="none") * vf
+        ).sum() / vf.sum().clamp_min(1.0)
+        if aux_weight and aux is not None:
+            aux_clean = torch.nan_to_num(aux, nan=0.0)
+            aux_mask = (torch.isfinite(aux) & valid_rows.unsqueeze(-1)).float()
+            aux_err = F.smooth_l1_loss(
+                z[..., 1 : 1 + len(AUX)], aux_clean, reduction="none"
+            )
+            per_head = (aux_err * aux_mask).sum(dim=(0, 1)) / aux_mask.sum(dim=(0, 1)).clamp_min(1.0)
+            loss = loss + aux_weight * per_head.sum()
+        if use_scaler:
+            scaler.scale(loss).backward()
+            scaler.step(opt)
+            scaler.update()
+        else:
+            loss.backward()
+            opt.step()
+        lr.step()
+        if step <= 16 or step % ema_stride == 0:
+            with torch.no_grad():
+                alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
+                torch._foreach_lerp_(ema_params, model_params, alpha)
+
+    def _mega_chunk_slices():
+        """Partition `0..n_train` into contiguous mega-chunks that each fit comfortably in VRAM."""
+        bytes_per_row = 10 * 6 * 2 + 10 * _N_PLAYER_DYN * 2 + 2 * _N_SIDE_DYN * 2 + len(AUX) * 2
+        free_vram, _ = torch.cuda.mem_get_info()
+        row_budget = max(200_000, min(2_500_000, int(0.30 * free_vram) // max(1, bytes_per_row)))
+        chunks = []
+        lo = 0
+        while lo < n_train:
+            acc = 0
+            hi = lo
+            while hi < n_train and (hi == lo or acc + int(packed_train.lengths_np[hi]) <= row_budget):
+                acc += int(packed_train.lengths_np[hi])
+                hi += 1
+            chunks.append(np.arange(lo, hi, dtype=np.int64))
+            lo = hi
+        return chunks
+
+    use_mega_chunks = gpu and (not packed_train.on_gpu) and packed_train.items_np is not None
     try:
         for epoch in range(epochs):
             ep_t0 = time.monotonic()
             model.train()
-            batches = _length_bucket_batches(packed_train.lengths_np, eff_bs, rng)
-            batch_sizes = [len(b) for b in batches]
-            batch_max_ts = [int(packed_train.lengths_np[b].max()) for b in batches]
-            flat_order = np.concatenate(batches)
-            order_t = torch.from_numpy(flat_order).to(packed_train.device)
-            use_prefetch = gpu and (not packed_train.on_gpu) and len(batch_sizes) >= 4
-            if use_prefetch:
-                q = queue.Queue(maxsize=2)
-                stop_ev = threading.Event()
-                err_box = [None]
-
-                def _prefetch_worker():
+            if use_mega_chunks:
+                chunks = _mega_chunk_slices()
+                for ci in rng.permutation(len(chunks)):
+                    gpu_chunk = packed_train.slice(chunks[int(ci)], device, include_targets=True)
                     try:
-                        cur = 0
-                        for bsz_i, max_t_i in zip(batch_sizes, batch_max_ts, strict=True):
-                            if stop_ev.is_set():
-                                break
-                            item = packed_train.gather_packed(
+                        c_batches = _length_bucket_batches(gpu_chunk.lengths_np, eff_bs, rng)
+                        c_sizes = [len(b) for b in c_batches]
+                        c_max_ts = [int(gpu_chunk.lengths_np[b].max()) for b in c_batches]
+                        c_order_t = torch.from_numpy(np.concatenate(c_batches)).to(gpu_chunk.device)
+                        cursor = 0
+                        for bsz, max_t in zip(c_sizes, c_max_ts, strict=True):
+                            if check is not None:
+                                check()
+                            inputs, y, aux, valid_rows, _ = gpu_chunk.gather_packed(
                                 None,
                                 device,
                                 pad_multiple=pad_mult,
-                                gen=None,
-                                idx_gpu=order_t[cur : cur + bsz_i],
-                                max_t=max_t_i,
+                                gen=gen,
+                                idx_gpu=c_order_t[cursor : cursor + bsz],
+                                max_t=max_t,
                             )
-                            cur += bsz_i
-                            q.put(item)
-                    except BaseException as exc:
-                        err_box[0] = exc
+                            cursor += bsz
+                            _run_step(inputs, y, aux, valid_rows)
                     finally:
-                        q.put(None)
-
-                worker = threading.Thread(target=_prefetch_worker, daemon=True)
-                worker.start()
-                try:
-                    while True:
-                        item = q.get()
-                        if item is None:
-                            if err_box[0] is not None:
-                                raise err_box[0]
-                            break
-                        if check is not None:
-                            check()
-                        step += 1
-                        (c, sc, it, pd, sd), y, aux, valid_rows, _ = item
-                        # Apply stochastic augmentation on main CUDA stream for exact determinism.
-                        bsz = int(c.shape[0])
-                        sc = sc.clone()
-                        sd = sd.clone()
-                        mode = torch.randint(0, 4, (bsz,), device=device, generator=gen)
-                        side_pick = torch.randint(0, 2, (bsz, 1), device=device, generator=gen)
-                        sides_idx = packed_train._sides_idx.get(device)
-                        if sides_idx is None:
-                            sides_idx = (torch.arange(10, device=device) // 5).unsqueeze(0)
-                            packed_train._sides_idx[device] = sides_idx
-                        known = torch.ones((bsz, 10), dtype=torch.bool, device=device)
-                        known = torch.where((mode == 0).unsqueeze(1), False, known)
-                        known = torch.where((mode == 1).unsqueeze(1), sides_idx == side_pick, known)
-                        rand_mask = torch.rand((bsz, 10), device=device, generator=gen) < 0.5
-                        known = torch.where((mode == 2).unsqueeze(1), rand_mask, known)
-                        sc[..., _N_ROLES:] *= known.unsqueeze(-1)
-                        blue_all = known[:, :5].all(dim=1, keepdim=True).expand(bsz, 5)
-                        red_all = known[:, 5:].all(dim=1, keepdim=True).expand(bsz, 5)
-                        role_keep = torch.cat((blue_all, red_all), dim=1).unsqueeze(-1)
-                        sc[..., :_N_ROLES] *= role_keep
-                        sc[..., _SC_OFF_ROLE : _SC_OFF_ROLE + 1] *= role_keep
-                        keep_struct = (
-                            torch.rand((bsz, 1, 1, 1), device=device, generator=gen) >= SOURCE_DROPOUT
-                        ).to(sd.dtype)
-                        keep_form = (
-                            torch.rand((bsz, 1, 1), device=device, generator=gen) >= SOURCE_DROPOUT
-                        ).to(sc.dtype)
-                        sd[..., _SD_STRUCT_SLICE] *= keep_struct
-                        sd[..., _SD_NEXUS_OWN : _SD_NEXUS_OWN + 1] *= keep_struct
-                        sd[..., _SD_NEXUS_ENEMY : _SD_NEXUS_ENEMY + 1] *= keep_struct
-                        sc[..., _SC_FORM_SLICE] *= keep_form
-                        flip = torch.rand((bsz,), device=device, generator=gen) < 0.5
-                        c = torch.where(flip[:, None], torch.roll(c, 5, dims=-1), c)
-                        sc = torch.where(flip[:, None, None], torch.roll(sc, 5, dims=-2), sc)
-                        it = torch.where(flip[:, None, None, None], torch.roll(it, 5, dims=-2), it)
-                        pd = torch.where(flip[:, None, None, None], torch.roll(pd, 5, dims=-2), pd)
-                        sd = torch.where(flip[:, None, None, None], torch.flip(sd, dims=(-2,)), sd)
-                        y = torch.where(flip[:, None], 1.0 - y, y)
-                        if aux is not None:
-                            aux = aux.clone()
-                            aux[..., 0] = torch.where(flip[:, None], -aux[..., 0], aux[..., 0])
-                        inputs = (c, sc, it, pd, sd)
-                        opt.zero_grad(set_to_none=True)
-                        with torch.autocast(device, dtype=dtype, enabled=gpu):
-                            z = train_fn(*inputs).float()
-                        vf = valid_rows.float()
-                        loss = (
-                            F.binary_cross_entropy_with_logits(z[..., 0], y, reduction="none") * vf
-                        ).sum() / vf.sum().clamp_min(1.0)
-                        if aux_weight and aux is not None:
-                            aux_clean = torch.nan_to_num(aux, nan=0.0)
-                            aux_mask = (torch.isfinite(aux) & valid_rows.unsqueeze(-1)).float()
-                            aux_err = F.smooth_l1_loss(
-                                z[..., 1 : 1 + len(AUX)], aux_clean, reduction="none"
-                            )
-                            per_head = (aux_err * aux_mask).sum(dim=(0, 1)) / aux_mask.sum(dim=(0, 1)).clamp_min(1.0)
-                            loss = loss + aux_weight * per_head.sum()
-                        if use_scaler:
-                            scaler.scale(loss).backward()
-                            scaler.step(opt)
-                            scaler.update()
-                        else:
-                            loss.backward()
-                            opt.step()
-                        lr.step()
-                        if step <= 16 or step % ema_stride == 0:
-                            with torch.no_grad():
-                                alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
-                                torch._foreach_lerp_(ema_params, model_params, alpha)
-                finally:
-                    stop_ev.set()
-                    while not q.empty():
-                        try:
-                            q.get_nowait()
-                        except queue.Empty:
-                            break
-                    worker.join(timeout=5.0)
+                        del gpu_chunk
             else:
+                batches = _length_bucket_batches(packed_train.lengths_np, eff_bs, rng)
+                batch_sizes = [len(b) for b in batches]
+                batch_max_ts = [int(packed_train.lengths_np[b].max()) for b in batches]
+                flat_order = np.concatenate(batches)
+                order_t = torch.from_numpy(flat_order).to(packed_train.device)
                 cursor = 0
                 for bsz, max_t in zip(batch_sizes, batch_max_ts, strict=True):
                     if check is not None:
                         check()
-                    step += 1
                     inputs, y, aux, valid_rows, _ = packed_train.gather_packed(
                         None,
                         device,
@@ -1929,33 +1917,7 @@ def train_neural(
                         max_t=max_t,
                     )
                     cursor += bsz
-                    opt.zero_grad(set_to_none=True)
-                    with torch.autocast(device, dtype=dtype, enabled=gpu):
-                        z = train_fn(*inputs).float()
-                    vf = valid_rows.float()
-                    loss = (
-                        F.binary_cross_entropy_with_logits(z[..., 0], y, reduction="none") * vf
-                    ).sum() / vf.sum().clamp_min(1.0)
-                    if aux_weight and aux is not None:
-                        aux_clean = torch.nan_to_num(aux, nan=0.0)
-                        aux_mask = (torch.isfinite(aux) & valid_rows.unsqueeze(-1)).float()
-                        aux_err = F.smooth_l1_loss(
-                            z[..., 1 : 1 + len(AUX)], aux_clean, reduction="none"
-                        )
-                        per_head = (aux_err * aux_mask).sum(dim=(0, 1)) / aux_mask.sum(dim=(0, 1)).clamp_min(1.0)
-                        loss = loss + aux_weight * per_head.sum()
-                    if use_scaler:
-                        scaler.scale(loss).backward()
-                        scaler.step(opt)
-                        scaler.update()
-                    else:
-                        loss.backward()
-                        opt.step()
-                    lr.step()
-                    if step <= 16 or step % ema_stride == 0:
-                        with torch.no_grad():
-                            alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
-                            torch._foreach_lerp_(ema_params, model_params, alpha)
+                    _run_step(inputs, y, aux, valid_rows)
             if epochs == 1:
                 if not all(torch.isfinite(p).all() for p in ema.parameters()):
                     raise ValueError("Non-finite validation loss")
@@ -2391,8 +2353,10 @@ def fit(
                 packed_all.warm(cal_idx, held_out)
                 if overlap:
                     with _Beside(tree_side) as side:
-                        # Building rows and the training loop would fight over the interpreter lock.
-                        side.wait_ready()
+                        # When packed_train is already on GPU, neural training needs almost no CPU
+                        # and can start immediately while CPU builds tree_sets in parallel.
+                        if not (packed_train is not None and packed_train.on_gpu):
+                            side.wait_ready()
                         neural, neural_z = neural_side(side.check)
                         booster, *took = side.result()
                 else:

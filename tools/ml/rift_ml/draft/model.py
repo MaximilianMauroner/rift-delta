@@ -21,6 +21,7 @@ logit exactly.
 """
 
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -490,18 +491,35 @@ def fit(
         raise ValueError("Unknown champion")
     dev = device or ("cuda" if torch.cuda.is_available() and len(train) >= 5_000 else "cpu")
 
-    scores = {"mainEffects": log_loss(y[test], reference(x, y, train, cal)[test])}
+    from concurrent.futures import ThreadPoolExecutor
 
     design = main_design(x, n)
-    best = None
-    for c in main_grid:
+    design_train = design[train]
+    y_train = y[train]
+    y_cal = y[cal]
+
+    def _fit_main(c):
         coef = LogisticRegression(fit_intercept=False, C=c, max_iter=5000, tol=1e-8)
-        coef = coef.fit(design[train], y[train]).coef_[0]
-        m = design @ coef
-        s = calibration(m[cal], y[cal])
-        cal_loss = log_loss(y[cal], expit(s * m[cal]))
-        if best is None or cal_loss < best[0]:
-            best = (cal_loss, c, coef, m, s)
+        coef = coef.fit(design_train, y_train).coef_[0]
+        m_vec = design @ coef
+        s_val = calibration(m_vec[cal], y_cal)
+        cal_loss = log_loss(y_cal, expit(s_val * m_vec[cal]))
+        return cal_loss, c, coef, m_vec, s_val
+
+    n_grid_workers = min(len(main_grid) + 1, max(1, os.cpu_count() or 1)) if len(train) >= 2_000 else 1
+    if n_grid_workers > 1:
+        with ThreadPoolExecutor(max_workers=n_grid_workers) as pool:
+            ref_fut = pool.submit(reference, x, y, train, cal)
+            grid_futs = [pool.submit(_fit_main, c) for c in main_grid]
+            scores = {"mainEffects": log_loss(y[test], ref_fut.result()[test])}
+            candidates = [f.result() for f in grid_futs]
+    else:
+        scores = {"mainEffects": log_loss(y[test], reference(x, y, train, cal)[test])}
+        candidates = [_fit_main(c) for c in main_grid]
+    best = None
+    for cand in candidates:
+        if best is None or cand[0] < best[0]:
+            best = cand
     main_cal, main_c, coef, m, s = best
     table = coef.reshape(n, 5)
     # Per-role centring cancels on full boards and makes an unrevealed slot an average pick.

@@ -11,6 +11,7 @@ from . import entities
 from .contracts.manifest import holdout_receipt, verify_manifest
 from .contracts.metrics import ece, log_loss
 from .draft.model import splits as draft_splits
+from .world_model import games_io
 from .world_model.features import assign_roles, read_games, role_prior_champions
 from .world_model.products import oof_predict
 from .world_model.train import _PackedGames, fit, split, split_indices
@@ -120,7 +121,15 @@ def train_world(lake, ddragon, root, work, *, device=None):
     torch.set_num_threads(int(os.getenv("RIFT_ML_THREADS") or 2))
     rows = entities.collect_examples(lake)
     catalog = entities.catalog(ddragon, rows.patches())
-    games = read_games(lake, catalog)
+    n_matches = pq.ParquetFile(lake / "matches.parquet").metadata.num_rows
+    packed = None
+    if n_matches >= 2_000 and os.getenv("RIFT_ML_MMAP_DIR") and games_io.supports_packed():
+        encoded = work / "encoded"
+        games_io.materialize_games(lake, catalog, encoded, packed=True)
+        games, lengths, offsets, _ = games_io.load_packed_index(encoded)
+        packed = _PackedGames.from_packed_dir(encoded, games, lengths, offsets, device="cpu")
+    else:
+        games = read_games(lake, catalog)
     base, _ = split(games, 0.6)
     cutoff = max(g.match["end_ms"] for g in base)
     # C4 splits all matches, even those without a timeline. C1 uses final
@@ -136,8 +145,7 @@ def train_world(lake, ddragon, root, work, *, device=None):
     print("C1 exported", flush=True)
     # The five folds already need this store for large corpora. Pack once,
     # before the first fit, when the caller supplied a scratch directory.
-    packed = None
-    if len(games) >= 2_000 and os.getenv("RIFT_ML_MMAP_DIR"):
+    if packed is None and len(games) >= 2_000 and os.getenv("RIFT_ML_MMAP_DIR"):
         packed = _PackedGames(games, "cpu", include_targets=True)
     world = fit_primary(games, c1, root, packed=packed, device=device or "cpu")
     print("C2", world, flush=True)
@@ -146,6 +154,8 @@ def train_world(lake, ddragon, root, work, *, device=None):
         lake, ddragon, work, c1_epochs=1, prepared=(rows, catalog, games),
         packed_all=packed, **config,
     )
+    if packed is not None:
+        packed.release_gpu()
     del packed
     folds = entities.evaluate_cold_start(early, catalog, epochs=2, device=device)
     affinity = {k: float(np.mean([f["loss"][k] for f in folds])) for k in entities.CHOICES}

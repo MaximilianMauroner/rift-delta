@@ -19,8 +19,12 @@ use rayon::prelude::*;
 use history::{HistoryStream, causal_ranks};
 use soloq::{Catalogs, Parsed, index, load_ranks, parse_one};
 
-/// Matches per row group, as in the Python builder.
+/// Matches per row group for matches/history (shared with incremental review refresh).
 pub const BATCH: usize = 128;
+
+/// Matches accumulated per frames/events row group in full lake builds (8x fewer ZSTD flushes
+/// and 8x fewer row groups for downstream readers).
+const TIMELINE_FLUSH_BATCHES: usize = 8;
 
 /// Row counts in `SCHEMAS` order: matches, frames, events, history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -74,8 +78,8 @@ pub fn build(
     let mut counts = Counts::default();
     let total = paths.len();
     std::thread::scope(|scope| -> Result<()> {
-        // Parse one batch ahead of the sequential history and writer stage.
-        let (tx, rx) = sync_channel::<Vec<Result<Parsed>>>(1);
+        // Parse two batches ahead of the sequential history and writer stage.
+        let (tx, rx) = sync_channel::<Vec<Result<Parsed>>>(2);
         let (pool, paths, catalogs) = (&pool, &paths, &catalogs);
         scope.spawn(move || {
             for chunk in paths.chunks(BATCH) {
@@ -87,11 +91,63 @@ pub fn build(
             }
         });
         let mut n = 0;
+        let mut batch_idx = 0usize;
+        let mut pending_frames = Vec::new();
+        let mut pending_events = Vec::new();
+        let flush_timelines = |writers: &mut [parquet::arrow::ArrowWriter<std::fs::File>; 4],
+                               frames: &mut Vec<_>,
+                               events: &mut Vec<_>|
+         -> Result<()> {
+            if frames.is_empty() && events.is_empty() {
+                return Ok(());
+            }
+            let (f, e) = pool.install(|| {
+                rayon::join(
+                    || {
+                        (!frames.is_empty())
+                            .then(|| out::frames_batch(frames))
+                            .transpose()
+                    },
+                    || {
+                        (!events.is_empty())
+                            .then(|| out::events_batch(events))
+                            .transpose()
+                    },
+                )
+            });
+            let (f, e) = (f?, e?);
+            let (_, tl_writers) = writers.split_at_mut(1);
+            let (fw, rest) = tl_writers.split_at_mut(1);
+            let (ew, _) = rest.split_at_mut(1);
+            let (fr, er) = pool.install(|| {
+                rayon::join(
+                    || -> Result<()> {
+                        if let Some(b) = f {
+                            fw[0].write(&b)?;
+                            fw[0].flush()?;
+                        }
+                        Ok(())
+                    },
+                    || -> Result<()> {
+                        if let Some(b) = e {
+                            ew[0].write(&b)?;
+                            ew[0].flush()?;
+                        }
+                        Ok(())
+                    },
+                )
+            });
+            fr?;
+            er?;
+            frames.clear();
+            events.clear();
+            Ok(())
+        };
         for batch in rx {
             let mut matches = Vec::with_capacity(BATCH);
-            let mut frames = Vec::new();
-            let mut events = Vec::new();
             let mut hist = Vec::with_capacity(BATCH * 10);
+            let mut batch_frames = 0usize;
+            let mut batch_events = 0usize;
             for parsed in batch {
                 let Parsed {
                     row,
@@ -123,55 +179,50 @@ pub fn build(
                     &observations,
                 )?;
                 hist.extend(rows.into_iter().map(|r| (mid.clone(), r)));
-                frames.extend(f.into_iter().map(|r| (mid.clone(), r)));
-                events.extend(e.into_iter().map(|r| (mid.clone(), r)));
+                batch_frames += f.len();
+                batch_events += e.len();
+                pending_frames.extend(f.into_iter().map(|r| (mid.clone(), r)));
+                pending_events.extend(e.into_iter().map(|r| (mid.clone(), r)));
                 matches.push(row);
             }
-            let (m, (f, (e, h))) = pool.install(|| {
+            let (m, h) = pool.install(|| {
                 rayon::join(
                     || out::matches_batch(&matches),
-                    || {
-                        rayon::join(
-                            || {
-                                (!frames.is_empty())
-                                    .then(|| out::frames_batch(&frames))
-                                    .transpose()
-                            },
-                            || {
-                                rayon::join(
-                                    || {
-                                        (!events.is_empty())
-                                            .then(|| out::events_batch(&events))
-                                            .transpose()
-                                    },
-                                    || out::history_batch(&hist),
-                                )
-                            },
-                        )
+                    || out::history_batch(&hist),
+                )
+            });
+            let (m, h) = (m?, h?);
+            let (mw, rest) = writers.split_at_mut(1);
+            let (_, hw) = rest.split_at_mut(2);
+            let (mr, hr) = pool.install(|| {
+                rayon::join(
+                    || -> Result<()> {
+                        mw[0].write(&m)?;
+                        mw[0].flush()?;
+                        Ok(())
+                    },
+                    || -> Result<()> {
+                        hw[0].write(&h)?;
+                        hw[0].flush()?;
+                        Ok(())
                     },
                 )
             });
-            let batches = [Some(m?), f?, e?, Some(h?)];
-            pool.install(|| {
-                writers
-                    .par_iter_mut()
-                    .zip(batches)
-                    .try_for_each(|(w, b)| -> Result<()> {
-                        if let Some(b) = b {
-                            w.write(&b)?;
-                            w.flush()?;
-                        }
-                        Ok(())
-                    })
-            })?;
+            mr?;
+            hr?;
+            batch_idx += 1;
+            if batch_idx.is_multiple_of(TIMELINE_FLUSH_BATCHES) {
+                flush_timelines(&mut writers, &mut pending_frames, &mut pending_events)?;
+            }
             counts.matches += matches.len();
-            counts.frames += frames.len();
-            counts.events += events.len();
+            counts.frames += batch_frames;
+            counts.events += batch_events;
             counts.history += hist.len();
             if n % 5120 == 0 || n == total {
                 eprintln!("[soloq] {n}/{total} matches -> {}", counts.to_json());
             }
         }
+        flush_timelines(&mut writers, &mut pending_frames, &mut pending_events)?;
         Ok(())
     })?;
     for w in writers {

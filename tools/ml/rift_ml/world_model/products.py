@@ -84,31 +84,47 @@ def predict_fold(rows, catalog, games, packed_all, fold, past, future, c1_epochs
 
 def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None,
                 *, packed_all=None, **config):
+    from . import games_io
+
+    owns_packed = False
     if prepared is not None:
         rows, catalog, games = prepared
     else:
         rows = entities.collect_examples(lake)
         catalog = entities.catalog(ddragon, rows.patches())
-        games = read_games(lake, catalog)
+        n_matches = pq.ParquetFile(lake / "matches.parquet").metadata.num_rows
+        if packed_all is None and n_matches >= 2_000 and games_io.supports_packed():
+            encoded = directory / "encoded"
+            games_io.materialize_games(lake, catalog, encoded, packed=True)
+            games, lengths, offsets, _ = games_io.load_packed_index(encoded)
+            packed_all = _PackedGames.from_packed_dir(encoded, games, lengths, offsets, device="cpu")
+            owns_packed = True
+        else:
+            games = read_games(lake, catalog)
     starts = [g.match["creation_ms"] for g in games]
     ends = [g.match["end_ms"] for g in games]
     if packed_all is None and len(games) >= 2_000:
         packed_all = _PackedGames(
             games, "cpu", include_targets=True, compact_fp16=config.get("device") == "cuda"
         )
+        owns_packed = True
     path = directory / "oof_c2.parquet"
     directory.mkdir(exist_ok=True, parents=True)
-    with pq.ParquetWriter(path, OOF_SCHEMA) as writer:
-        for fold, (past, future) in enumerate(purged_splits(starts, ends, n_splits)):
-            writer.write_table(predict_fold(
-                rows, catalog, games, packed_all, fold, past, future, c1_epochs, **config
-            ))
-            logging.getLogger(__name__).info(
-                "oof fold %d/%d done: train=%d future=%d", fold + 1, n_splits, len(past), len(future)
-            )
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+    try:
+        with pq.ParquetWriter(path, OOF_SCHEMA) as writer:
+            for fold, (past, future) in enumerate(purged_splits(starts, ends, n_splits)):
+                writer.write_table(predict_fold(
+                    rows, catalog, games, packed_all, fold, past, future, c1_epochs, **config
+                ))
+                logging.getLogger(__name__).info(
+                    "oof fold %d/%d done: train=%d future=%d", fold + 1, n_splits, len(past), len(future)
+                )
+                gc.collect()
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+    finally:
+        if owns_packed and packed_all is not None:
+            packed_all.release_gpu()
     return path
 
 

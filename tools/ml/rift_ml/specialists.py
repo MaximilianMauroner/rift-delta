@@ -80,9 +80,12 @@ def _load_legendary_slot1_arrays(decisions_parquet, lake):
     if position.null_count:
         raise ValueError("Decisions name matches that are not in the lake")
     # Shards group rows by role. Put them back in extraction order, see `_in_order`.
-    order = np.lexsort((
-        np.array(tbl["role"].to_pylist()), tbl["ts"].to_numpy(), position.to_numpy()
-    ))
+    role_dict = tbl["role"].combine_chunks().dictionary_encode()
+    dict_order = np.argsort(role_dict.dictionary.to_pylist())
+    role_rank = np.empty(len(dict_order), dtype=np.int64)
+    role_rank[dict_order] = np.arange(len(dict_order), dtype=np.int64)
+    role_codes = role_rank[role_dict.indices.to_numpy(zero_copy_only=False)]
+    order = np.lexsort((role_codes, tbl["ts"].to_numpy(), position.to_numpy()))
     tbl = tbl.take(pa.array(order))
     action_col = tbl["action"].combine_chunks()
     # Every legendary action is a 1-element list; extract int64 directly.
@@ -271,8 +274,14 @@ def train(lake, ddragon, root, work):
     else:
         report = {"c3": choices(lake, ddragon, root, oof)}
     matches = pq.read_table(lake / "matches.parquet", columns=SPECIALIST_COLUMNS)
-    report["c4"] = draft_model(matches, ddragon, root, data)
-    report["c5"] = ratings(lake, ddragon, root, oof, matches, data)
+    # C4 (draft) and C5 (ratings) read immutable inputs and write disjoint model directories.
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_c4 = pool.submit(draft_model, matches, ddragon, root, data)
+        f_c5 = pool.submit(ratings, lake, ddragon, root, oof, matches, data)
+        report["c4"] = f_c4.result()
+        report["c5"] = f_c5.result()
     return report
 
 

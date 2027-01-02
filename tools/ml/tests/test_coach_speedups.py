@@ -1034,3 +1034,46 @@ def test_scoring_from_gpu_rows_is_bit_identical():
     ref = packed.neural_neutral_packed(idx, model, device="cuda")
     assert packed._ensure_gpu_mirror() is not None
     np.testing.assert_array_equal(packed.neural_neutral_packed(idx, model, device="cuda"), ref)
+
+
+def test_c1_backbone_single_patch_matches_bmm():
+    """Single-patch fast path in Backbone.forward must match torch.bmm."""
+    rng = np.random.default_rng(13)
+    data = {
+        "patches": np.array(["16.24"]),
+        "champions_ids": np.array([0, 1, 2, 3]),
+        "champions_raw": rng.normal(size=(1, 4, 10)).astype(np.float32),
+        "items_ids": np.array([0, 100, 101, 102, 103]),
+        "items_raw": rng.normal(size=(1, 5, 8)).astype(np.float32),
+        "runes_ids": np.array([0, 1, 2]),
+        "shards_ids": np.array([0, 1, 2]),
+        "spells_ids": np.array([0, 1, 2]),
+    }
+    data["items_raw"][:, 0, :] = 0.0
+    model = Backbone(data, d=16).eval()
+    patch = torch.zeros(5, dtype=torch.long)
+    champ = torch.tensor([1, 2, 3, 1, 2], dtype=torch.long)
+    role = torch.tensor([0, 1, 2, 3, 4], dtype=torch.long)
+    with torch.no_grad():
+        c, _, items_fast, *_ = model(patch, champ, role)
+        query = c + model.role(role) + model.patch(patch)
+        items_ref = torch.bmm(model.encode("items")[patch], query.unsqueeze(-1)).squeeze(-1)
+        items_ref = items_ref.masked_fill(~model.available[patch], -1e9)
+    torch.testing.assert_close(items_fast, items_ref, rtol=1e-6, atol=1e-6)
+
+
+def test_packed_slice_oversized_returns_zero_copy_cpu_view(monkeypatch):
+    """When a split exceeds GPU VRAM headroom, slice() must return a zero-copy CPU view."""
+    games, _ = _world_corpus(8)
+    packed = _PackedGames(games, "cpu", include_targets=True)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda: (1024, 1024))
+    sub = packed.slice([1, 3, 5], device="cuda", include_targets=True)
+    assert sub.device == "cpu"
+    assert not sub.on_gpu
+    assert sub.items_np is packed.items_np
+    assert sub.player_dyn_np is packed.player_dyn_np
+    assert sub.side_dyn_np is packed.side_dyn_np
+    np.testing.assert_array_equal(sub.offsets_np, packed.offsets_np[[1, 3, 5]])
+    for k, gi in enumerate((1, 3, 5)):
+        np.testing.assert_array_equal(sub.reconstruct_game_x(k), packed.reconstruct_game_x(gi))

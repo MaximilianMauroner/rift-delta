@@ -72,14 +72,21 @@ pub struct ItemInfo {
     pub stacks: i64,
 }
 
-pub type Catalog = HashMap<String, ItemInfo>;
+pub type Catalog = HashMap<Option<i64>, ItemInfo>;
 
 pub fn parse_catalog(data: &Obj) -> Result<Catalog> {
     let mut out = Catalog::new();
     for (k, desc) in data.iter() {
+        let key_id = if k == "None" {
+            None
+        } else if let Ok(id) = k.parse::<i64>() {
+            Some(id)
+        } else {
+            continue;
+        };
         let Some(desc) = desc.as_object() else {
             out.insert(
-                k.to_owned(),
+                key_id,
                 ItemInfo {
                     stacks: 1,
                     ..Default::default()
@@ -100,19 +107,12 @@ pub fn parse_catalog(data: &Obj) -> Result<Catalog> {
                 Some(v) => v.as_i64().ok_or_else(|| anyhow!("item {k}: bad stacks"))?,
             },
         };
-        out.insert(k.to_owned(), info);
+        out.insert(key_id, info);
     }
     Ok(out)
 }
 
 pub type Item = Option<i64>;
-
-fn item_key(item: Item) -> String {
-    match item {
-        Some(i) => i.to_string(),
-        None => "None".to_owned(),
-    }
-}
 
 fn remove_first(items: &mut Vec<Item>, x: Item) -> bool {
     match items.iter().position(|i| *i == x) {
@@ -145,7 +145,7 @@ impl<'c> Inventory<'c> {
     }
 
     fn info(&self, item: Item) -> Option<&'c ItemInfo> {
-        self.catalog.get(&item_key(item))
+        self.catalog.get(&item)
     }
 
     pub fn apply(&mut self, e: &Obj, t: i64, kind: &str) -> Result<Option<i64>> {
