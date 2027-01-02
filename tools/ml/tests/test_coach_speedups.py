@@ -1077,3 +1077,49 @@ def test_packed_slice_oversized_returns_zero_copy_cpu_view(monkeypatch):
     np.testing.assert_array_equal(sub.offsets_np, packed.offsets_np[[1, 3, 5]])
     for k, gi in enumerate((1, 3, 5)):
         np.testing.assert_array_equal(sub.reconstruct_game_x(k), packed.reconstruct_game_x(gi))
+
+
+def test_fit_transfer_gram_cache_prefix_and_zero_selection_parity():
+    """Prefix gram_cache reuse (114 -> 42 -> 6) and zero-selection short-circuit must match uncached fits."""
+    from scipy.special import expit
+    from rift_ml.choices.estimator import logistic
+    from rift_ml.choices.transfer import ActionFeatures, fit_transfer
+
+    rng = np.random.default_rng(71)
+    n = 600
+    c = rng.normal(size=(n, 6))
+    a = rng.normal(size=(n, 6))
+    ctx = rng.normal(size=(n, 12))
+    ctrl = rng.normal(size=(n, 5))
+    z0 = rng.normal(scale=0.2, size=n)
+    y = (rng.random(n) < expit(z0 + 0.15 * a[:, 0])).astype(float)
+    w = rng.uniform(0.5, 1.5, size=n)
+    cells = rng.integers(0, 25, size=n, dtype=np.int64)
+
+    n_mean, n_sd = ctrl.mean(0), np.maximum(ctrl.std(0), 1e-8)
+    nuis = (ctrl - n_mean) / n_sd
+    des0 = np.column_stack((np.ones(n), nuis))
+    b0 = logistic(des0, y, z0, weight=w, need_hessian=False)[0]
+    nuis_cache_4 = (n_mean, n_sd, nuis, z0 + des0 @ b0)
+    nuis_cache_5 = (*nuis_cache_4, b0)
+
+    af_full = ActionFeatures(c, a, ctx)
+    af_kit = ActionFeatures(c, a, np.zeros((n, 0)))
+
+    # Uncached reference
+    ref_full = fit_transfer(af_full, y, z0, cells, ctrl, w, (6, 42, 114), need_hessian=False, nuisance_cache=nuis_cache_4)
+    ref_kit = fit_transfer(af_kit, y, z0, cells, ctrl, w, (6, 42), need_hessian=False, nuisance_cache=nuis_cache_4)
+    ref_opt = fit_transfer(a, y, z0, cells, ctrl, w, (), need_hessian=False, nuisance_cache=nuis_cache_4)
+
+    # Cached prefix reuse + zero-selection short-circuit
+    gcache = {}
+    got_full = fit_transfer(af_full, y, z0, cells, ctrl, w, (6, 42, 114), need_hessian=False, nuisance_cache=nuis_cache_5, gram_cache=gcache)
+    got_kit = fit_transfer(af_kit, y, z0, cells, ctrl, w, (6, 42), need_hessian=False, nuisance_cache=nuis_cache_5, gram_cache=gcache)
+    got_opt = fit_transfer(a, y, z0, cells, ctrl, w, (), need_hessian=False, nuisance_cache=nuis_cache_5, gram_cache=gcache)
+
+    for ref, got in ((ref_full, got_full), (ref_kit, got_kit), (ref_opt, got_opt)):
+        np.testing.assert_allclose(got.weights, ref.weights, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(got.block_tau, ref.block_tau, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(got.tau, ref.tau, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(got.intercept, ref.intercept, rtol=1e-10, atol=1e-10)
+        np.testing.assert_allclose(got.nuisance_beta, ref.nuisance_beta, rtol=1e-10, atol=1e-10)

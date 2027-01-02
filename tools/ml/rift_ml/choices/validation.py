@@ -759,7 +759,7 @@ def transfer_gates_packed(
                 continue
             (
                 weight, ref_idx, c, a, observed_ctx, controls, y, z0, cells_code,
-                nuisance_cache, tc, ta, t_observed_ctx, tcontrols, ty, tz0,
+                nuisance_cache, gram_cache, tc, ta, t_observed_ctx, tcontrols, ty, tz0,
                 l_zero, l_option,
             ) = cached
             ctx = observed_ctx if context else np.zeros((len(train_sub), 0))
@@ -776,6 +776,7 @@ def transfer_gates_packed(
                     splits,
                     need_hessian=False,
                     nuisance_cache=nuisance_cache,
+                    gram_cache=gram_cache,
                 )
             except (ValueError, np.linalg.LinAlgError):
                 continue
@@ -794,6 +795,7 @@ def transfer_gates_packed(
             n_mean, n_sd = controls.mean(0), np.maximum(controls.std(0), 1e-8)
             nuisance = (controls - n_mean) / n_sd
             design0 = np.column_stack((np.ones(len(train_sub)), nuisance))
+            gram_cache = {}
             try:
                 use_gpu = False
                 if os.getenv("RIFT_ML_C3_GPU", "1") != "0" and len(design0) >= 4096:
@@ -810,7 +812,26 @@ def transfer_gates_packed(
                         beta0 = logistic(design0, y, z0, weight=weight, need_hessian=False)[0]
                 else:
                     beta0 = logistic(design0, y, z0, weight=weight, need_hessian=False)[0]
-                nuisance_cache = (n_mean, n_sd, nuisance, z0 + design0 @ beta0)
+                nuisance_cache = (n_mean, n_sd, nuisance, z0 + design0 @ beta0, beta0)
+                # Fit full first so `gram_cache` populates all blocks (6, 42, 114); then `option`
+                # ([:6]) and any `context=False` fallback ([:42]) reuse the exact Gram & cell sums.
+                full_err = None
+                try:
+                    full = fit_transfer(
+                        ActionFeatures(c, a, ctx - mean),
+                        y,
+                        z0,
+                        cells_code,
+                        controls,
+                        weight,
+                        splits,
+                        need_hessian=False,
+                        nuisance_cache=nuisance_cache,
+                        gram_cache=gram_cache,
+                    )
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    full_err = exc
+                    full = None
                 option = fit_transfer(
                     a,
                     y,
@@ -821,6 +842,7 @@ def transfer_gates_packed(
                     (),
                     need_hessian=False,
                     nuisance_cache=nuisance_cache,
+                    gram_cache=gram_cache,
                 )
             except (ValueError, np.linalg.LinAlgError):
                 if shared_cache is not None:
@@ -836,22 +858,10 @@ def transfer_gates_packed(
             if shared_cache is not None:
                 shared_cache[fold_idx] = (
                     weight, ref_idx, c, a, observed_ctx, controls, y, z0, cells_code,
-                    nuisance_cache, tc, ta, t_observed_ctx, tcontrols, ty, tz0,
+                    nuisance_cache, gram_cache, tc, ta, t_observed_ctx, tcontrols, ty, tz0,
                     l_zero, l_option,
                 )
-            try:
-                full = fit_transfer(
-                    ActionFeatures(c, a, ctx - mean),
-                    y,
-                    z0,
-                    cells_code,
-                    controls,
-                    weight,
-                    splits,
-                    need_hessian=False,
-                    nuisance_cache=nuisance_cache,
-                )
-            except (ValueError, np.linalg.LinAlgError):
+            if full_err is not None:
                 continue
 
         tx = features(tc, ta, tctx - mean)
