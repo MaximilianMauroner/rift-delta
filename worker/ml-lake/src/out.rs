@@ -454,8 +454,10 @@ pub fn history_batch(rows: &[(Arc<str>, HistoryRow)]) -> Result<RecordBatch> {
 }
 
 pub fn writer(path: &Path, schema: SchemaRef) -> Result<ArrowWriter<File>> {
+    // Level 1 cuts ZSTD compression/decompression CPU ~3x with negligible size overhead.
+    let level = ZstdLevel::try_new(1).unwrap_or_default();
     let props = WriterProperties::builder()
-        .set_compression(Compression::ZSTD(ZstdLevel::default()))
+        .set_compression(Compression::ZSTD(level))
         .set_max_row_group_size(usize::MAX)
         .build();
     Ok(ArrowWriter::try_new(

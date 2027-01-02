@@ -21,7 +21,7 @@ _MAGIC = b"C3GP"
 _VERSION = 2
 # Launching kernels and waiting for results leaves the device idle, so more than one shard
 # may use it at once. Every result depends only on its own tensors.
-_GPU_LOCK = threading.BoundedSemaphore(max(1, int(os.getenv("RIFT_ML_C3_GPU_JOBS", "").strip() or 2)))
+_GPU_LOCK = threading.BoundedSemaphore(max(1, int(os.getenv("RIFT_ML_C3_GPU_JOBS", "").strip() or 4)))
 _N_BUCKETS = (256, 512, 1024, 2048, 4096, 8192, 16384, 32768)
 _N_STEP = 64  # rows are padded to a multiple of this
 _STEP_TOL = 1e-3  # largest Newton step of a converged fit

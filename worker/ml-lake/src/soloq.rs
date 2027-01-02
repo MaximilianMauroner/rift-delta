@@ -340,9 +340,97 @@ impl<'de> serde::Deserialize<'de> for Skim<'de> {
 pub(crate) type Hit = (String, i64, usize);
 type Chosen = HashMap<String, (i64, PathBuf, Option<usize>)>;
 
-// Collector envelopes put match metadata first. Decode a bounded prefix for
-// indexing, leaving full timeline parsing and CRC validation to parse_one.
-// Older envelopes and unusually large match objects use the general scanner.
+#[derive(serde::Deserialize)]
+struct FastMatch<'a> {
+    #[serde(borrow)]
+    metadata: FastMeta<'a>,
+    #[serde(borrow)]
+    info: FastInfo<'a>,
+}
+
+#[derive(serde::Deserialize)]
+struct FastMeta<'a> {
+    #[serde(rename = "matchId")]
+    match_id: &'a str,
+}
+
+#[derive(serde::Deserialize)]
+struct FastInfo<'a> {
+    #[serde(rename = "gameCreation")]
+    game_creation: i64,
+    #[serde(rename = "gameStartTimestamp", default)]
+    game_start_timestamp: Option<i64>,
+    #[serde(rename = "gameEndTimestamp", default)]
+    game_end_timestamp: Option<i64>,
+    #[serde(rename = "gameDuration")]
+    game_duration: i64,
+    #[serde(rename = "gameVersion")]
+    game_version: &'a str,
+    #[serde(rename = "queueId")]
+    queue_id: i64,
+    #[serde(rename = "mapId")]
+    map_id: i64,
+    #[serde(borrow)]
+    participants: Vec<FastParticipant<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct FastParticipant<'a> {
+    #[serde(rename = "teamId")]
+    team_id: i64,
+    #[serde(rename = "teamPosition")]
+    team_position: &'a str,
+    #[serde(rename = "gameEndedInEarlySurrender", default)]
+    game_ended_in_early_surrender: bool,
+}
+
+fn fast_eligible(mid: &str, info: &FastInfo<'_>) -> bool {
+    let start = info.game_creation;
+    let cutoff = max_creation_ms();
+    if cutoff > 0 && start > cutoff {
+        return false;
+    }
+    if mid.starts_with("EUW1_") {
+        if info.game_version.starts_with("16.24.") {
+            return false;
+        }
+    } else if cutoff > 0 {
+        for t in [start, info.game_start_timestamp.unwrap_or(0)] {
+            if (1797033600000..1797120000000).contains(&t) {
+                return false;
+            }
+        }
+    }
+    if info.queue_id != 420
+        || info.map_id != 11
+        || info.game_end_timestamp.unwrap_or(0) <= start
+        || info.game_duration <= 0
+        || info.participants.len() != 10
+    {
+        return false;
+    }
+    let mut seen = [[false; 5]; 2];
+    for p in &info.participants {
+        if p.game_ended_in_early_surrender {
+            return false;
+        }
+        let team_idx = match p.team_id {
+            100 => 0,
+            200 => 1,
+            _ => continue,
+        };
+        match ROLES.iter().position(|x| *x == p.team_position) {
+            Some(i) => seen[team_idx][i] = true,
+            None => return false,
+        }
+    }
+    seen[0].iter().all(|s| *s) && seen[1].iter().all(|s| *s)
+}
+
+// Collector envelopes put match metadata first. Decode a bounded prefix with a
+// typed zero-allocation deserializer for indexing, leaving full timeline parsing
+// and CRC validation to parse_one. Older envelopes and unusually large match
+// objects fall back to the general scanner.
 fn index_hit(path: &Path) -> Result<Option<(String, i64, Option<usize>)>> {
     const PREFIX: &[u8] = br#"{"schemaVersion":"riot-match-timeline-v1","match":"#;
     if path.extension().is_some_and(|e| e == "gz") {
@@ -352,17 +440,16 @@ fn index_hit(path: &Path) -> Result<Option<(String, i64, Option<usize>)>> {
             .take(96 * 1024)
             .read_to_end(&mut bytes)?;
         if let Some(rest) = bytes.strip_prefix(PREFIX) {
-            let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<Value>();
-            if let Some(Ok(Value::Object(m))) = stream.next()
+            let mut stream =
+                serde_json::Deserializer::from_slice(rest).into_iter::<FastMatch<'_>>();
+            if let Some(Ok(m)) = stream.next()
                 && rest[stream.byte_offset()..].starts_with(br#","timeline":"#)
             {
-                let mid = match_id(&m)?;
-                let info = obj(key(&m, "info")?, "info")?;
-                if !eligible(&mid, info)? {
+                let mid = m.metadata.match_id;
+                if !fast_eligible(mid, &m.info) {
                     return Ok(None);
                 }
-                let creation = req_int(Some(key(info, "gameCreation")?), "gameCreation")?;
-                return Ok(Some((mid, creation, None)));
+                return Ok(Some((mid.to_owned(), m.info.game_creation, None)));
             }
         }
     }

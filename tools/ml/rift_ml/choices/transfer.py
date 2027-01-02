@@ -110,9 +110,9 @@ def _x_on_device(x, dev):
         if left is None or not left.shape[1]:
             continue
         side = torch.as_tensor(np.ascontiguousarray(left, dtype=np.float64), device=dev)
-        for column in range(side.shape[1]):
-            out[:, at : at + k] = side[:, column : column + 1] * actions
-            at += k
+        width = side.shape[1] * k
+        out[:, at : at + width] = (side.unsqueeze(2) * actions.unsqueeze(1)).reshape(n, width)
+        at += width
     assert at == x.shape[1] and out.shape[0] == n
     return out
 
@@ -126,15 +126,28 @@ def _cell_sums(x, weight, ids, n_cells, block=32):
     """
     import torch
 
-    out = torch.empty((n_cells, x.shape[1]), dtype=torch.float64, device=x.device)
+    n_cols = x.shape[1]
+    out = torch.empty((n_cells, n_cols), dtype=torch.float64, device=x.device)
+    if not x.numel():
+        out.zero_()
+        return out
     scale_w = weight.double().unsqueeze(1)
-    for lo in range(0, x.shape[1], block):
-        rows = x[:, lo : lo + block].double() * scale_w
-        top = float(rows.abs().amax()) if rows.numel() else 0.0
+    # Compute per-block maxima in a single device-to-host sync instead of syncing every 32 columns.
+    col_max = (x.double().abs() * scale_w.abs()).amax(dim=0)
+    block_tops = [
+        float(v)
+        for v in torch.stack(
+            [col_max[lo : lo + block].amax() for lo in range(0, n_cols, block)]
+        ).cpu().tolist()
+    ]
+    n_bits = len(x).bit_length()
+    for b_idx, lo in enumerate(range(0, n_cols, block)):
+        top = block_tops[b_idx]
         if not math.isfinite(top):
             out[:, lo : lo + block] = math.nan
             continue
-        scale = 2.0 ** min(1000, 62 - math.frexp(top)[1] - len(x).bit_length())
+        rows = x[:, lo : lo + block].double() * scale_w
+        scale = 2.0 ** min(1000, 62 - math.frexp(top)[1] - n_bits)
         total = torch.zeros((n_cells, rows.shape[1]), dtype=torch.int64, device=x.device)
         total.index_add_(0, ids, rows.mul_(scale).round_().long())
         out[:, lo : lo + block] = total.double() / scale
