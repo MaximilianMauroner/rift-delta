@@ -69,22 +69,32 @@ if (!skipOracle) {
   for (const [index, source] of selectedOracleSources.entries()) {
     const outputPath = resolve(oracleOutputPath(source, index, selectedOracleSources.length))
     const errors = []
+    let sawHeaderOnly = false
     for (const candidate of [source, source.official].filter(Boolean)) {
       try {
-        await downloadCsv(candidate.url, outputPath)
+        const result = await downloadCsv(candidate.url, outputPath)
+        if (result === 'header-only') {
+          sawHeaderOnly = true
+          continue
+        }
         oracleCsvPaths.push(outputPath)
         if (candidate.source === 'google-drive-mirror') {
           oracleMirrorDownloads.push({ source: source.name, url: candidate.url })
         } else if (errors.length > 0) {
           warnings.push(`Oracle source ${source.name} came from the official folder because the mirror download failed: ${errors[0]}`)
+        } else if (sawHeaderOnly) {
+          warnings.push(`Oracle source ${source.name} came from the official folder because the mirror copy had no data rows yet.`)
         }
         errors.length = 0
+        sawHeaderOnly = false
         break
       } catch (error) {
         errors.push(errorMessage(error))
       }
     }
-    if (errors.length > 0) {
+    if (sawHeaderOnly) {
+      warnings.push(`Oracle source ${source.name} has no data rows yet; skipping.`)
+    } else if (errors.length > 0) {
       const message = errors.length > 1 ? `mirror: ${errors[0]}; official: ${errors[1]}` : errors[0]
       oracleFailures.push({ source: source.name, url: source.url, error: message })
       warnings.push(`Oracle source ${source.name} was not downloaded: ${message}`)
@@ -294,9 +304,11 @@ async function downloadCsv(url, outputPath) {
   const contentType = response.headers.get('content-type') ?? ''
   const body = Buffer.from(await response.arrayBuffer())
   assertCsvDownload(body, contentType)
+  if (!csvHasDataRows(body)) return 'header-only'
   await mkdir(dirname(outputPath), { recursive: true })
   await writeFile(outputPath, body)
   console.log(`Wrote ${outputPath}`)
+  return 'downloaded'
 }
 
 async function discoverOracleDriveCsvs(folderId, source = 'google-drive-folder') {
@@ -357,6 +369,35 @@ function assertCsvDownload(body, contentType) {
     throw new Error(title ? `download returned HTML (${title})` : 'download returned HTML instead of CSV')
   }
   if (!prefix.includes(',')) throw new Error('download did not look like CSV')
+}
+
+function csvHasDataRows(body) {
+  const text = body.toString('utf8')
+  let index = 0
+  let quoted = false
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"' && quoted && text[index + 1] === '"') {
+      index += 2
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      index += 1
+      continue
+    }
+    if ((char === '\n' || char === '\r') && !quoted) {
+      if (char === '\r' && text[index + 1] === '\n') index += 2
+      else index += 1
+      break
+    }
+    index += 1
+  }
+  for (let i = index; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code !== 32 && code !== 9 && code !== 10 && code !== 13 && code !== 0xfeff) return true
+  }
+  return false
 }
 
 function oracleStatus({ skipOracle, downloaded, failures }) {
